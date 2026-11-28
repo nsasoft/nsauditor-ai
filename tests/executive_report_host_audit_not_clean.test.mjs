@@ -197,12 +197,17 @@ test('(S2, S3) 040 ERRORED: the same three sentences', async () => {
 // every leg, because no page leg used another status. This one does: the real run's 040 entry, rewritten to `aborted`
 // in the conclusion file (as S4 d rewrites it), reads exactly as TIMED OUT. It is green on landing; its proof is the
 // mutant record (the page allow-list and the shared rule back to a status list, each red on this leg by name).
-test('(R2 a) 040 with a status the manager does not write today (aborted, rewritten in the conclusion file): the TIMED OUT leg\'s three sentences', async () => {
-  const h = await page([{ host: A, plugins: [timedOut('040', TLS)], expect: { '040': 'timeout' } }], { rewrite: { '040': 'aborted' } });
-  assert.ok(h.includes(`<td>${TLS.replace('&', '&amp;')}</td>\n<td>aborted</td>`), 'positive control: the page read the rewritten status');
-  assert.ok(!h.includes('<td>timeout</td>'), 'positive control: no timeout status is left on the page');
-  assertT040(sentences(h));
-});
+// R3 (EE VERDICT-v437 G1): ONE probe status is pinned by a list that names it — an allow-list of timeout, error AND
+// aborted passed. So the leg runs over two: `aborted`, and a token no status list would carry. Each has its own
+// positive control (its table cell on the page, no timeout cell left).
+for (const status of ['aborted', 'zz-no-list-names-this']) {
+  test(`(R2 a, ${status}) 040 with a status the manager does not write today (rewritten in the conclusion file): the TIMED OUT leg's three sentences`, async () => {
+    const h = await page([{ host: A, plugins: [timedOut('040', TLS)], expect: { '040': 'timeout' } }], { rewrite: { '040': status } });
+    assert.ok(h.includes(`<td>${TLS.replace('&', '&amp;')}</td>\n<td>${status}</td>`), `positive control: the page read the rewritten status ${status}`);
+    assert.ok(!h.includes('<td>timeout</td>'), 'positive control: no timeout status is left on the page');
+    assertT040(sentences(h));
+  });
+}
 
 test('(S2, S3) 040 timed out WITH a gap row: both named, "not a clean result" ONCE in each sentence', async () => {
   const s = sentences(await page([{ host: A, plugins: [timedOut('040', TLS), GAP], expect: { '040': 'timeout' } }]));
