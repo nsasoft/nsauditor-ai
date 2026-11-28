@@ -709,6 +709,21 @@ async function auditPort(host, port, config) {
   };
 }
 
+// ── EVERY PORT AT ONCE (G-76; EE VERDICT-v432 Q1 (a), R2) ────
+// Through CE 1.2.0 run() audited its ports one after another, so each port that accepted nothing cost one handshake timer:
+// on a host that drops four of the ten, 32 s, and the manager's 30 s plugin timer took the whole result — the certificate
+// rows of the port that DID answer with it (measured, Z/g76-measure-v365). Audited at once, the run costs about its slowest
+// port: one handshake timer (TLS_AUDIT_TIMEOUT_MS, 8 s by default), two when the level-0 second look runs. That bound was
+// MEASURED AGAINST A PEER THAT ACCEPTS THE CONNECTION AT ONCE (a silent peer and three dripping ones all ended at 8.0 s,
+// Z/g76-g3-drip-v365); a peer that answers the SYN late and then stalls is not measured.
+// Results come back in PORT order (Promise.all's order, never the order the audits finish), and one port's throw becomes that
+// port's failed record with a CODE (safeCode, utils/target_http.mjs) — never the error's text, and never another port's loss.
+export function auditPorts(host, ports, config, audit = auditPort) {
+  return Promise.all(ports.map((port) => Promise.resolve()
+    .then(() => audit(host, port, config))
+    .catch((err) => ({ port, up: false, error: safeCode(err?.code) }))));
+}
+
 // ── The one spelling 040 resolves its own handshake timer with, and the code a gap row prints for it ────
 // A failed port's `error` is err.code, else err.message (TEXT FROM OUTSIDE THE PROCESS), else this fixed string — never
 // a code by construction. A row built for a port the port scanner did not probe (below) prints a CODE ONLY, through the
@@ -813,6 +828,22 @@ export function tlsUnprobedPortGaps(failedPorts, context) {
     });
 }
 
+// ── Why a run that did not return was not tested (G-76; EE VERDICT-v432 Q2) ────
+// The manager's envelope, in the manager's order (a timeout wins over an error, an error over a gate skip):
+//   · timedOut   -> the manager's own words, "timed out after N ms", rebuilt from its template; text outside it is dropped;
+//   · error      -> a CODE through safeCode — the envelope carries the thrown error's message, which is never printed;
+//   · skipped    -> the manager's own default for a gate skip (its envelope carries no reason);
+//   · otherwise  -> nothing came back.
+function notTestedReason(result) {
+  if (result?.timedOut === true) {
+    const m = /\btimed out after (\d+)ms$/.exec(String(result.error ?? ""));
+    return m ? `timed out after ${m[1]}ms` : "timed out";
+  }
+  if (result?.error != null && result.error !== "") return `the audit failed (${safeCode(result.error)})`;
+  if (result?.skipped === true) return "skipped by plugin gate";
+  return "no result was returned";
+}
+
 // ── Plugin Export ─────────────────────────────────────────────────────────────
 
 export default {
@@ -826,8 +857,8 @@ export default {
   tier: "community",
   protocols: ["tcp"],
   ports: [443, 465, 587, 636, 853, 993, 995, 8443, 8883, 9443],
-  // single invocation: run() iterates this.ports internally so failed ports
-  // can be rolled up into one INFO instead of N per-port empty placeholders.
+  // single invocation: run() audits this.ports itself, all at once (auditPorts), so failed
+  // ports can be rolled up into one INFO instead of N per-port empty placeholders.
   runStrategy: "single",
 
   requirements: {
@@ -850,12 +881,7 @@ export default {
       ? [port]
       : this.ports;
 
-    const results = [];
-
-    for (const targetPort of portsToScan) {
-      const result = await auditPort(host, targetPort, config);
-      results.push(result);
-    }
+    const results = await auditPorts(host, portsToScan, config);
 
     // Filter to only ports that responded
     const activeResults = results.filter((r) => r.up);
@@ -906,13 +932,16 @@ export default {
     const portResults = Array.isArray(result?.portResults) ? result.portResults : [];
     const failedPorts = Array.isArray(result?.failedPorts) ? result.failedPorts : [];
 
+    // G-76 (EE VERDICT-v432 Q2, R5): run() returns one record per port it scanned, so neither array means run() did NOT
+    // return. Through CE 1.2.0 this branch stated that no TLS service was found — a sentence with no true case, written over
+    // a live certificate (Z/g76-measure-v365). It is a NOT TESTED row now, and like the row it replaces it names no port.
     if (portResults.length === 0 && failedPorts.length === 0) {
       return [{
         protocol: "tcp",
         service: "tls",
-        status: "no_tls_detected",
+        status: "not-tested",
         severity: SEVERITY.INFO,
-        info: "No TLS services found on scanned ports",
+        info: `TLS certificate audit (040) not tested: ${notTestedReason(result)}`,
         source: "tls-cert-auditor",
       }];
     }

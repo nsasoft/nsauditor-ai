@@ -72,14 +72,14 @@ test('plugin 040: ports list unchanged (10 well-known TLS ports)', () => {
 
 // ── conclude() contract ────────────────────────────────────────────────────
 
-test('conclude(): no probed ports at all → single "no_tls_detected" INFO (defensive path)', () => {
+test('conclude(): no probed ports at all → single NOT TESTED INFO (G-76: run() returns one record per port, so this is a run that did not return)', () => {
   const items = plugin.conclude({
     host: 'example.com',
     result: { portResults: [], failedPorts: [] },
   });
 
   assert.equal(items.length, 1);
-  assert.equal(items[0].status, 'no_tls_detected');
+  assert.equal(items[0].status, 'not-tested');
   assert.equal(items[0].severity, 'info');
   assert.equal(items[0].source, 'tls-cert-auditor');
 });
@@ -172,11 +172,11 @@ test('conclude(): result-shape defenses — missing portResults / failedPorts ar
   // guards keep conclude() safe if a future caller hands a malformed envelope.
   const items = plugin.conclude({ host: 'example.com', result: {} });
   assert.equal(items.length, 1);
-  assert.equal(items[0].status, 'no_tls_detected');
+  assert.equal(items[0].status, 'not-tested');
 
   const items2 = plugin.conclude({ host: 'example.com', result: { portResults: null, failedPorts: null } });
   assert.equal(items2.length, 1);
-  assert.equal(items2[0].status, 'no_tls_detected');
+  assert.equal(items2[0].status, 'not-tested');
 });
 
 test('conclude(): substantive emission preserves per-port classification (status label transitions)', () => {
