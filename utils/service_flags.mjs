@@ -310,12 +310,13 @@ export const HOST_AUDITS = Object.freeze([
   { id: '060', key: 'dnsSecurity', check: 'DNS-security audit (060)' },
 ]);
 
-/** The host-level audits a run's manifest says did not run, each with the host as its target and the manifest's reason. */
+/** The host-level audits a run's manifest says did not run, each with the host as its target, the manifest's reason and
+ *  its status — the md Findings paragraph reads the status from here (B32), so it and the Summary line share one reader. */
 export function manifestNotTested(manifest, host) {
   return list(manifest).flatMap((m) => {
     const audit = HOST_AUDITS.find((a) => a.id === String(m?.id ?? ''));
     if (!audit || !m.status || m.status === 'ran') return [];
-    return [{ key: audit.key, check: audit.check, target: String(host ?? ''),
+    return [{ key: audit.key, check: audit.check, target: String(host ?? ''), status: m.status,
       reason: m.reason || `the plugin's status is ${m.status}, and it recorded no reason` }];
   });
 }

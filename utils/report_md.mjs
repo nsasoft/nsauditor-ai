@@ -9,7 +9,7 @@
 // minimal report (header + "no services detected") rather than throwing, so callers
 // don't need to guard before invocation.
 
-import { conclusionFindings, conclusionNotTested, manifestNotTested, normalizeSeverity, SERVICE_FLAGS, SEVERITY_ORDER } from './service_flags.mjs';
+import { conclusionFindings, conclusionNotTested, HOST_AUDITS, manifestNotTested, normalizeSeverity, SERVICE_FLAGS, SEVERITY_ORDER } from './service_flags.mjs';
 import { shapeHostFindings, isCoverageGap, isGapOnly, coverageGapText } from './report_inputs.mjs';
 
 const SEVERITIES = SEVERITY_ORDER;
@@ -194,7 +194,8 @@ export function buildMarkdownReport(scanData) {
   // Build 4 (Gate 3-A F-1): a host-level audit that did not run — the DNS-security audit (060) declines an IP-address
   // target — is read from the run's MANIFEST, which both callers hand in; without one nothing is inferred from absence.
   const notTested = new Map();
-  for (const n of [...conclusionNotTested(conclusion), ...manifestNotTested(scanData.manifest, host)]) {
+  const hostAuditsNotTested = manifestNotTested(scanData.manifest, host);
+  for (const n of [...conclusionNotTested(conclusion), ...hostAuditsNotTested]) {
     const k = `${n.check}\u0000${n.reason}`;
     if (!notTested.has(k)) notTested.set(k, { ...n, targets: [] });
     notTested.get(k).targets.push(n.target);
@@ -243,10 +244,26 @@ export function buildMarkdownReport(scanData) {
   if (findings.length === 0) {
     // v394 Q2 c: on a gap-only run this sentence names the gap count, or "found anything" beside a gap reads as clean.
     // "Not a clean result" holds for ANY gap row, declared or not; what the row records is said in its own section.
-    lines.push(gaps?.length
-      ? `_None of the counted service checks found anything, and ${gaps.length} coverage-gap `
-        + `${gaps.length === 1 ? 'row was' : 'rows were'} recorded, listed under Coverage gaps below. This is not a clean `
-        + 'result. Nor is it a statement '
+    // B32 (EE VERDICT-v434 G2, ADDENDUM-1): so does a host-level audit whose run did not complete — manifest status
+    // `timeout` (a 040 the scan_host deadline never started is one) or `error`. It is NAMED, not counted: Summary also
+    // lists a skipped audit as not tested, so a count here could disagree with the lines it points at. Read from
+    // manifestNotTested, the reader the Summary line uses. A `skipped` audit is NOT named — 060 declines every IP-address
+    // target, and a sentence printed on most scans stops being read — so its Summary line is its only disclosure (a
+    // stated LIMIT); per-service NOT TESTED checks are not named either. With neither, the text is byte-equal to before.
+    const incomplete = HOST_AUDITS
+      .filter((a) => hostAuditsNotTested.some((n) => n.key === a.key && (n.status === 'timeout' || n.status === 'error')))
+      .map((a) => `the ${a.check}`);
+    const clauses = [
+      gaps?.length ? `${gaps.length} coverage-gap ${gaps.length === 1 ? 'row was' : 'rows were'} recorded, listed under `
+        + 'Coverage gaps below' : null,
+      incomplete.length ? `${incomplete.length === 1 ? incomplete[0]
+        : `${incomplete.slice(0, -1).join(', ')} and ${incomplete[incomplete.length - 1]}`} did not complete `
+        + `(${incomplete.length === 1 ? 'its not-tested line under Summary gives the reason'
+          : 'their not-tested lines under Summary give the reasons'})` : null,
+    ].filter(Boolean);
+    lines.push(clauses.length
+      ? `_None of the counted service checks found anything${clauses.length === 1 ? `, and ${clauses[0]}`
+        : `, ${clauses[0]}, and ${clauses[1]}`}. This is not a clean result. Nor is it a statement `
         + 'that the host has no known vulnerabilities — CVE lookups and analysis-agent findings are not part of this '
         + 'count (see Scope above), and anonymous FTP login, zone transfer and the SMB null session are tested only '
         + 'when enabled._'
