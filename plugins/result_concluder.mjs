@@ -358,7 +358,7 @@ export default {
     const PORT_ZERO_META_PROTOCOLS = new Set(['api', 'tcp', 'udp']);
     const isMetaEntry = (s) => {
       // A service has a port. A record without a positive integer one (no port at all keys to `<proto>:NaN`) is
-      // evidence — 040's "no TLS found", 060's per-domain findings — never a service row with port null.
+      // evidence — 040's NOT TESTED row, 060's per-domain findings — never a service row with port null.
       if (!(Number.isInteger(s.port) && s.port > 0)) return true;
       if (META_PROTOCOLS.has(s.protocol)) return true;
       if (s.port === 0 && PORT_ZERO_META_PROTOCOLS.has(s.protocol)) return true;
