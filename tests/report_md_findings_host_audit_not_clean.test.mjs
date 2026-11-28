@@ -153,6 +153,15 @@ test('(S1 × S2 b) 040 timed out beside 060 SKIPPED — the IP-target case: only
   assert.equal(para(m), ONE_040);
 });
 
+// R1 (VERDICT-v435 G2): the Summary line lists every status but `ran` (manifestNotTested), so the paragraph names every
+// status but `skipped` — a status the manager does not write today (it writes ran, skipped, timeout, error) is named,
+// never passed over, or the line two rows up and this paragraph disagree.
+test('(R1) a 040 with a status the manager does not write today (aborted) is named, as the Summary line lists it', () => {
+  const m = md({ manifest: [entry('040', 'aborted', 'the run was aborted')] });
+  assert.ok(summaryLine(m, 'TLS-certificate audit (040)'), 'positive control: the Summary line lists it');
+  assert.equal(para(m), ONE_040);
+});
+
 test('(S1) a 040 entry listed twice is named once', () => {
   assert.equal(para(md({ manifest: [entry('040', 'timeout', 'a'), entry('040', 'error', 'b')] })), ONE_040);
 });

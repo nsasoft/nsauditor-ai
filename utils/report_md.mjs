@@ -250,8 +250,11 @@ export function buildMarkdownReport(scanData) {
     // manifestNotTested, the reader the Summary line uses. A `skipped` audit is NOT named — 060 declines every IP-address
     // target, and a sentence printed on most scans stops being read — so its Summary line is its only disclosure (a
     // stated LIMIT); per-service NOT TESTED checks are not named either. With neither, the text is byte-equal to before.
+    // R1 (VERDICT-v435 G2): the condition is "not skipped", never a list of statuses. manifestNotTested already drops
+    // `ran` and a missing status, so a status the manager does not write today (it writes ran, skipped, timeout, error)
+    // is named, not passed over — the Summary line lists it, and the two must not disagree.
     const incomplete = HOST_AUDITS
-      .filter((a) => hostAuditsNotTested.some((n) => n.key === a.key && (n.status === 'timeout' || n.status === 'error')))
+      .filter((a) => hostAuditsNotTested.some((n) => n.key === a.key && n.status !== 'skipped'))
       .map((a) => `the ${a.check}`);
     const clauses = [
       gaps?.length ? `${gaps.length} coverage-gap ${gaps.length === 1 ? 'row was' : 'rows were'} recorded, listed under `
