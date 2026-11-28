@@ -131,3 +131,22 @@ test('(B38) one audit over three refusing ports with TLS_AUDIT_TIMEOUT_MS=abc sa
   assert.ok(r.failedPorts.every((f) => f.error === 'ECONNREFUSED'), JSON.stringify(r.failedPorts));
   assert.equal(err, ENV_LINE + '\n', 'one line for the audit');
 });
+
+// Two audits in ONE process (the MCP server is long-lived and runs 040 once per scan_host call): each says so. A latch
+// that let the line through once per process would silence every call after the first. EE RULINGS-v439 P2.
+const CHILD_2RUNS = `
+import { createServer } from "node:net";
+const free = async () => { const s = createServer(); await new Promise((r) => s.listen(0, "127.0.0.1", r)); const p = s.address().port; await new Promise((r) => s.close(r)); return p; };
+const { default: p } = await import(${JSON.stringify(PLUGIN)});
+const a = await p.run("127.0.0.1", await free(), {});
+const b = await p.run("127.0.0.1", await free(), {});
+process.stdout.write("RESULT " + JSON.stringify({ failedPorts: [...a.failedPorts, ...b.failedPorts] }) + "\\n");
+`;
+test('(B38) two audits in one process with TLS_AUDIT_TIMEOUT_MS=abc say so twice: once per audit, never once per process', async () => {
+  const { code, out, err } = await drive('abc', CHILD_2RUNS);
+  assert.equal(code, 0, err.slice(0, 300));
+  const r = JSON.parse(out.replace(/^RESULT /, ''));
+  assert.equal(r.failedPorts.length, 2);
+  assert.ok(r.failedPorts.every((f) => f.error === 'ECONNREFUSED'), JSON.stringify(r.failedPorts));
+  assert.equal(err, ENV_LINE + '\n' + ENV_LINE + '\n', 'one line per audit, two audits');
+});

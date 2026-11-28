@@ -51,11 +51,11 @@ const SEVERITY_RANK = { pass: 0, info: 1, low: 2, medium: 3, high: 4, critical: 
 //
 
 // ── THE TIMER VALUE: ONE RULE FOR EVERY SOURCE (B38, EE RULINGS-v438 ADDENDUM-1) ──────────────────────────────────────
-// Through CE 1.2.0 this read parseInt(opts.timeoutMs || TLS_AUDIT_TIMEOUT_MS || "8000"). `abc` gave NaN: socket.setTimeout
-// threw after tls.connect and before the 'error' listener, so the first refused port ended the PROCESS (the CLI exited 1 with
-// no report; the MCP server died mid-call). `-5` and a 400-digit value threw inside tls.connect, and the port was listed as
-// failed with ERR_OUT_OF_RANGE though it was never probed. `1.5`, `5e3` and `8s` silently became 1, 5 and 8 ms. Measured on
-// d95faaf and on this code: EE Z/b38-v370.
+// CE 1.2.0 read parseInt(opts.timeoutMs || TLS_AUDIT_TIMEOUT_MS || "8000"). Driven on d95faaf, which carried the same line:
+// `abc` gave NaN, socket.setTimeout threw after tls.connect and before the 'error' listener, and the first refused port ended
+// the PROCESS (the CLI exited 1 with no report; the MCP server, driven with SCAN_HOST_WALL_MS=0, exited mid-call). `-5` and a
+// 400-digit value threw inside tls.connect, and the port was listed as failed with ERR_OUT_OF_RANGE though it was never
+// probed. `1.5`, `5e3` and `8s` silently became 1, 5 and 8 ms. The legs: tests/tls_cert_timeout_value.test.mjs.
 // The rule: a whole number of milliseconds written in digits only, that a JavaScript number holds exactly → that number
 // (`0` keeps the timer off). Anything else → the default, said once per audit on stderr, naming the variable and never
 // echoing the value (stdout is scan_host's protocol). Which source wins is unchanged: the option when set, then the env.

@@ -156,7 +156,7 @@ describe('the accept leg: a record whose premises all hold is carved out silentl
 
   it('a CLEAN TLS port — severity "pass" over an EMPTY issues[] — is accepted', () => {
     // 040 seeds its roll-up at SEVERITY.PASS and raises it to the max of the port's own
-    // issues (plugins/040_tls_cert_auditor.mjs:491-496), so a port with nothing wrong emits
+    // issues (auditPort in plugins/040_tls_cert_auditor.mjs, `let severity = SEVERITY.PASS`), so a port with nothing wrong emits
     // exactly {severity:'pass', issues:[]}. That is the identity element of the roll-up, not
     // a finding nobody rendered, and failing it would red-flag every clean HTTPS port.
     const c = censusFindingContainers(
