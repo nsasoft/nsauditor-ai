@@ -388,7 +388,7 @@ export const TOOLS = [
   {
     name: 'scan_host',
     description:
-      'Run a full plugin scan on a target host and return structured results: service detection, OS fingerprinting, and'
+      'Run a full plugin scan on a host and return structured results: service detection, OS fingerprinting, and'
       + ' the flags the service checks leave on each service record — weak SSH algorithms, SNMP default community, weak '
       + 'TLS protocols / ciphers and a self-signed certificate, the MCP server checks, and anonymous FTP login and DNS '
       + 'zone transfer only when the server\'s environment enables them (FTP_CHECK_ANON; DNS_CHECK_AXFR with '
@@ -396,7 +396,8 @@ export const TOOLS = [
       + 'methodsTested false is not tested, never "none"), the NetBIOS/SMB null-session check (014, nullSessionAllowed; '
       + 'opt-in, SMB_NULL_SESSION) and the TLS-certificate (040, certAudit) and debug-endpoint (050, tribeHealth) audits. For a domain-name target the DNS-security audit (060, dnsSecurity) lands '
       + 'on a 53/udp record if the scan found one, else in the conclusion\'s evidence; an IP-address target is DECLINED '
-      + '(manifest: skipped, with the reason; markdown: NOT TESTED), so DNS posture is unknown, not clean. Opt-in checks carry '
+      + '(manifest: skipped, with the reason; markdown: NOT TESTED), so DNS posture is unknown, not clean. A 040 that did not '
+      + 'complete or was skipped: NOT TESTED, never clean. Opt-in checks carry '
       + 'axfrTested / anonymousLoginTested / nullSessionTested; a null result is NOT TESTED, never "refused". Enterprise\'s '
       + 'zero-trust assessment (1023) reaches the conclusion only as one score line in its evidence, not its '
       + 'per-dimension findings. It does NOT look up '

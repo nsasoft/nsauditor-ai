@@ -128,3 +128,31 @@ test('the description names what the conclusion carries (006, 014, 040, 050, 060
   const has = (field) => c.services.some((s) => s[field] != null) || c.evidence.some((e) => e[field] != null);
   for (const field of ['dangerousMethods', 'nullSessionAllowed', 'tribeHealth', 'dnsSecurity']) assert.ok(has(field), `the concluder lands ${field}`);
 });
+
+// G-76 (EE VERDICT-v434 Q1; v435 Q2, Q3; v437 Q1): a 040 that did not complete — timed out, ended in an error, or was not
+// started before the call's time limit — or was skipped is NOT TESTED in the manifest and the markdown, never clean. The
+// tool description says so in the words its 2048-char budget leaves room for (tests/mcp_tool_description_budget), and says
+// it of 040 ALONE: 050 has no NOT TESTED path in either markdown writer (B30), so no sentence may give it one. The README's
+// scan_host row writes the four cases out, and its env list carries TLS_AUDIT_TIMEOUT_MS as a timer inside 040, AFTER the
+// three walls (v437 Q1 (i): a line between them reads as a fourth).
+test('(G-76) the description: a 040 that did not complete or was skipped is NOT TESTED, never clean — said of 040 alone', () => {
+  const d = scanHost();
+  const s = d.match(/[^.]*\b040 that did not complete[^.]*\./)?.[0]?.trim() ?? '';
+  assert.equal(s, 'A 040 that did not complete or was skipped: NOT TESTED, never clean.');
+  assert.doesNotMatch(d, /050[^.]*NOT TESTED/, 'no sentence gives 050 a NOT TESTED path');
+});
+
+test('(G-76) the README: the scan_host row writes out the four cases; TLS_AUDIT_TIMEOUT_MS follows the three walls', async () => {
+  const { readFileSync } = await import('node:fs');
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const row = readme.split('\n').find((l) => l.startsWith('| `scan_host` |')) ?? '';
+  assert.ok(row.includes('A TLS-certificate audit (040) that timed out, ended in an error, was skipped (no evidence the host is up) or was not started before the `SCAN_HOST_WALL_MS` time limit has its status (`timeout`, `error` or `skipped`) and reason on the manifest and a NOT TESTED line in the markdown — never a clean result.'), 'the scan_host row carries the 040 sentence');
+  // No `050 … NOT TESTED` scan over the row: its existing 060 sentence lists "040 / 050 / 060" before speaking of the
+  // DNS-security audit alone, so such a regex reads a defect into correct prose. The exact text above names no 050.
+  const lines = readme.split('\n');
+  const at = (k) => lines.findIndex((l) => new RegExp(`^- \`${k}[\`=]`).test(l)); // `PLUGIN_TIMEOUT_MS=5000` carries a value
+  for (const k of ['PLUGIN_TIMEOUT_MS', 'SCAN_HOST_WALL_MS', 'PLUGIN_TIMEOUT_CEILING_MS', 'TLS_AUDIT_TIMEOUT_MS']) assert.ok(at(k) >= 0, `${k} is in the env list`);
+  assert.equal(at('TLS_AUDIT_TIMEOUT_MS'), at('PLUGIN_TIMEOUT_CEILING_MS') + 1, 'TLS_AUDIT_TIMEOUT_MS sits right after PLUGIN_TIMEOUT_CEILING_MS');
+  assert.ok(at('SCAN_HOST_WALL_MS') === at('PLUGIN_TIMEOUT_MS') + 1, 'the walls are still side by side');
+  assert.match(lines[at('TLS_AUDIT_TIMEOUT_MS')], /the handshake timer inside the TLS Certificate & Cipher Auditor \(040\), per port/);
+});
