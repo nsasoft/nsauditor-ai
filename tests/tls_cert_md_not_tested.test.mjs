@@ -127,7 +127,9 @@ test('(R8, 1d) a 040 the REAL manager gate-skipped (no evidence the host is up):
 const HOSTILE = 'line one\nline two | a `tick` and [a link](http://evil.example/x) <b>';
 for (const { id, check } of HOST_AUDITS) {
   test(`(R8, 1a) ${check}: an ERROR whose message carries a newline, a pipe, a backtick and a link prints ONE escaped line`, async () => {
-    const real = (await import(pathToFileURL(path.join(PLUGINS_DIR, fs.readdirSync(PLUGINS_DIR).find((f) => f.startsWith(`${id}_`)))).href)).default;
+    const file = fs.readdirSync(PLUGINS_DIR).find((f) => f.startsWith(`${id}_`));
+    assert.ok(file, `HOST_AUDITS names ${id}, and no CE plugin file starts with "${id}_"`);
+    const real = (await import(pathToFileURL(path.join(PLUGINS_DIR, file)).href)).default;
     const stub = { ...real, requirements: {}, run: async () => { throw new Error(HOSTILE); } };
     const out = await (await manager([stub])).run(HOST, 'all');
     const entry = out.manifest.find((m) => String(m.id) === id);
@@ -175,9 +177,12 @@ test('(C1) the REAL manager\'s _runOne timeout envelope (probe_service\'s runner
 // The ids are DERIVED from the Scope labels (the parenthesised three digits); each is DRIVEN: a stub carrying the real
 // plugin's object (so the real adapter concludes it), run() never returning, a 50 ms budget, the real manager, the real
 // concluder, the real writer. A "path" is a "<check> (<id>…) not tested:" line in that markdown.
-const scopeIds = () => [...new Set(SERVICE_FLAGS.flatMap((r) => [...String(r.label ?? '').matchAll(/\((\d{3})[;)]/g)].map((m) => m[1])))].sort();
+// An id is the digits that OPEN a parenthesis, whatever follows them ("(040)", "(060; …)", "(040, …)"), three or four of them.
+const scopeIds = () => [...new Set(SERVICE_FLAGS.flatMap((r) => [...String(r.label ?? '').matchAll(/\((\d{3,4})\b/g)].map((m) => m[1])))].sort();
 // THE ONE DECLARED ABSENCE (B30, boarded beside B23; the architect's ruling 2 of 2026-11-28). Stated as the markdown
-// READS it, from the drive (Z/g76-fix-c2-v367): not "out of scope".
+// READS it, from the drive (Z/g76-fix-c2-v367): not "out of scope". ⚠️ IT PINS A KNOWN FALSE CLEAN, not intended
+// behaviour: the same defect class 040 leaves in this commit. When B30 gives 050 a path this leg goes red, and the repair
+// is to DELETE the entry, never to restore the reading.
 const NO_PATH = Object.freeze({
   '050': {
     said: 'a debug-endpoint audit (050) whose run did not return: the markdown reads "Security findings: 0", carries no line '
@@ -203,7 +208,7 @@ test('(R9, first) for every id the Scope line names, a manifest entry that RAN a
   }
 });
 
-test('(R9) the ids with a NOT TESTED path are exactly the Scope line\'s ids minus the declared absence — driven, both ways', async () => {
+test('(R9) the ids with a NOT TESTED path are exactly the ids the Scope line names in parentheses, minus the declared absence — driven, both ways', async () => {
   const ids = scopeIds();
   assert.ok(ids.length > 0, 'refuses an empty derivation');
   assert.ok(ids.includes('060'), 'positive control: 060 is among the derived ids');
@@ -232,13 +237,19 @@ test('(R8) THE CLI\'s --output-format md: a 040 the gate skipped is NOT TESTED i
   const out = path.join(WORK, 'cli-skip');
   const env = { ...process.env, AI_ENABLED: 'false' };
   delete env.NODE_TEST_CONTEXT;
+  let stderr = '';
   const code = await new Promise((resolve) => {
     const child = cp.spawn(process.execPath, ['--import', STUB, CLI, 'scan', '--host', '192.0.2.1', '--plugins', '040',
-      '--output-format', 'md', '--out', out], { cwd: WORK, env: withNoDotenv(env), stdio: 'ignore' });
+      '--output-format', 'md', '--out', out], { cwd: WORK, env: withNoDotenv(env), stdio: ['ignore', 'ignore', 'pipe'] });
+    child.stderr.on('data', (d) => { stderr += d; });
     child.on('close', resolve);
   });
   const mdPath = path.join(out, 'scan_report.md');
-  assert.ok(fs.existsSync(mdPath), `the Markdown report was written (exit ${code})`);
+  assert.ok(fs.existsSync(mdPath), `the Markdown report was written (exit ${code}): ${stderr.slice(-400)}`);
+  const hostDir = fs.readdirSync(out).find((n) => /_\d{8}_\d{6}$/.test(n));
+  const raw = JSON.parse(fs.readFileSync(path.join(out, hostDir, 'scan_conclusion_raw.json'), 'utf8'));
+  assert.deepEqual((raw.pluginStatus ?? []).map((p) => [String(p.id), p.status]), [['040', 'skipped']],
+    'positive control: the run requested 040 alone and the gate skipped it — no host-up plugin was pulled in');
   const m = LINE_040.exec(fs.readFileSync(mdPath, 'utf8'));
   assert.deepEqual([m?.[1], m?.[2]], ['192.0.2.1', 'no evidence the host is up']);
 });
