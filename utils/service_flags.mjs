@@ -298,7 +298,17 @@ export function conclusionNotTested(conclusion) {
 // issues". So the status decides: `ran` adds nothing (its findings are graded by the table above); `skipped`, `timeout`
 // or `error` adds the audit as NOT TESTED with the manifest's own reason; and an audit ABSENT from the manifest adds
 // nothing, because it was not requested, which is not a decline.
-export const HOST_AUDITS = Object.freeze([{ id: '060', key: 'dnsSecurity', check: 'DNS-security audit (060)' }]);
+// G-76 (EE VERDICT-v432 R8): the TLS-certificate audit (040) joins, under the same rule. Its run can time out under the
+// manager's timer, and the markdown then said "Security findings: 0" with nothing about 040 (v433 G1). A 040 the
+// scan_host deadline never started prints the manifest's reason for it, SCAN_HOST_NOT_STARTED_REASON — never a plugin
+// timeout. The line prints the MANIFEST's reason for every entry: for `error` that is the thrown message after
+// scrubThrown, through escapeCell, while 040's JSON row prints a code (EOTHER, or the message when the whole of it is
+// code-shaped). The debug-endpoint audit (050) is NOT here, though the Scope line names it (B30, boarded beside B23): the
+// manifest's `error` status is also a plugin's own {up:false, error} return, and no census of 050's own returns exists.
+export const HOST_AUDITS = Object.freeze([
+  { id: '040', key: 'certAudit', check: 'TLS-certificate audit (040)' },
+  { id: '060', key: 'dnsSecurity', check: 'DNS-security audit (060)' },
+]);
 
 /** The host-level audits a run's manifest says did not run, each with the host as its target and the manifest's reason. */
 export function manifestNotTested(manifest, host) {

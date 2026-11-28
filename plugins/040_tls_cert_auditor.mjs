@@ -831,7 +831,7 @@ export function tlsUnprobedPortGaps(failedPorts, context) {
 // ── Why a run that did not return was not tested (G-76; EE VERDICT-v432 Q2) ────
 // The manager's envelope, in the manager's order (a timeout wins over an error, an error over a gate skip):
 //   · timedOut   -> the manager's own words, "timed out after N ms", rebuilt from its template; text outside it is dropped;
-//   · error      -> a CODE through safeCode — the envelope carries the thrown error's message, which is never printed;
+//   · error      -> safeCode over the envelope's message: printed only when the whole of it is code-shaped, else EOTHER;
 //   · skipped    -> the manager's own default for a gate skip (its envelope carries no reason);
 //   · otherwise  -> nothing came back.
 function notTestedReason(result) {
