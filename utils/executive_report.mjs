@@ -28,6 +28,7 @@
 
 import { escapeHtml } from './brand.mjs';
 import { isCoverageGap, isGapOnly, coverageGapText } from './report_inputs.mjs';
+import { hostAuditsNotCompleted } from './service_flags.mjs';
 // The two evaluability SENTINELS, imported so the per-row basis is keyed on identity rather
 // than on prose. `scan_delta.mjs` imports nothing from here, so there is no cycle.
 import { SCOPE_NOT_EVALUATED, FRAMEWORK_MOVEMENT_NOT_EVALUATED, RUN_NAMES, NOT_REQUESTED_RECORD_SINCE_EE, cmpVersion } from './scan_delta.mjs';
@@ -331,12 +332,43 @@ function partitionRows(rows) {
 // "N coverage-gap row(s) … listed <where>: this is not a clean result." Printed only when nothing was counted, and then every
 // listed row is declared (an undeclared one would have been counted). The could-not-read clause is printed only over
 // declared rows, so it is kept conditional rather than assumed. Every number counts ROWS.
-function gapOnlyClause(listed, where) {
+function gapRowsText(listed, where) {
   const n = listed.length;
   const scoped = listed.filter(isGapOnly).length === n
     ? `, ${plural(n, '', 'each ')}declared by ${plural(n, 'its', 'their')} producer to record a surface the scanner could not read`
     : '';
-  return `${n} coverage-gap ${plural(n, 'row is', 'rows are')} listed ${where}${scoped}: this is not a clean result.`;
+  return `${n} coverage-gap ${plural(n, 'row is', 'rows are')} listed ${where}${scoped}`;
+}
+
+// B34 (EE VERDICT-v435 G1, ADDENDUM-1): a host-level audit that did not complete — hostAuditsNotCompleted, the ONE rule
+// the md Findings paragraph reads too (any status but `skipped`) — makes a zero-findings sentence "not a clean result",
+// as a gap row does. A skipped audit (060 declining an IP-address target, 040 behind its host-up gate) is not named: its
+// plugin-table row is its only disclosure, a stated limit. A conclusion file with no pluginStatus loads as an empty list,
+// so nothing is inferred from absence. The reason is never repeated here (it is manifest text; B33): the sentence points
+// at the plugin table.
+const listJoin = (xs) => (xs.length === 1 ? xs[0] : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+/** The RUN's clause: each audit that did not complete on any written host, with the number of hosts — DERIVED from the
+ *  same per-host sets the host sentences read. Null when there is none. */
+function runAuditClause(model) {
+  const statuses = (model.plugins?.byHost ?? []).map((h) => h.status ?? []);
+  const perHost = statuses.map((st) => hostAuditsNotCompleted(st));
+  const parts = hostAuditsNotCompleted(statuses.flat()).map((a, i) => {
+    const n = perHost.filter((list) => list.some((x) => x.id === a.id)).length;
+    return `the ${escapeHtml(a.check)}${i === 0 ? ' did not complete' : ''} on ${n} ${plural(n, 'host', 'hosts')}`;
+  });
+  return parts.length ? `${listJoin(parts)} (see the plugin table for each host in the appendix)` : null;
+}
+/** One host's clause, pointing at its plugin table directly above. Null when there is none. */
+function hostAuditClause(audits) {
+  return audits.length ? `${listJoin(audits.map((a) => `the ${escapeHtml(a.check)}`))} did not complete `
+    + `(see ${plural(audits.length, 'its row', 'their rows')} in the plugin table above)` : null;
+}
+/** A zero-findings sentence: `lead`, then the gap rows and/or the audits, and ": this is not a clean result." said ONCE.
+ *  With neither, null — the caller prints its bare sentence, byte-equal to before. */
+function notCleanSentence(lead, listed, where, audits) {
+  const clauses = [listed.length ? gapRowsText(listed, where) : null, audits].filter(Boolean);
+  if (!clauses.length) return null;
+  return `${lead}${clauses.length === 1 ? `, and ${clauses[0]}` : `, ${clauses[0]}, and ${clauses[1]}`}: this is not a clean result.`;
 }
 
 function renderCoverageSummary(model, findings, listed) {
@@ -423,9 +455,8 @@ function renderCoverageSummary(model, findings, listed) {
   }
   // v394 Q5: beside a gap, "no findings" is never the bare sentence — it would read as a clean result.
   if (!findings.length) {
-    lines.push(listed.length
-      ? `<p>No findings were recorded for the ${c.written} hosts scanned in this run, and ${gapOnlyClause(listed, 'in the appendix')}</p>`
-      : `<p>No findings were recorded for the ${c.written} hosts scanned in this run.</p>`);
+    const lead = `No findings were recorded for the ${c.written} hosts scanned in this run`;
+    lines.push(`<p>${notCleanSentence(lead, listed, 'in the appendix', runAuditClause(model)) ?? `${lead}.`}</p>`);
   }
   return lines.join('\n');
 }
@@ -445,7 +476,7 @@ ${renderKevEpss(model)}
 </section>`;
 }
 
-function renderTopRisks(findings, listed) {
+function renderTopRisks(findings, listed, runAudits = null) {
   // A passing check is not a risk. PASS only stayed out of this section by ranking below
   // 105 real findings; on a CLEAN scan the section titled "Top Risks" would have listed
   // the passing checks themselves.
@@ -457,9 +488,8 @@ function renderTopRisks(findings, listed) {
     return `<section id="top-risks">
 <h2>Top Risks</h2>
 <p>${rule}</p>
-<p>${listed.length
-    ? `No findings were recorded in this run, and ${gapOnlyClause(listed, 'in the appendix')}`
-    : 'No findings were recorded in this run.'}</p>
+<p>${notCleanSentence('No findings were recorded in this run', listed, 'in the appendix', runAudits)
+    ?? 'No findings were recorded in this run.'}</p>
 </section>`;
   }
   // ⚠️ Deliberately NO data-row-severity attribute here. The chart/table agreement invariant
@@ -527,11 +557,10 @@ ${rows}
 </table>`;
 }
 
-function renderFindingsTable(findings, listed = []) {
+function renderFindingsTable(findings, listed = [], audits = null) {
   if (!findings.length) {
-    return listed.length
-      ? `<p>No findings were recorded for this host, and ${gapOnlyClause(listed, 'below')}</p>`
-      : '<p>No findings recorded for this host.</p>';
+    const s = notCleanSentence('No findings were recorded for this host', listed, 'below', audits);
+    return s ? `<p>${s}</p>` : '<p>No findings recorded for this host.</p>';
   }
   const rows = findings.slice().sort(comparePresentation).map((f) => `<tr data-row-severity="${chartSev(f.severity)}">
 <td class="${sevClass(f.severity)}">${escapeHtml(f.severity)}</td>
@@ -604,6 +633,8 @@ ${rows}
 // scan attempt by construction (`path.basename(outDir)`, timestamped — cli.mjs).
 function renderAppendix(model) {
   const pluginByDir = new Map((model.plugins?.byHost ?? []).map((h) => [h.dir, h.status]));
+  // B34: each host's own set, keyed by DIRECTORY as its plugin table is (CC-2) — never the run's.
+  const auditsByDir = new Map((model.plugins?.byHost ?? []).map((h) => [h.dir, hostAuditsNotCompleted(h.status)]));
 
   const sections = (model.hosts ?? []).map((h) => {
     // G-72 (v394 Q4 b): the SECOND array. The cover, Top Risks and the chart read the flattened model.findings; this section
@@ -614,7 +645,7 @@ function renderAppendix(model) {
 <h3>${escapeHtml(h.host)} — ${reach}</h3>
 <p class="dir">Evidence directory: ${escapeHtml(h.dir ?? '')}</p>
 ${renderPluginStatus(pluginByDir.get(h.dir))}
-${renderFindingsTable(findings, gaps)}${renderCoverageGaps(gaps)}
+${renderFindingsTable(findings, gaps, hostAuditClause(auditsByDir.get(h.dir) ?? []))}${renderCoverageGaps(gaps)}
 </section>`;
   }).join('\n');
 
@@ -867,7 +898,7 @@ export function renderExecutiveReport(model, brand, { renderedAt = new Date(), d
 </head>
 <body>
 ${renderCover(model, brand, renderedAt, findings, listed)}
-${renderTopRisks(findings, listed)}
+${renderTopRisks(findings, listed, runAuditClause(model))}
 ${renderDelta(delta)}
 <section id="chart">
 <h2>Severity Distribution</h2>

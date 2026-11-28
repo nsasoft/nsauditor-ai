@@ -321,6 +321,17 @@ export function manifestNotTested(manifest, host) {
   });
 }
 
+/** The host-level audits a manifest says did NOT COMPLETE, in HOST_AUDITS order: every entry manifestNotTested reports
+ *  except a `skipped` one (R1, EE VERDICT-v435 G2: "not skipped", never a list of statuses, so a status the manager does
+ *  not write today is named — the Summary line lists it). ONE rule in ONE place (B34, VERDICT-v435 ADDENDUM-1 S1): the md
+ *  Findings paragraph and the `report` page's three sentences both read it, so the two faces cannot disagree. A skipped
+ *  audit (060 declining an IP-address target, 040 behind its host-up gate) is not here: its not-tested line is its only
+ *  disclosure, a stated limit. */
+export function hostAuditsNotCompleted(manifest) {
+  const notTested = manifestNotTested(manifest, '');
+  return HOST_AUDITS.filter((a) => notTested.some((n) => n.key === a.key && n.status !== 'skipped'));
+}
+
 /** Keys an adapter lands that are NOT findings — each with the reason, so the census cannot be satisfied silently. */
 export const DECLARED_NON_FINDING_KEYS = Object.freeze({
   algorithms: 'the SSH algorithm inventory the server offered; weakAlgorithms is its graded subset',

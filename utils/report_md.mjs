@@ -9,7 +9,7 @@
 // minimal report (header + "no services detected") rather than throwing, so callers
 // don't need to guard before invocation.
 
-import { conclusionFindings, conclusionNotTested, HOST_AUDITS, manifestNotTested, normalizeSeverity, SERVICE_FLAGS, SEVERITY_ORDER } from './service_flags.mjs';
+import { conclusionFindings, conclusionNotTested, hostAuditsNotCompleted, manifestNotTested, normalizeSeverity, SERVICE_FLAGS, SEVERITY_ORDER } from './service_flags.mjs';
 import { shapeHostFindings, isCoverageGap, isGapOnly, coverageGapText } from './report_inputs.mjs';
 
 const SEVERITIES = SEVERITY_ORDER;
@@ -250,12 +250,10 @@ export function buildMarkdownReport(scanData) {
     // manifestNotTested, the reader the Summary line uses. A `skipped` audit is NOT named — 060 declines every IP-address
     // target, and a sentence printed on most scans stops being read — so its Summary line is its only disclosure (a
     // stated LIMIT); per-service NOT TESTED checks are not named either. With neither, the text is byte-equal to before.
-    // R1 (VERDICT-v435 G2): the condition is "not skipped", never a list of statuses. manifestNotTested already drops
-    // `ran` and a missing status, so a status the manager does not write today (it writes ran, skipped, timeout, error)
-    // is named, not passed over — the Summary line lists it, and the two must not disagree.
-    const incomplete = HOST_AUDITS
-      .filter((a) => hostAuditsNotTested.some((n) => n.key === a.key && n.status !== 'skipped'))
-      .map((a) => `the ${a.check}`);
+    // R1 (VERDICT-v435 G2) + B34 S1: the rule ("not skipped", never a list of statuses) lives in ONE place,
+    // hostAuditsNotCompleted, which the `report` page reads as well — a status the manager does not write today is named,
+    // not passed over, as the Summary line lists it.
+    const incomplete = hostAuditsNotCompleted(scanData.manifest).map((a) => `the ${a.check}`);
     const clauses = [
       gaps?.length ? `${gaps.length} coverage-gap ${gaps.length === 1 ? 'row was' : 'rows were'} recorded, listed under `
         + 'Coverage gaps below' : null,
