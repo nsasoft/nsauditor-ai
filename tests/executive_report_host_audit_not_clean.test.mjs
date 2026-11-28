@@ -57,8 +57,10 @@ const FINDING = stub('1120', 'Finding Stub', async () => ({ findings: [{ severit
 const conclusionFiles = (root) => fs.readdirSync(root, { recursive: true }).map(String).filter((f) => f.endsWith('scan_conclusion_raw.json'));
 const absent = () => { throw Object.assign(new Error('not installed'), { code: 'MODULE_NOT_FOUND' }); };
 /** One run over the given hosts, each with its own stubs; the executive html of it (Pro). `strip`: delete pluginStatus
- *  from every conclusion file before the run is sealed — a record written before pluginStatus existed. */
-async function page(hosts, { strip = false, expect = {} } = {}) {
+ *  from every conclusion file before the run is sealed — a record written before pluginStatus existed. `rewrite`
+ *  ({ id: status }): after the manager's status is checked, set that entry's status in the conclusion file before the
+ *  run is sealed — a status the manager does not write today (R2 a). */
+async function page(hosts, { strip = false, rewrite = {}, expect = {} } = {}) {
   const outRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nsa-b34-'));
   process.env.SCAN_OUT_PATH = outRoot; process.env.NSAUDITOR_LICENSE_KEY = 'not-a-licence'; delete process.env.OPENAI_OUT_PATH;
   const runId = newRunId();
@@ -75,7 +77,13 @@ async function page(hosts, { strip = false, expect = {} } = {}) {
     for (const [id, status] of Object.entries(h.expect ?? {})) {
       assert.equal(j.pluginStatus?.find((p) => String(p?.id) === id)?.status, status, `positive control: the manager wrote ${id} ${status} for ${h.host}`);
     }
-    if (strip) { delete j.pluginStatus; fs.writeFileSync(file, JSON.stringify(j), 'utf8'); }
+    for (const [id, status] of Object.entries(rewrite)) {
+      const entry = j.pluginStatus?.find((p) => String(p?.id) === id);
+      assert.ok(entry, `the conclusion file for ${h.host} carries a ${id} entry to rewrite`);
+      entry.status = status;
+    }
+    if (strip) delete j.pluginStatus;
+    if (strip || Object.keys(rewrite).length) fs.writeFileSync(file, JSON.stringify(j), 'utf8');
   }
   await finalizeRunRecord(outRoot, runId, { finishedAt: START });
   await sealRunRecord(outRoot, runId);
@@ -162,17 +170,38 @@ test('(S5) with a counted finding nothing is added: no "No findings" sentence an
 });
 
 // ── S1, S2, S3 ────────────────────────────────────────────────────────────────────────────────────────────────────────
+// R2 (b) (EE VERDICT-v436 G3): every leg that reads Top Risks reads the cover too, and every S2/S3 leg reads both, so
+// the cover is asserted wherever Top Risks is (the two call the same function today; nothing in the suite said so).
+/** The 040 TIMED OUT leg's three sentences, one host, no gap row — the ERRORED and `aborted` legs equal them. */
+const T040 = {
+  cover: `<p>No findings were recorded for the 1 hosts scanned in this run, and ${C040} did not complete on 1 host ${WHERE_RUN}`,
+  top: `<p>No findings were recorded in this run, and ${C040} did not complete on 1 host ${WHERE_RUN}`,
+  host: `<p>No findings were recorded for this host, and ${C040} did not complete ${WHERE_HOST_1}`,
+};
+const assertT040 = (s) => {
+  assert.equal(s.cover, T040.cover, 'cover');
+  assert.equal(s.top, T040.top, 'Top Risks');
+  assert.equal(s.host[A], T040.host, `host ${A}`);
+};
+
 test('(S2, S3) 040 TIMED OUT, no gap row: the three sentences name it and say it is not a clean result', async () => {
-  const s = sentences(await page([{ host: A, plugins: [timedOut('040', TLS)], expect: { '040': 'timeout' } }]));
-  assert.equal(s.cover, `<p>No findings were recorded for the 1 hosts scanned in this run, and ${C040} did not complete on 1 host ${WHERE_RUN}`);
-  assert.equal(s.top, `<p>No findings were recorded in this run, and ${C040} did not complete on 1 host ${WHERE_RUN}`);
-  assert.equal(s.host[A], `<p>No findings were recorded for this host, and ${C040} did not complete ${WHERE_HOST_1}`);
+  assertT040(sentences(await page([{ host: A, plugins: [timedOut('040', TLS)], expect: { '040': 'timeout' } }])));
 });
 
 test('(S2, S3) 040 ERRORED: the same three sentences', async () => {
-  const s = sentences(await page([{ host: A, plugins: [errored('040', TLS)], expect: { '040': 'error' } }]));
-  assert.equal(s.cover, `<p>No findings were recorded for the 1 hosts scanned in this run, and ${C040} did not complete on 1 host ${WHERE_RUN}`);
-  assert.equal(s.host[A], `<p>No findings were recorded for this host, and ${C040} did not complete ${WHERE_HOST_1}`);
+  assertT040(sentences(await page([{ host: A, plugins: [errored('040', TLS)], expect: { '040': 'error' } }])));
+});
+
+// R2 (a) (EE VERDICT-v436 G2): the one-rule source leg below pins the IMPORT, not the rule — an allow-list of
+// timeout/error put in front of hostAuditsNotCompleted on the page names neither HOST_AUDITS nor 'skipped' and passed
+// every leg, because no page leg used another status. This one does: the real run's 040 entry, rewritten to `aborted`
+// in the conclusion file (as S4 d rewrites it), reads exactly as TIMED OUT. It is green on landing; its proof is the
+// mutant record (the page allow-list and the shared rule back to a status list, each red on this leg by name).
+test('(R2 a) 040 with a status the manager does not write today (aborted, rewritten in the conclusion file): the TIMED OUT leg\'s three sentences', async () => {
+  const h = await page([{ host: A, plugins: [timedOut('040', TLS)], expect: { '040': 'timeout' } }], { rewrite: { '040': 'aborted' } });
+  assert.ok(h.includes(`<td>${TLS.replace('&', '&amp;')}</td>\n<td>aborted</td>`), 'positive control: the page read the rewritten status');
+  assert.ok(!h.includes('<td>timeout</td>'), 'positive control: no timeout status is left on the page');
+  assertT040(sentences(h));
 });
 
 test('(S2, S3) 040 timed out WITH a gap row: both named, "not a clean result" ONCE in each sentence', async () => {
@@ -185,20 +214,21 @@ test('(S2, S3) 040 timed out WITH a gap row: both named, "not a clean result" ON
 
 test('(S2, S3) 060 TIMED OUT: the DNS-security audit is named', async () => {
   const s = sentences(await page([{ host: A, plugins: [timedOut('060', DNS)], expect: { '060': 'timeout' } }]));
+  assert.equal(s.cover, `<p>No findings were recorded for the 1 hosts scanned in this run, and ${C060} did not complete on 1 host ${WHERE_RUN}`);
   assert.equal(s.top, `<p>No findings were recorded in this run, and ${C060} did not complete on 1 host ${WHERE_RUN}`);
   assert.equal(s.host[A], `<p>No findings were recorded for this host, and ${C060} did not complete ${WHERE_HOST_1}`);
 });
 
 test('(S2, S3) 040 timed out AND 060 errored on one host: both named in HOST_AUDITS order, each with its host count', async () => {
   const s = sentences(await page([{ host: A, plugins: [errored('060', DNS), timedOut('040', TLS)], expect: { '040': 'timeout', '060': 'error' } }]));
+  assert.equal(s.cover, `<p>No findings were recorded for the 1 hosts scanned in this run, and ${C040} did not complete on 1 host and ${C060} on 1 host ${WHERE_RUN}`);
   assert.equal(s.top, `<p>No findings were recorded in this run, and ${C040} did not complete on 1 host and ${C060} on 1 host ${WHERE_RUN}`);
   assert.equal(s.host[A], `<p>No findings were recorded for this host, and ${C040} and ${C060} did not complete ${WHERE_HOST_N}`);
 });
 
 test('(S2 × S4 b) 040 timed out beside 060 SKIPPED — the IP-target case: only 040 is named', async () => {
   const s = sentences(await page([{ host: A, plugins: [timedOut('040', TLS), skipped('060', DNS, IP_DECLINE(A))], expect: { '040': 'timeout', '060': 'skipped' } }]));
-  assert.equal(s.host[A], `<p>No findings were recorded for this host, and ${C040} did not complete ${WHERE_HOST_1}`);
-  assert.equal(s.top, `<p>No findings were recorded in this run, and ${C040} did not complete on 1 host ${WHERE_RUN}`);
+  assertT040(s);
 });
 
 test('(S3, two hosts) 040 timed out on A only: the RUN sentences say 1 host; A is named, B reads as today', async () => {
@@ -211,12 +241,14 @@ test('(S3, two hosts) 040 timed out on A only: the RUN sentences say 1 host; A i
 
 test('(S3, two hosts) 040 timed out on BOTH: the count is derived — 2 hosts', async () => {
   const s = sentences(await page([{ host: A, plugins: [timedOut('040', TLS)], expect: { '040': 'timeout' } }, { host: B, plugins: [errored('040', TLS)], expect: { '040': 'error' } }]));
+  assert.equal(s.cover, `<p>No findings were recorded for the 2 hosts scanned in this run, and ${C040} did not complete on 2 hosts ${WHERE_RUN}`);
   assert.equal(s.top, `<p>No findings were recorded in this run, and ${C040} did not complete on 2 hosts ${WHERE_RUN}`);
   for (const x of [A, B]) assert.equal(s.host[x], `<p>No findings were recorded for this host, and ${C040} did not complete ${WHERE_HOST_1}`);
 });
 
 test('(S3, two hosts) 040 timed out on A and 060 on B: each audit with its own count; each host names only its own', async () => {
   const s = sentences(await page([{ host: A, plugins: [timedOut('040', TLS), ran('060', DNS)], expect: { '040': 'timeout' } }, { host: B, plugins: [ran('040', TLS), timedOut('060', DNS)], expect: { '060': 'timeout' } }]));
+  assert.equal(s.cover, `<p>No findings were recorded for the 2 hosts scanned in this run, and ${C040} did not complete on 1 host and ${C060} on 1 host ${WHERE_RUN}`);
   assert.equal(s.top, `<p>No findings were recorded in this run, and ${C040} did not complete on 1 host and ${C060} on 1 host ${WHERE_RUN}`);
   assert.equal(s.host[A], `<p>No findings were recorded for this host, and ${C040} did not complete ${WHERE_HOST_1}`);
   assert.equal(s.host[B], `<p>No findings were recorded for this host, and ${C060} did not complete ${WHERE_HOST_1}`);
