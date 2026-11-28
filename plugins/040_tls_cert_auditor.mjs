@@ -64,7 +64,8 @@ export const TLS_AUDIT_TIMEOUT_DEFAULT_MS = 8000;
 export function tlsAuditTimeoutMs(opts = {}, env = process.env, warn = (line) => process.stderr.write(line + "\n")) {
   const raw = opts.timeoutMs || env.TLS_AUDIT_TIMEOUT_MS;
   if (!raw) return TLS_AUDIT_TIMEOUT_DEFAULT_MS;
-  const n = /^[0-9]+$/.test(String(raw)) ? Number(raw) : NaN;
+  const s = String(raw);                       // ONE coercion: the string tested is the string converted
+  const n = /^[0-9]+$/.test(s) ? Number(s) : NaN;
   if (Number.isSafeInteger(n)) return n;
   warn(`[040] ${opts.timeoutMs ? "the timeoutMs option" : "TLS_AUDIT_TIMEOUT_MS"} is not a whole number of milliseconds; using ${TLS_AUDIT_TIMEOUT_DEFAULT_MS}.`);
   return TLS_AUDIT_TIMEOUT_DEFAULT_MS;
