@@ -50,9 +50,29 @@ const SEVERITY_RANK = { pass: 0, info: 1, low: 2, medium: 3, high: 4, critical: 
 //    TLS_AUDIT_MIN_EC_BITS=256
 //
 
+// ── THE TIMER VALUE: ONE RULE FOR EVERY SOURCE (B38, EE RULINGS-v438 ADDENDUM-1) ──────────────────────────────────────
+// Through CE 1.2.0 this read parseInt(opts.timeoutMs || TLS_AUDIT_TIMEOUT_MS || "8000"). `abc` gave NaN: socket.setTimeout
+// threw after tls.connect and before the 'error' listener, so the first refused port ended the PROCESS (the CLI exited 1 with
+// no report; the MCP server died mid-call). `-5` and a 400-digit value threw inside tls.connect, and the port was listed as
+// failed with ERR_OUT_OF_RANGE though it was never probed. `1.5`, `5e3` and `8s` silently became 1, 5 and 8 ms. Measured on
+// d95faaf and on this code: EE Z/b38-v370.
+// The rule: a whole number of milliseconds written in digits only, that a JavaScript number holds exactly → that number
+// (`0` keeps the timer off). Anything else → the default, said once per audit on stderr, naming the variable and never
+// echoing the value (stdout is scan_host's protocol). Which source wins is unchanged: the option when set, then the env.
+// A value above 2147483647 is still taken, and Node truncates it with a TimeoutOverflowWarning: B29, on the board.
+export const TLS_AUDIT_TIMEOUT_DEFAULT_MS = 8000;
+export function tlsAuditTimeoutMs(opts = {}, env = process.env, warn = (line) => process.stderr.write(line + "\n")) {
+  const raw = opts.timeoutMs || env.TLS_AUDIT_TIMEOUT_MS;
+  if (!raw) return TLS_AUDIT_TIMEOUT_DEFAULT_MS;
+  const n = /^[0-9]+$/.test(String(raw)) ? Number(raw) : NaN;
+  if (Number.isSafeInteger(n)) return n;
+  warn(`[040] ${opts.timeoutMs ? "the timeoutMs option" : "TLS_AUDIT_TIMEOUT_MS"} is not a whole number of milliseconds; using ${TLS_AUDIT_TIMEOUT_DEFAULT_MS}.`);
+  return TLS_AUDIT_TIMEOUT_DEFAULT_MS;
+}
+
 function loadConfig(opts = {}) {
   return {
-    timeoutMs:          parseInt(opts.timeoutMs          || process.env.TLS_AUDIT_TIMEOUT_MS          || "8000", 10),
+    timeoutMs:          tlsAuditTimeoutMs(opts),
     expiryWarnDays:     parseInt(opts.expiryWarnDays     || process.env.TLS_AUDIT_EXPIRY_WARN_DAYS    || "30", 10),
     expiryCriticalDays: parseInt(opts.expiryCriticalDays || process.env.TLS_AUDIT_EXPIRY_CRITICAL_DAYS || "7", 10),
     minRsaBits:         parseInt(opts.minRsaBits         || process.env.TLS_AUDIT_MIN_RSA_BITS        || "2048", 10),
