@@ -60,24 +60,41 @@ const SEVERITY_RANK = { pass: 0, info: 1, low: 2, medium: 3, high: 4, critical: 
 // (`0` keeps the timer off). Anything else → the default, said once per audit on stderr, naming the variable and never
 // echoing the value (stdout is scan_host's protocol). Which source wins is unchanged: the option when set, then the env.
 // A value above 2147483647 is still taken, and Node truncates it with a TimeoutOverflowWarning: B29, on the board.
-export const TLS_AUDIT_TIMEOUT_DEFAULT_MS = 8000;
-export function tlsAuditTimeoutMs(opts = {}, env = process.env, warn = (line) => process.stderr.write(line + "\n")) {
-  const raw = opts.timeoutMs || env.TLS_AUDIT_TIMEOUT_MS;
-  if (!raw) return TLS_AUDIT_TIMEOUT_DEFAULT_MS;
+//
+// ── THE FOUR THRESHOLDS: THE SAME RULE (B39, EE RULINGS-v439 ADDENDUM-1) ──────────────────────────────────────────────
+// CE 1.2.0 read TLS_AUDIT_EXPIRY_WARN_DAYS / _EXPIRY_CRITICAL_DAYS / _MIN_RSA_BITS / _MIN_EC_BITS (and their options) as
+// parseInt(option || env || default). NaN makes every comparison false. Driven on 4ae5d78, which carried the same four lines,
+// with `abc`: WARN_DAYS → no cert_expiring_soon; MIN_RSA_BITS → no weak_rsa_key; CRITICAL_DAYS → a certificate inside the
+// critical window read MEDIUM cert_expiring_soon, not CRITICAL cert_expiring_critical; MIN_EC_BITS → no weak_ec_key (driven at
+// analyzeKeyStrength, not over TLS: node:tls completes no handshake on a P-224 certificate). Nothing on stderr. For WARN_DAYS and
+// MIN_RSA_BITS, `-5`, `1.5` and `2k` (parseInt read them as -5, 1 and 2) gave the same misses. Each now takes the timer's rule,
+// with its own default, so a value parseInt took by its prefix (` 4096`, `3072bits`) now gives the default and the line; `0`
+// keeps today's meaning (the check that value governs is off). The legs: tests/tls_threshold_values.test.mjs.
+const stderrLine = (line) => process.stderr.write(line + "\n");
+function wholeNumberSetting(optName, optValue, envName, envValue, unit, fallback, warn) {
+  const raw = optValue || envValue;
+  if (!raw) return fallback;
   const s = String(raw);                       // ONE coercion: the string tested is the string converted
   const n = /^[0-9]+$/.test(s) ? Number(s) : NaN;
   if (Number.isSafeInteger(n)) return n;
-  warn(`[040] ${opts.timeoutMs ? "the timeoutMs option" : "TLS_AUDIT_TIMEOUT_MS"} is not a whole number of milliseconds; using ${TLS_AUDIT_TIMEOUT_DEFAULT_MS}.`);
-  return TLS_AUDIT_TIMEOUT_DEFAULT_MS;
+  warn(`[040] ${optValue ? `the ${optName} option` : envName} is not a whole number of ${unit}; using ${fallback}.`);
+  return fallback;
 }
 
-function loadConfig(opts = {}) {
+export const TLS_AUDIT_TIMEOUT_DEFAULT_MS = 8000;
+export function tlsAuditTimeoutMs(opts = {}, env = process.env, warn = stderrLine) {
+  return wholeNumberSetting("timeoutMs", opts.timeoutMs, "TLS_AUDIT_TIMEOUT_MS", env.TLS_AUDIT_TIMEOUT_MS, "milliseconds", TLS_AUDIT_TIMEOUT_DEFAULT_MS, warn);
+}
+
+// Called once per run(), so a replaced value is said once per audit, never once per port or once per process.
+export function loadConfig(opts = {}, env = process.env, warn = stderrLine) {
+  const read = (optName, envName, unit, fallback) => wholeNumberSetting(optName, opts[optName], envName, env[envName], unit, fallback, warn);
   return {
-    timeoutMs:          tlsAuditTimeoutMs(opts),
-    expiryWarnDays:     parseInt(opts.expiryWarnDays     || process.env.TLS_AUDIT_EXPIRY_WARN_DAYS    || "30", 10),
-    expiryCriticalDays: parseInt(opts.expiryCriticalDays || process.env.TLS_AUDIT_EXPIRY_CRITICAL_DAYS || "7", 10),
-    minRsaBits:         parseInt(opts.minRsaBits         || process.env.TLS_AUDIT_MIN_RSA_BITS        || "2048", 10),
-    minEcBits:          parseInt(opts.minEcBits          || process.env.TLS_AUDIT_MIN_EC_BITS         || "256", 10),
+    timeoutMs:          tlsAuditTimeoutMs(opts, env, warn),
+    expiryWarnDays:     read("expiryWarnDays",     "TLS_AUDIT_EXPIRY_WARN_DAYS",     "days", 30),
+    expiryCriticalDays: read("expiryCriticalDays", "TLS_AUDIT_EXPIRY_CRITICAL_DAYS", "days", 7),
+    minRsaBits:         read("minRsaBits",         "TLS_AUDIT_MIN_RSA_BITS",         "bits", 2048),
+    minEcBits:          read("minEcBits",          "TLS_AUDIT_MIN_EC_BITS",          "bits", 256),
     // The second look's cipher string (see trustAtLevelZero). `opts._trustCheckCiphers` is a TEST SEAM, absent in every real
     // invocation: it stands in for a runtime that refuses the level-0 handshake, with a string no runtime accepts.
     trustCheckCiphers:  opts._trustCheckCiphers || TRUST_CHECK_CIPHERS,
