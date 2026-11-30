@@ -6,6 +6,62 @@ For Enterprise Edition release notes, see [`@nsasoft/nsauditor-ai-ee`](https://w
 
 ---
 
+## Unreleased
+
+**Security fix. Every Community release from 0.1.0 through 1.2.0 is affected. Upgrade to 1.2.1.**
+
+A scanned web server can answer with a redirect whose `Location` header carries a user name and password
+(`http://user:pass@host/…`). That userinfo is a credential of the scanned host. 006 HTTP Probe copied the header into its
+banner, and the banner reached every output written from the scan.
+
+**What to do**
+- Upgrade to 1.2.1.
+- If a host you scanned may have returned a credential in a redirect, rotate that credential. Rotate it even if only an
+  AI assistant saw it: upgrading does not remove it from a saved scan, a CI log or a conversation history.
+- Review CI logs and other places that kept the scanner's stdout, and the saved scan outputs listed below.
+
+**Where the userinfo went**
+- stdout, the conclusion JSON and HTML, and the AI payload file.
+- With AI analysis on, the request sent to your AI provider.
+- Through the MCP `scan_host` tool, the tool result returned to the MCP client (measured on 1.2.0, three spellings). When
+  the client is an AI assistant, the userinfo entered that assistant's context. The other MCP tools were not tested.
+- 028 UPnP wrote a device's SSDP `LOCATION`, userinfo included, into its row and its debug lines. This was tested at the
+  plugin, not driven through the CLI.
+
+**Which spellings, and what was driven**
+- Until 1.2.0 the ordinary form `http://user:pass@host/` was written too. In 1.2.0 the plugin manager's receipt scrub
+  removed that form and no other: a network-path reference (`//user:pass@host/`), the backslash form
+  (`http:\\user:pass@host/`) and a special scheme with fewer than two slashes (`https:user:pass@host/`) were still written.
+- Driven with the ordinary form: 0.1.0, 0.2.56, 0.2.57, 1.0.0, 1.1.0, 1.1.1 and 1.1.2 wrote it; 1.2.0 did not. Driven
+  with the network-path and backslash forms: 0.1.0 and 1.2.0 wrote them. The `https:user:pass@` form was driven on 1.2.0
+  through MCP `scan_host`. The releases between were read, not driven: 006 has copied the `Location` header since 0.1.0.
+  In 1.1.2, 010 Webapp Detector's error text carried the ordinary form as well.
+
+**What 1.2.1 changes**
+- 006 HTTP Probe, 028 UPnP and 010 Webapp Detector's header line write a `Location` with its userinfo replaced by
+  `<credentials>`, in every spelling a URL parser reads as credentials when it resolves the value against an http page
+  or an https page. The rest of the value is written as the server sent it, without its query and fragment as before.
+- A `Location` that either page cannot read is written as `<unreadable location>`, never as its bytes. This includes a
+  value that begins `http:` or `https:` without `//` and that the other page cannot read as a host: a bare `http:`,
+  `http:/`, `http:?q`, `http:foo bar`.
+- The plugin manager's receipt scrub, the second layer, now also recognises the network-path and backslash forms and a
+  special scheme with fewer than two slashes, in one pass whose time grows linearly with the length of what a host
+  wrote. 010's error text (the URL in a failed fetch or a redirect-limit line) passes through this scrub; it is that
+  text's only layer.
+
+**Stated limits**
+- The scanner writes a URL's path as the host sent it, and a path can hold a secret. From an http page,
+  `http:user:pass@host/p` is a path: 010 follows it as one and writes the path of the followed redirect, while 006 writes
+  `<credentials>` for the same bytes because it reads both pages.
+- The receipt scrub is lexical and stops at whitespace, so a userinfo holding a space or a tab passes it. 006 and 028
+  remove those.
+- 028's device `manufacturerURL` and WSD's `XAddrs` are written through the receipt scrub alone; whether either reaches
+  an output was not established.
+- The MCP tools other than `scan_host` were not tested, and `scan_host` was driven with its authentication check
+  disabled on the test process.
+
+Paired with Enterprise 2.2.0.
+
 ## 1.2.0 (2026-11-24) — Node.js 24.22.3; a helper-printed proxy password removed from plugin results; a scan target is one address; no variable chooses the TLS scanner's module; the NVD lookup refuses a redirect and an answer with no vulnerabilities list; paired with Enterprise 2.2.0
 
 - **Security: the 1.1.2 fix is in this release.** A `.env` in the working directory is not read, and `NSAUDITOR_PLUGIN_PATH` entries load only when they are absolute directories under the home directory: for the CLI the home it started with, for the MCP server the home in effect at its first tool call, after `NSA_ENV_FILE` is applied (the 1.1.2 limit, unchanged here). The change and its tests are carried onto this line unchanged from 1.1.2; the upgrade effect and the stated limits are the 1.1.2 entry below. `tests/changelog_deprecation_pointer.test.mjs` keeps that entry in this file, because the npm notice on every version below 1.1.2 points at it.

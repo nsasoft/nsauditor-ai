@@ -52,7 +52,8 @@ function withoutUserinfo(v) {
   // alone exactly where the value read userinfo: anything else means the bytes and a parse disagree about where the
   // userinfo was, and the value is not written at all. Of these clauses only `every` has a fixture that reaches it alone
   // (MISPLACED in the test); for the null compare, the host, the password and the no-userinfo page no such input is known
-  // (VERDICT-v481 C4, 1,500,000 generated values). Not finding one is not proof that none exists, so they stay.
+  // (VERDICT-v482 probe-e on this code: 2,000,000 generated values, 0 differences). Not finding one is not proof that none
+  // exists, so they stay.
   const agrees = before.every((u, i) => {
     const o = after[i];
     if (o === null) return false;

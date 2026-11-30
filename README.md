@@ -17,7 +17,24 @@ NSAuditor AI is the open-source core of a privacy-first security intelligence pl
 
 ## What's New
 
-**Latest: CE 1.2.0 + Enterprise 2.2.0 — *Node.js 24.22.3; a helper-printed proxy password removed from plugin results; a scan target is one address; the NVD lookup refuses a redirect and an answer with no vulnerabilities list*.**
+**Latest: CE 1.2.1 + Enterprise 2.2.0 — *security fix: a redirect's user name and password are no longer written into scan output*.**
+⚠️ **Every Community release from 0.1.0 through 1.2.0 is affected. Upgrade to 1.2.1.** A scanned web server's redirect
+can carry a user name and password in its `Location` header (`http://user:pass@host/…`). 006 HTTP Probe copied that
+header into its banner, and it reached stdout, the saved scan outputs, the request sent to your AI provider when AI
+analysis was on, and the result of the MCP `scan_host` tool. Rotate any credential a scanned host may have returned in a
+redirect, even if only an AI assistant saw it, and review CI logs that kept the scanner's stdout. In 1.2.1, 006, 028 UPnP
+and 010 Webapp Detector's header line write `<credentials>` in place of the userinfo, in every spelling a URL parser
+reads as credentials, and a `Location` they cannot read as `<unreadable location>`. The scanner still writes a URL's
+path as the host sent it, and a path can hold a secret. What was tested and what this release does not cover are in the
+[CHANGELOG](./CHANGELOG.md). Plugin count UNCHANGED at 27 Community + 29 Enterprise; every coverage matrix UNCHANGED.
+Enterprise 2.2.0 pairs with this release.
+Two limits from Enterprise 1.3.0 still hold in the Pro delta and Enterprise MTTR: a scan made before Enterprise 1.3.0
+could not record a plugin left out of it, so in a comparison with one an agent's row that scan lacks is not refused;
+and a scan that discovered ports with the Nmap plugin (024) alone records no port oracle, so an analysis agent's or the
+CVE mapper's row on a port it did not measure can read RESOLVED and count as closed in MTTR, and the control it failed
+can read PASS — include the port scanner (003).
+
+**Prior: CE 1.2.0 + Enterprise 2.2.0 — *Node.js 24.22.3; a helper-printed proxy password removed from plugin results; a scan target is one address; the NVD lookup refuses a redirect and an answer with no vulnerabilities list*.**
 ⚠️ **The supported runtime floor rises to Node.js 24.22.3**, the November 2026 Node.js security release for the 24 line
 (`engines.node >=24.22.3`); npm only warns on an older runtime, so check `node --version`. Enterprise 2.2.0 pairs with
 this release and declares it as its peer floor (`nsauditor-ai >= 1.2.0`); it refuses to load beside an older Community.
@@ -29,21 +46,6 @@ before any lookup, and every plugin receives the address the host check classifi
 the module the TLS scanner imports. The NVD lookup refuses a redirect, and an NVD answer without a vulnerabilities list is a failed
 lookup, never "no CVEs", and is not cached. What each change does not cover is in the [CHANGELOG](./CHANGELOG.md).
 Plugin count UNCHANGED at 27 Community + 29 Enterprise; every coverage matrix UNCHANGED.
-Two limits from Enterprise 1.3.0 still hold in the Pro delta and Enterprise MTTR: a scan made before Enterprise 1.3.0
-could not record a plugin left out of it, so in a comparison with one an agent's row that scan lacks is not refused;
-and a scan that discovered ports with the Nmap plugin (024) alone records no port oracle, so an analysis agent's or the
-CVE mapper's row on a port it did not measure can read RESOLVED and count as closed in MTTR, and the control it failed
-can read PASS — include the port scanner (003).
-
-**Prior: CE 1.1.2 + Enterprise 2.1.1 — *security fix: env files come only from the environment or `--env`; custom plugin directories must be absolute and under your home directory*.**
-A `.env` in the working directory is no longer read; to use one, pass `--env ./.env`, only for a file you wrote or trust.
-The CLI takes the variables your shell exports and the file you pass with `--env <file>`; when a working-directory file
-exists and is not the `--env` file, the CLI says so on stderr. `NSAUDITOR_PLUGIN_PATH` entries load only when they
-are absolute directories under the home directory (for the CLI the home it started with; for the MCP server the
-home in effect at its first tool call, after `NSA_ENV_FILE` is applied), and every directory loaded or entry refused
-is named on stderr. The upgrade effect and the stated limits are in the [CHANGELOG](./CHANGELOG.md). Plugin count
-UNCHANGED at 27 Community + 29 Enterprise; every coverage matrix UNCHANGED; Enterprise 2.1.1 paired with that release
-and did not raise its Community peer floor; Enterprise 2.2.0 raises it (see Latest above).
 
 For the full per-release history — every prior cycle, in detail — see [CHANGELOG.md](./CHANGELOG.md). This README keeps only the current release headline.
 
