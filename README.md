@@ -17,7 +17,7 @@ NSAuditor AI is the open-source core of a privacy-first security intelligence pl
 
 ## What's New
 
-**Latest: CE 1.2.1 + Enterprise 2.2.0 — *security fix: a redirect's user name and password are no longer written into scan output*.**
+**Latest: CE 1.2.1 + Enterprise 2.2.0 — *security fix: 006 HTTP Probe, 028 UPnP and 010 Webapp Detector's header line replace the user name and password in a `Location` a scanned host sent*.**
 ⚠️ **Every Community release from 0.1.0 through 1.2.0 is affected. Upgrade to 1.2.1.** A scanned web server's redirect
 can carry a user name and password in its `Location` header (`http://user:pass@host/…`). 006 HTTP Probe copied that
 header into its banner, and it reached stdout, the saved scan outputs the CHANGELOG lists, the request sent to your AI

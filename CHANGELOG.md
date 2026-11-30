@@ -6,7 +6,7 @@ For Enterprise Edition release notes, see [`@nsasoft/nsauditor-ai-ee`](https://w
 
 ---
 
-## Unreleased
+## 1.2.1 (2026-11-30) — security fix: 006 HTTP Probe, 028 UPnP and 010 Webapp Detector's header line replace the user name and password in a `Location` a scanned host sent; the receipt scrub recognises more spellings and runs in one pass; paired with Enterprise 2.2.0
 
 **Security fix. Every Community release from 0.1.0 through 1.2.0 is affected. Upgrade to 1.2.1.**
 
@@ -57,7 +57,8 @@ banner, and the banner reached the outputs listed below.
   passes through this scrub; it is that text's only layer.
 - In 1.2.0 the receipt scrub's time grew much faster than the length of a long unbroken run of letters a host wrote:
   17.7 s for 128,000 characters, measured on the function. How long a string a plugin can hand the scrub was not
-  measured. 1.2.1 replaces it with one pass; on 13 input families the tests bound it under 1 s at 200,000 characters.
+  measured. 1.2.1 replaces it with one pass; the tests fail if any of 13 input families takes 1 s or more at
+  200,000 characters.
 
 **Stated limits**
 - The scanner writes a URL's path as the host sent it, and a path can hold a secret. From an http page,
