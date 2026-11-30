@@ -344,8 +344,11 @@ test('(c7) only utils/scan_pin.mjs converts a host name to its ASCII form — ev
 // a named import (v387 R-8, v389 R-10). Every load of node:net, counted by the census's own loader derivation, must be one of
 // those two bindings (v390 R-11), so the loads it cannot see are the loader's own L1–L5 and no others; every whole-word `net`
 // in code beyond net.isIP* (and BlockList where declared) must be the namespace binding itself (v390 R-12, v391 — an
-// optional, computed or destructured member, an alias, a spread or the namespace passed on is red; noise direction: a word
-// `net` in a string moves the count); and the rows that say it EQUAL the set derived from code (v390 R-13). Limit, stated:
+// optional, computed or destructured member, an alias, a spread or the namespace passed on is red, an alias beside a colon
+// with no space included, v473 R-15; noise direction: a word `net` in a string, or an object key `net:`, moves the count;
+// limits, each pinned in (w1-r): an identifier written with a unicode escape is the binding to the engine and no `net`
+// word here (v473 G54), and a `net` against a `/` or a `-` with no space is not read — those two stay excluded so a path
+// or a hyphenated word in a string does not count); and the rows that say it EQUAL the set derived from code (v390 R-13). Limit, stated:
 // the census does not count the connect sites of a raw-socket row, so a row and its code moved TOGETHER — the phrase and the
 // witness dropped, a connect added — stays green (v390 P11). An HTTP/1.x
 // request line written by hand is held by (w1-h) (v387 R-9; limits: a request line assembled from pieces, HTTP/2).
@@ -560,7 +563,7 @@ test('(w1-n, first) netModuleLoadsIn: one load per SPECIFIER — two shapes matc
   assert.deepEqual(netModuleLoadsIn("const s = 'node:net'; require.resolve('net'); x.net('net')"), [], 'a bare string, require.resolve, a member named net');
 });
 
-test('(w1-r, first) the whole-word `net` count beyond isIP: the namespace binding itself and nothing else — architect v390 R-12, v391 (a spread)', () => {
+test('(w1-r, first) the whole-word `net` count beyond isIP: the namespace binding itself and nothing else — architect v390 R-12, v391 (a spread), v473 R-15 (a colon)', () => {
   const n = (src, re = NET_WORD_BEYOND_ISIP) => (src.match(re) ?? []).length;
   const bound = "import net from 'node:net';\n";
   // FOURTH QUADRANT FIRST — the binding alone, with every isIP spelling, reads 1: the binding itself.
@@ -572,6 +575,23 @@ test('(w1-r, first) the whole-word `net` count beyond isIP: the namespace bindin
     ['const { connect } = net;', 'a destructured member (v389 N2)'], ['open(net);', 'the namespace passed on'],
     ['const c = { ...net };', 'a spread (v391 P12)']]) {
     assert.equal(n(bound + use), 2, `${why} is read`);
+  }
+  // v473 R-15 (G53): `:` is in neither class, so an alias written with no space beside a colon is read; `node:net` is kept
+  // out by its own lookbehind instead. Both forms, because a row's form is chosen by what it declares.
+  for (const re of [NET_WORD_BEYOND_ISIP, NET_WORD_BEYOND_ISIP_AND_BLOCKLIST]) {
+    const form = re === NET_WORD_BEYOND_ISIP ? 'isIP-only form' : 'BlockList form';
+    for (const [use, why] of [['const zn = 1?net:0; zn.connect({});', 'a ternary alias with no spaces'],
+      ['const zo = {a:net}; zo.a.connect({});', 'an object value with no space']]) {
+      assert.equal(n(bound + use, re), 2, `${why} is read (${form})`);
+    }
+    assert.equal(n(`${bound}const o = { net: 1 };`, re), 2, `NOISE direction, stated: an object key \`net\` counts (${form})`);
+    for (const s of ["const s = 'node:net';", 'const s = `node:net`;', "const s = 'loads node:net now';"]) {
+      assert.equal(n(s, re), 0, `a node:net specifier is not the binding (${form}): ${s}`);
+    }
+    // LIMITS, stated and pinned (v473 G54): each reads as the binding alone. Delete an assertion the day its limit closes.
+    assert.equal(n(`${bound}n\\u0065t.connect({});`, re), 1, `LIMIT: an identifier written with a unicode escape is the binding to the engine and no \`net\` word here (${form})`);
+    assert.equal(n(`${bound}1/net;`, re), 1, `LIMIT: a \`net\` against a \`/\` with no space is not read (${form})`);
+    assert.equal(n(`${bound}1-net;`, re), 1, `LIMIT: a \`net\` against a \`-\` with no space is not read (${form})`);
   }
   assert.equal(n(`${bound}new net.BlockList();`), 2, 'net.BlockList counts in the isIP-only form');
   assert.equal(n(`${bound}new net.BlockList();`, NET_WORD_BEYOND_ISIP_AND_BLOCKLIST), 1, 'and not in the form for the row that declares BlockList');
@@ -650,9 +670,11 @@ const NET_NAMED_BEYOND_ISIP = /import\s*\{(?!\s*isIP\s*\}\s*from)[^}]*\}\s*from\
 const NET_ONLY_SPEC = String.raw`['"](?:node:)?net['"]`;
 // v390 R-12 (v391: a `...net` spread is read): every whole-word `net` in code that is not `net.isIP*` (or `net.BlockList`, in
 // the form for the row that declares it). On a net-only row the only one allowed is the namespace binding itself. Noise
-// direction, stated: a word `net` in a string moves the count.
-const NET_WORD_BEYOND_ISIP = /(?<![\w$:'"`\/-])(?<!(?<!\.\.)\.)net(?![\w$'"`:\/-])(?!\s*\.\s*isIP(?:v4|v6)?\b)/g;
-const NET_WORD_BEYOND_ISIP_AND_BLOCKLIST = /(?<![\w$:'"`\/-])(?<!(?<!\.\.)\.)net(?![\w$'"`:\/-])(?!\s*\.\s*(?:isIP(?:v4|v6)?|BlockList)\b)/g;
+// direction, stated: a word `net` in a string, or an object key `net:`, moves the count. v473 R-15: `:` is in neither
+// character class (it hid `1?net:0` and `{a:net}`); `(?<!node:)` keeps a node:net specifier out instead. Limits, pinned in
+// (w1-r): a unicode-escaped identifier, and a `net` against a `/` or a `-` with no space.
+const NET_WORD_BEYOND_ISIP = /(?<![\w$'"`\/-])(?<!node:)(?<!(?<!\.\.)\.)net(?![\w$'"`\/-])(?!\s*\.\s*isIP(?:v4|v6)?\b)/g;
+const NET_WORD_BEYOND_ISIP_AND_BLOCKLIST = /(?<![\w$'"`\/-])(?<!node:)(?<!(?<!\.\.)\.)net(?![\w$'"`\/-])(?!\s*\.\s*(?:isIP(?:v4|v6)?|BlockList)\b)/g;
 const NET_BINDING_NAMESPACE = new RegExp(String.raw`import\s+(?:\*\s+as\s+)?net\s+from\s*${NET_ONLY_SPEC}|(?:const|let|var)\s+net\s*=\s*(?:await\s+)?(?:require|import)\s*\(\s*${NET_ONLY_SPEC}\s*\)`, 'g');
 const NET_BINDING_NAMED = new RegExp(String.raw`import\s*\{[^}]*\}\s*from\s*${NET_ONLY_SPEC}`, 'g');
 // v390 R-13: "net only for isIP" read off CODE — every load of node:net is a binding a witness can see (R-11), no `net` word
