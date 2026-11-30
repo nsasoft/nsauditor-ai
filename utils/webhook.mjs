@@ -164,15 +164,94 @@ export function redactUrlCredentials(message, env = process.env) {
   return credentialRedactor(env)(message);
 }
 
+const PLACEHOLDER = '<credentials>';
+
+// ── any URL's userinfo, in ONE linear pass (1.2.1, EE boards B289 and B290; VERDICT-v480 B) ────────────────────────
+// Three rules, each a spelling a WHATWG parser reads as credentials. Each ends the userinfo at the LAST `@` of one run of
+// characters that cannot end an authority, and replaces it with <credentials>:
+//  (A) after `scheme://`, any scheme — the run is everything but whitespace, `/`, `?` and `#`, a backslash included
+//      (a non-special scheme's userinfo may hold one);
+//  (B) after a special scheme (http, https, ws, wss, ftp, file) and any run of `/` and `\`, none included: `http:\\…@`,
+//      `http:///…@`, `https:…@`; inside one token, the FIRST special scheme;
+//  (C) after a run of two or more `/` or `\` that no word character precedes — a network-path reference, `//…@`.
+// In (B) and (C) the run is a TOKEN, which stops at `\` as well. The rules are not regexes over the string: a regex retries
+// every start position and scans forward from each, so a long run a scanned host wrote (letters, `http:` repeated, a
+// slash run) made 1.2.0's scrub quadratic — 128k characters took 17.7 s. Here every run is found once, and each rule looks
+// back a bounded or once-only distance from it. The output equals that of the three rules written as regexes and applied
+// in order (A, B, C); tests/location_userinfo_redaction.test.mjs holds those regexes as its oracle.
+// THE LIMIT, stated (VERDICT-v480 G72): the scrub is LEXICAL and stops at whitespace. A userinfo holding a space or a tab,
+// or a slash run split by a tab, passes it; a parser reads those, and so do the producers that parse a Location (006 and
+// 028, through redactLocation), which remove them. The test pins this limit.
+const URL_RUN = /[^\s/?#]+/g;
+const TOKEN = /[^\s/\\?#]+/g;
+const FIRST_SPECIAL_SCHEME = /\b(?:https?|wss?|ftp|file):/i;
+const SPECIAL_SCHEMES = ['https', 'http', 'wss', 'ws', 'ftp', 'file'];
+const WORD = /\w/;
+const SCHEME_CHAR = /[A-Za-z0-9+.-]/;
+const LETTER = /[A-Za-z]/;
+const isSlash = (c) => c === '/' || c === '\\';
+
+/** Whether a scheme (a letter, then letters, digits, `+`, `.` or `-`) ends at index p. Walks back to its first letter. */
+function schemeEndsAt(s, p) {
+  for (let q = p; q >= 0 && SCHEME_CHAR.test(s[q]); q--) if (LETTER.test(s[q])) return true;
+  return false;
+}
+
+/** Whether a special scheme and its `:` end just before index j, with no word character before the scheme. */
+function specialSchemeEndsAt(s, j) {
+  if (s[j - 1] !== ':') return false;
+  for (const name of SPECIAL_SCHEMES) {
+    const k = j - 1 - name.length;
+    if (k >= 0 && s.slice(k, j - 1).replace(/[A-Z]/g, (c) => c.toLowerCase()) === name && (k === 0 || !WORD.test(s[k - 1]))) return true;
+  }
+  return false;
+}
+
+/** Every URL userinfo in `s` replaced by <credentials> — rules (A), (B) and (C) above. */
+function redactUrlUserinfo(s) {
+  const spans = [];
+  for (const m of s.matchAll(URL_RUN)) { // (A): a run that starts right after `scheme://`
+    const at = m[0].lastIndexOf('@');
+    const a = m.index;
+    if (at >= 0 && a >= 4 && s[a - 1] === '/' && s[a - 2] === '/' && s[a - 3] === ':' && schemeEndsAt(s, a - 4)) spans.push([a, a + at]);
+  }
+  for (const m of s.matchAll(TOKEN)) {
+    const at = m[0].lastIndexOf('@');
+    if (at < 0) continue;
+    const t = m.index;
+    let j = t;
+    while (j > 0 && isSlash(s[j - 1])) j--; // the slash run before the token
+    if (t - j >= 2 && (j === 0 || !WORD.test(s[j - 1]))) spans.push([t, t + at]); // (C)
+    else if (t - j >= 1 && specialSchemeEndsAt(s, j)) spans.push([t, t + at]); // (B), its run before the token
+    const f = FIRST_SPECIAL_SCHEME.exec(m[0]); // (B), inside the token
+    if (f && f.index + f[0].length <= at) spans.push([t + f.index + f[0].length, t + at]);
+  }
+  if (spans.length === 0) return s;
+  // Spans end at an `@` and are nested or disjoint; the outermost of each nest is replaced.
+  spans.sort((x, y) => x[0] - y[0] || y[1] - x[1]);
+  const parts = [];
+  let pos = 0;
+  let start = -1;
+  let end = -1;
+  for (const [a, b] of spans) {
+    if (start >= 0 && (a < end || (a === end && b === end))) { if (b > end) end = b; continue; }
+    if (start >= 0) { parts.push(s.slice(pos, start), PLACEHOLDER); pos = end; }
+    start = a;
+    end = b;
+  }
+  parts.push(s.slice(pos, start), PLACEHOLDER, s.slice(end));
+  return parts.join('');
+}
+
 /**
  * redactUrlCredentials with the environment read ONCE, for a caller that redacts many strings (the plugin manager walks
  * every string a plugin returns or throws). Three passes, in order: the EXACT userinfo of the proxy variables followed by
- * `@`; any URL's userinfo; then each proxy secret (proxySecrets) wherever it appears, replaced by `<credentials>`.
+ * `@`; any URL's userinfo (redactUrlUserinfo: three rules, one linear pass, lexical — it stops at whitespace); then each
+ * proxy secret (proxySecrets) wherever it appears, replaced by `<credentials>`.
  * A string with no `@` that contains no secret is returned as it came — every pass needs one or the other.
  * @param {Record<string, string|undefined>} [env]
  * @returns {(message: unknown) => string}
  */
-const PLACEHOLDER = '<credentials>';
 export function credentialRedactor(env = process.env) {
   const infos = proxyUserinfo(env);
   const secrets = proxySecrets(env);
@@ -180,7 +259,7 @@ export function credentialRedactor(env = process.env) {
     let out = String(message ?? '');
     if (!out.includes('@') && !secrets.some((s) => out.includes(s))) return out;
     for (const info of infos) out = out.split(`${info}@`).join('<credentials>@');
-    out = out.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/?#]*@/gi, '$1<credentials>@');
+    out = redactUrlUserinfo(out);
     // Each secret is replaced BETWEEN placeholders, never inside one: a password such as `credentials` would otherwise
     // rewrite `<credentials>` itself, and redacting twice would not give the same text.
     for (const s of secrets) out = out.split(PLACEHOLDER).map((seg) => seg.split(s).join(PLACEHOLDER)).join(PLACEHOLDER);
