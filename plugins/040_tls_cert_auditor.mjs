@@ -410,7 +410,7 @@ function probeTLS(host, port, config, { ciphers = null } = {}) {
     });
 
     socket.on("error", (err) => {
-      resolve({ up: false, error: err.code || err.message, latencyMs: Date.now() - startTime });
+      resolve({ up: false, error: tlsErrorCode(err), latencyMs: Date.now() - startTime });
     });
   });
 }
@@ -451,7 +451,7 @@ async function trustAtLevelZero(host, port, config) {
       ? { up: injected.up ?? true, noCert: false, authorized: injected.authorized === true, authError: injected.authError ?? null, error: injected.error }
       : await probeTLS(host, port, config, { ciphers: config.trustCheckCiphers });
   } catch (e) {
-    return { verdict: TRUST_CHECK.NOT_ASSESSED, reason: String(e?.code || e?.message || e) };
+    return { verdict: TRUST_CHECK.NOT_ASSESSED, reason: tlsErrorCode(e) };
   }
   if (!p.up) return { verdict: TRUST_CHECK.NOT_ASSESSED, reason: String(p.error || "the second handshake did not complete") };
   if (p.noCert) return { verdict: TRUST_CHECK.NOT_ASSESSED, reason: "no certificate on the second handshake" };
@@ -762,14 +762,29 @@ export function auditPorts(host, ports, config, audit = auditPort) {
     .catch((err) => ({ port, up: false, error: safeCode(err?.code) }))));
 }
 
+// ── A handshake error is a CODE at its source (EE VERDICT-v467 R2; B8 / v408 C5) ────
+// Through Community 1.2.0 a failed port's `error` was err.code, else err.message: TEXT FROM OUTSIDE THE PROCESS (OpenSSL's
+// own text carries its source paths), which then rode failedPorts, today's gap-row title, the info row and
+// trustCheck.reason into what an MCP client reads. Now it is the code when it has 040's shape, else EOTHER. The shape is
+// 040's own, not the waist's (`safeCode`): OpenSSL names 11 of the 39 codes measured on Node 24.22.3 with a "/"
+// (ERR_SSL_SSL/TLS_ALERT_HANDSHAKE_FAILURE), and collapsing them would take the alert's name out of a shipped row. At most
+// 64 characters (1 + 63), by arithmetic; the longest measured is 45. Measured on Node 24.22.3: over 271 target behaviours no socket error
+// lacked a code, so the EOTHER arm is defence against another runtime, not a reading of this one; a target selects among
+// the codes and supplies none of their bytes. The code a runtime gives is its OpenSSL's spelling, so a Node/OpenSSL
+// change can change a gap row's code with no scanner change.
+const TLS_CODE_SHAPE = /^[A-Z][A-Z0-9_/]{0,63}$/;
+export const tlsErrorCode = (e) => (typeof e?.code === "string" && TLS_CODE_SHAPE.test(e.code) ? e.code : "EOTHER");
+
 // ── The one spelling 040 resolves its own handshake timer with, and the code a gap row prints for it ────
-// A failed port's `error` is err.code, else err.message (TEXT FROM OUTSIDE THE PROCESS), else this fixed string — never
-// a code by construction. A row built for a port the port scanner did not probe (below) prints a CODE ONLY, through the
-// waist's one rule (`safeCode`, utils/target_http.mjs); this string is the one declared case, read as the code the HTTP
-// waist gives its own timer, ETIMEDOUT (architect VERDICT-v408 Q4). Today's row and `failedPorts` keep `error` as it is.
+// A failed port's `error` is a code in 040's shape (tlsErrorCode), EOTHER, a per-port throw's safeCode (auditPorts), or
+// this fixed string — never a code by construction. A row built for a port the port scanner did not probe (below) prints a
+// CODE ONLY: this string is the one declared case, read as the code the HTTP waist gives its own timer, ETIMEDOUT
+// (architect VERDICT-v408 Q4); every value the source writes passes through as written (VERDICT-v467 R2, so the row and
+// the info row name one failure the same way); anything else — a message, an array, an object — reads EOTHER.
 export const TLS_HANDSHAKE_TIMEOUT = "TLS handshake timeout";
 export function tlsFailureCode(error) {
-  return error === TLS_HANDSHAKE_TIMEOUT ? "ETIMEDOUT" : safeCode(error);
+  if (error === TLS_HANDSHAKE_TIMEOUT) return "ETIMEDOUT";
+  return typeof error === "string" && TLS_CODE_SHAPE.test(error) ? error : "EOTHER";
 }
 
 // ── A certificate audit that did not happen is SAID, where the reader looks ────

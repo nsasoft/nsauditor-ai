@@ -23,7 +23,7 @@
 // cap decides: its check asks only for more than 10 bytes.)
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { requestTarget, MAX_TIMEOUT_MS } from "../utils/target_http.mjs";
+import { requestTarget, MAX_TIMEOUT_MS, safeCode } from "../utils/target_http.mjs";
 
 const SEVERITY = Object.freeze({
   CRITICAL: "critical",
@@ -47,6 +47,8 @@ const SEVERITY_RANK = { pass: 0, info: 1, low: 2, medium: 3, high: 4, critical: 
 //
 
 // An integer setting, read STRICTLY (v391 C4-R2): a number must be an integer, a string must be digits only after trim.
+// JavaScript's trim also removes a no-break space (U+00A0) and a byte-order mark (U+FEFF), so a value padded with either
+// is read as its digits (VERDICT-v393 N3).
 // parseInt and Number read "1e3", "30s", "5000ms" and "0x10" as OTHER numbers (1, 30, 5000, 16); here each one is NaN.
 function strictInt(value) {
   if (typeof value === "number") return Number.isInteger(value) ? value : NaN;
@@ -57,7 +59,7 @@ function strictInt(value) {
 // The first SET source (v392 6(i)). An opts value is unset only when undefined or null — an explicit 0 is a value and is
 // read strictly, never passed over. An environment value is unset when absent or "" ("   " is a value, and not digits).
 // The scan's `port` argument is not read this way: the engine passes 0 under runStrategy "single"
-// (plugin_manager.mjs:289-292), so there 0 means "no port" and `port || 8080` keeps that term's fallback.
+// (plugin_manager.mjs:289-292), so there 0 means "no port": 0, undefined and null fall back to 8080, and a NaN is the TypeError (VERDICT-v393 N2; `port || 8080` read a NaN as unset).
 function firstSet(optValue, envValue, fallback) {
   if (optValue !== undefined && optValue !== null) return optValue;
   if (envValue !== undefined && envValue !== "") return envValue;
@@ -68,7 +70,7 @@ function firstSet(optValue, envValue, fallback) {
 function loadConfig(host, port, opts = {}) {
   const config = {
     host:      opts.host      || process.env.TRIBE_API_HOST      || host || "127.0.0.1",
-    port:      strictInt(firstSet(opts.port, process.env.TRIBE_API_PORT, port || 8080)),
+    port:      strictInt(firstSet(opts.port, process.env.TRIBE_API_PORT, (port === 0 || port == null) ? 8080 : port)),
     scheme:    opts.scheme    || process.env.TRIBE_API_SCHEME    || "http",
     timeoutMs: strictInt(firstSet(opts.timeoutMs, process.env.TRIBE_API_TIMEOUT_MS, 5000)),
     authToken: opts.authToken || process.env.TRIBE_API_AUTH_TOKEN || null,
@@ -129,8 +131,12 @@ async function probe(url, config, options = {}) {
   } catch (err) {
     if (err instanceof TypeError) throw err;
     result.latencyMs = Date.now() - start;
-    result.error = err.name === "AbortError" ? "timeout" : err.message;
-    result.code = err.code;
+    // Built from the CODE, never from err.message (EE VERDICT-v467 R1; B8): the string is byte-identical to the waist's
+    // own message for every rejection the waist makes, so the manifest reason and EE's "scanner error:" sentence do not
+    // move; a rejection from anywhere else can no longer put its text there. No real input separates this line from the
+    // old one (050 imports requestTarget by name): defence in depth, unpinned by a leg.
+    result.error = err.name === "AbortError" ? "timeout" : `target request failed (${safeCode(err.code)})`;
+    result.code = safeCode(err.code);
   }
 
   return result;
