@@ -563,7 +563,7 @@ test('(w1-n, first) netModuleLoadsIn: one load per SPECIFIER — two shapes matc
   assert.deepEqual(netModuleLoadsIn("const s = 'node:net'; require.resolve('net'); x.net('net')"), [], 'a bare string, require.resolve, a member named net');
 });
 
-test('(w1-r, first) the whole-word `net` count beyond isIP: the namespace binding itself and nothing else — architect v390 R-12, v391 (a spread), v473 R-15 (a colon)', () => {
+test('(w1-r, first) the whole-word `net` count beyond isIP: the namespace binding itself and nothing else — architect v390 R-12, v391 (a spread), v473 R-15 (a colon), v474 R-16 (node:)', () => {
   const n = (src, re = NET_WORD_BEYOND_ISIP) => (src.match(re) ?? []).length;
   const bound = "import net from 'node:net';\n";
   // FOURTH QUADRANT FIRST — the binding alone, with every isIP spelling, reads 1: the binding itself.
@@ -576,17 +576,21 @@ test('(w1-r, first) the whole-word `net` count beyond isIP: the namespace bindin
     ['const c = { ...net };', 'a spread (v391 P12)']]) {
     assert.equal(n(bound + use), 2, `${why} is read`);
   }
-  // v473 R-15 (G53): `:` is in neither class, so an alias written with no space beside a colon is read; `node:net` is kept
-  // out by its own lookbehind instead. Both forms, because a row's form is chosen by what it declares.
+  // v473 R-15 (G53), v474 R-16 (G59): `:` is in neither class, so an alias written with no space beside a colon is read,
+  // whatever word stands before the colon — `node` included. Both forms, because a row's form is chosen by what it declares.
   for (const re of [NET_WORD_BEYOND_ISIP, NET_WORD_BEYOND_ISIP_AND_BLOCKLIST]) {
     const form = re === NET_WORD_BEYOND_ISIP ? 'isIP-only form' : 'BlockList form';
     for (const [use, why] of [['const zn = 1?net:0; zn.connect({});', 'a ternary alias with no spaces'],
-      ['const zo = {a:net}; zo.a.connect({});', 'an object value with no space']]) {
+      ['const zo = {a:net}; zo.a.connect({});', 'an object value with no space'],
+      ['const zq = {node:net}; zq.node.connect({});', 'an object value with no space under the key `node` (v474 G59)'],
+      ['const zr = 0?node:net; zr.connect({});', 'a ternary alias after the word `node` (v474 G59)']]) {
       assert.equal(n(bound + use, re), 2, `${why} is read (${form})`);
     }
     assert.equal(n(`${bound}const o = { net: 1 };`, re), 2, `NOISE direction, stated: an object key \`net\` counts (${form})`);
-    for (const s of ["const s = 'node:net';", 'const s = `node:net`;', "const s = 'loads node:net now';"]) {
-      assert.equal(n(s, re), 0, `a node:net specifier is not the binding (${form}): ${s}`);
+    assert.equal(n("const s = 'loads node:net now';", re), 1, `NOISE direction, stated: node:net inside a longer string counts (${form})`);
+    // A QUOTED node:net specifier stays out, held by the quote right after `net` in the trailing class (v474 R-16).
+    for (const s of ["const s = 'node:net';", 'const s = `node:net`;']) {
+      assert.equal(n(s, re), 0, `a quoted node:net specifier is not the binding: the trailing quote holds it (${form}): ${s}`);
     }
     // LIMITS, stated and pinned (v473 G54): each reads as the binding alone. Delete an assertion the day its limit closes.
     assert.equal(n(`${bound}n\\u0065t.connect({});`, re), 1, `LIMIT: an identifier written with a unicode escape is the binding to the engine and no \`net\` word here (${form})`);
@@ -671,10 +675,11 @@ const NET_ONLY_SPEC = String.raw`['"](?:node:)?net['"]`;
 // v390 R-12 (v391: a `...net` spread is read): every whole-word `net` in code that is not `net.isIP*` (or `net.BlockList`, in
 // the form for the row that declares it). On a net-only row the only one allowed is the namespace binding itself. Noise
 // direction, stated: a word `net` in a string, or an object key `net:`, moves the count. v473 R-15: `:` is in neither
-// character class (it hid `1?net:0` and `{a:net}`); `(?<!node:)` keeps a node:net specifier out instead. Limits, pinned in
-// (w1-r): a unicode-escaped identifier, and a `net` against a `/` or a `-` with no space.
-const NET_WORD_BEYOND_ISIP = /(?<![\w$'"`\/-])(?<!node:)(?<!(?<!\.\.)\.)net(?![\w$'"`\/-])(?!\s*\.\s*isIP(?:v4|v6)?\b)/g;
-const NET_WORD_BEYOND_ISIP_AND_BLOCKLIST = /(?<![\w$'"`\/-])(?<!node:)(?<!(?<!\.\.)\.)net(?![\w$'"`\/-])(?!\s*\.\s*(?:isIP(?:v4|v6)?|BlockList)\b)/g;
+// character class (it hid `1?net:0` and `{a:net}`). v474 R-16 (G59): whatever word stands before the colon, `node` included;
+// a quoted node:net specifier is held by the quote in the trailing class. Limits, pinned in (w1-r): a unicode-escaped
+// identifier, and a `net` against a `/` or a `-` with no space.
+const NET_WORD_BEYOND_ISIP = /(?<![\w$'"`\/-])(?<!(?<!\.\.)\.)net(?![\w$'"`\/-])(?!\s*\.\s*isIP(?:v4|v6)?\b)/g;
+const NET_WORD_BEYOND_ISIP_AND_BLOCKLIST = /(?<![\w$'"`\/-])(?<!(?<!\.\.)\.)net(?![\w$'"`\/-])(?!\s*\.\s*(?:isIP(?:v4|v6)?|BlockList)\b)/g;
 const NET_BINDING_NAMESPACE = new RegExp(String.raw`import\s+(?:\*\s+as\s+)?net\s+from\s*${NET_ONLY_SPEC}|(?:const|let|var)\s+net\s*=\s*(?:await\s+)?(?:require|import)\s*\(\s*${NET_ONLY_SPEC}\s*\)`, 'g');
 const NET_BINDING_NAMED = new RegExp(String.raw`import\s*\{[^}]*\}\s*from\s*${NET_ONLY_SPEC}`, 'g');
 // v390 R-13: "net only for isIP" read off CODE — every load of node:net is a binding a witness can see (R-11), no `net` word
