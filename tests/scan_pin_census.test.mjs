@@ -341,7 +341,13 @@ test('(c7) only utils/scan_pin.mjs converts a host name to its ASCII form — ev
 // correctly kept). A parse oracle (each shipped file, stripped, through node --check: 94 of 94 parse; the replaced
 // two-regex form left 12 unparseable) sees code EATEN, never a comment KEPT — a kept comment parses. A `net` binding beyond
 // isIP is held by a zero-count witness on each row that says so, one per binding form the file uses — a `net` namespace or
-// a named import (v387 R-8, v389 R-10); any other binding form is red; limit: a destructured member of the namespace. An HTTP/1.x
+// a named import (v387 R-8, v389 R-10). Every load of node:net, counted by the census's own loader derivation, must be one of
+// those two bindings (v390 R-11), so the loads it cannot see are the loader's own L1–L5 and no others; every whole-word `net`
+// in code beyond net.isIP* (and BlockList where declared) must be the namespace binding itself (v390 R-12, v391 — an
+// optional, computed or destructured member, an alias, a spread or the namespace passed on is red; noise direction: a word
+// `net` in a string moves the count); and the rows that say it EQUAL the set derived from code (v390 R-13). Limit, stated:
+// the census does not count the connect sites of a raw-socket row, so a row and its code moved TOGETHER — the phrase and the
+// witness dropped, a connect added — stays green (v390 P11). An HTTP/1.x
 // request line written by hand is held by (w1-h) (v387 R-9; limits: a request line assembled from pieces, HTTP/2).
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -356,9 +362,11 @@ const anyOf = (names) => [...names].map((n) => n.replace(/\$/g, '\\$')).join('|'
  * call ending `require(` (`_require`, `module.require`), getBuiltinModule, a name assigned from createRequire or from any
  * alias of it, a name holding a loader or a loader's `.bind(…)` (to a fixpoint, so an alias of an alias counts), and an
  * immediate `createRequire(…)(`. Every loader call may be optional, `?.(` (v386: the feature-detect spelling of
- * getBuiltinModule and a bound loader were invisible).
+ * getBuiltinModule and a bound loader were invisible). Returns every LOAD as { mod, at }, `at` the index of the specifier's
+ * opening quote: two shapes can match one `_require('net')` at different starts, so a load is keyed on its specifier, never
+ * on a match start (v390 R-11). netModulesIn is the sorted set of the loads' modules.
  */
-export function netModulesIn(raw) {
+export function netModuleLoadsIn(raw) {
   const creators = new Set(['createRequire']);
   for (const m of raw.matchAll(/\bcreateRequire\s+as\s+([\w$]+)/g)) creators.add(m[1]);
   for (const m of raw.matchAll(/\bcreateRequire\s*:\s*([\w$]+)/g)) creators.add(m[1]);
@@ -379,9 +387,14 @@ export function netModulesIn(raw) {
     String.raw`(?:${anyOf(creators)})${CALL}[^()]*(?:\([^()]*\)[^()]*)*\)${CALL}${GAP}${NET_SPEC}`,
   ];
   if (loaders.size > 0) shapes.push(String.raw`(?<![\w$.])(?:${anyOf(loaders)})${CALL}${GAP}${NET_SPEC}`);
-  const out = new Set();
-  for (const shape of shapes) for (const m of raw.matchAll(new RegExp(shape, 'g'))) out.add(m.groups.mod);
-  return [...out].sort();
+  const loads = new Map();
+  for (const shape of shapes) {
+    for (const m of raw.matchAll(new RegExp(shape, 'gd'))) if (!loads.has(m.indices.groups.q[0])) loads.set(m.indices.groups.q[0], m.groups.mod);
+  }
+  return [...loads].sort(([a], [b]) => a - b).map(([at, mod]) => ({ mod, at }));
+}
+export function netModulesIn(raw) {
+  return [...new Set(netModuleLoadsIn(raw).map(({ mod }) => mod))].sort();
 }
 const COUNTED_TOKENS = ['lookup', 'agent', 'createConnection', 'Agent', 'globalAgent', 'keepAlive'];
 /** The count of each counted token in the RAW text (comments included): whole-word, `$` and `_` joining. */
@@ -533,6 +546,55 @@ test('(w1-o, first) a loader called optionally (`?.(`) or bound (`.bind(`) is a 
   for (const [src, why] of INVISIBLE) assert.deepEqual(netModulesIn(src), [], `${why} — INVISIBLE, a stated limit`);
 });
 
+test('(w1-n, first) netModuleLoadsIn: one load per SPECIFIER — two shapes matching one load at different starts are ONE, two loads are two — architect v390 R-11', () => {
+  // FOURTH QUADRANT FIRST — the case the keying exists for: `_require('net')` matches the `require(` shape at `require` and the
+  // loader shape at `_require`, two different match starts over ONE specifier.
+  const one = "const _require = createRequire(import.meta.url); _require('net')";
+  assert.deepEqual(netModuleLoadsIn(one), [{ mod: 'net', at: one.indexOf("'net'") }], 'one load matched by two shapes is ONE load, keyed on its specifier');
+  const two = "import { isIP } from 'node:net'; export const c = () => process.getBuiltinModule('node:net').connect({});";
+  assert.equal(netModuleLoadsIn(two).filter((l) => l.mod === 'net').length, 2, 'two loads of node:net in one file are two');
+  assert.equal(netModuleLoadsIn('import(`node:net`).then((m) => m.connect({}))').length, 1, 'a template specifier is one load');
+  assert.deepEqual(netModuleLoadsIn("export { isIP } from 'node:net'").map((l) => l.mod), ['net'], 'a re-export is a load');
+  assert.deepEqual(netModulesIn(`${two} import tls from 'node:tls';`), ['net', 'tls'], 'netModulesIn is the sorted module set of the loads');
+  // The veto.
+  assert.deepEqual(netModuleLoadsIn("const s = 'node:net'; require.resolve('net'); x.net('net')"), [], 'a bare string, require.resolve, a member named net');
+});
+
+test('(w1-r, first) the whole-word `net` count beyond isIP: the namespace binding itself and nothing else — architect v390 R-12, v391 (a spread)', () => {
+  const n = (src, re = NET_WORD_BEYOND_ISIP) => (src.match(re) ?? []).length;
+  const bound = "import net from 'node:net';\n";
+  // FOURTH QUADRANT FIRST — the binding alone, with every isIP spelling, reads 1: the binding itself.
+  assert.equal(n(`${bound}net.isIP(h) + net . isIPv4(h) + net.isIPv6(h);`), 1, 'the binding plus isIP, isIPv4 and isIPv6, spaces allowed');
+  assert.equal(n("import { isIP } from 'node:net'; isIP(h);"), 0, 'a named import binds no `net` word, and the specifier is not one');
+  assert.equal(n(`${bound}o.net + o?.net;`), 1, 'a property named net is not the binding');
+  for (const [use, why] of [['net.connect({});', 'a member beyond isIP'], ['net?.connect({});', 'an optional member (v390 P4)'],
+    ["net['connect']({});", 'a computed member (v390 P5)'], ['const n = net; n.connect({});', 'the namespace aliased (v390 P6)'],
+    ['const { connect } = net;', 'a destructured member (v389 N2)'], ['open(net);', 'the namespace passed on'],
+    ['const c = { ...net };', 'a spread (v391 P12)']]) {
+    assert.equal(n(bound + use), 2, `${why} is read`);
+  }
+  assert.equal(n(`${bound}new net.BlockList();`), 2, 'net.BlockList counts in the isIP-only form');
+  assert.equal(n(`${bound}new net.BlockList();`, NET_WORD_BEYOND_ISIP_AND_BLOCKLIST), 1, 'and not in the form for the row that declares BlockList');
+  // netOnlyForIsIP, the code side of R-13: fourth quadrant first (both binding forms accepted), then each way it is false.
+  assert.equal(netOnlyForIsIP(`${bound}net.isIP(h);`), true, 'a namespace used for isIP alone');
+  assert.equal(netOnlyForIsIP("import { isIP } from 'node:net'; isIP(h);"), true, 'a named import of isIP alone');
+  for (const [src, why] of [['const x = 1;', 'no node:net load at all'], [`${bound}net.connect({});`, 'a member beyond isIP (R-12)'],
+    ["import { connect } from 'node:net';", 'a named import beyond isIP'], [`${bound}process.getBuiltinModule('node:net');`, 'a second load no witness sees (R-11)'],
+    ["import nodeNet from 'node:net';", 'a namespace under another identifier']]) {
+    assert.equal(netOnlyForIsIP(src), false, why);
+  }
+});
+
+test('(w1-c2) the rows saying "net only for isIP" EQUAL the set derived from code — architect v390 R-13', () => {
+  const found = netCensus();
+  const netRows = Object.keys(NET_IMPORTERS).filter((rel) => NET_IMPORTERS[rel].modules.includes('net'));
+  assert.ok(netRows.length > 0, 'no net rows declared — this leg tests nothing');
+  const says = netRows.filter((rel) => /net only for isIP/.test(NET_IMPORTERS[rel].why)).sort();
+  const derived = netRows.filter((rel) => netOnlyForIsIP(stripComments(found[rel]?.raw ?? ''))).sort();
+  assert.ok(derived.length > 0, 'no row derives as net-only — the equality would hold over two empty sets');
+  assert.deepEqual(says, derived, 'a row says "net only for isIP" exactly when its code loads node:net only as a binding a witness sees, uses no `net` word beyond that binding and isIP/BlockList, and imports no other name of node:net');
+});
+
 test('(w1-w, first) the request WORDS of an http importer — whole-word `request`, `get` and `ClientRequest`, comments and strings included — architect v386 G, H, I', () => {
   // FOURTH QUADRANT FIRST — the request sites the call count cannot bind.
   const Z = { request: 0, get: 0, ClientRequest: 0 };
@@ -576,18 +638,32 @@ const NET_CC = 'net.createConnection — the TCP connect FUNCTION, not the http.
 const GLOBAL_HTTP = 'absent = global pool — `agent: undefined` reaches http.globalAgent, keep-alive on (measured on Node 24.22.3, the engines floor)';
 const PER_REQUEST_HTTPS = 'custom, keep-alive off — a new https.Agent per request (rejectUnauthorized: !allowInsecure), whose default keepAlive is false';
 // v387 R-8: a row saying `net` serves only isIP (and BlockList) holds it by a ZERO-count witness over its code — any other
-// member of a `net` binding is red. Limit, stated: a destructured member (`const { connect } = net`, `import { connect }`).
+// member of a `net` binding is red. Its limit (a destructured member, `const { connect } = net`) is closed by v390 R-12 below.
 const NET_BEYOND_ISIP = /(?<![\w$.])net\s*\.\s*(?!isIP(?:v4|v6)?\b)[\w$]+/g;
 const NET_BEYOND_ISIP_AND_BLOCKLIST = /(?<![\w$.])net\s*\.\s*(?!isIP(?:v4|v6)?\b|BlockList\b)[\w$]+/g;
 // v389 R-10: the witness must see the file's OWN binding form. A namespace bound to the identifier `net` (default import,
 // `* as net`, require or dynamic import) is held by NET_BEYOND_ISIP*; a NAMED import by NET_NAMED_BEYOND_ISIP, which matches
 // any named import of node:net other than exactly `{ isIP }`. Any other binding (another identifier, a destructured require,
-// a re-export) has no witness that can see it, and a row saying "net only for isIP" over it is red.
+// a re-export, a getBuiltinModule or createRequire load) has no witness that can see it, and a row saying "net only for isIP"
+// over it is red. The loads are counted by the census's OWN loader derivation, netModuleLoadsIn (v390 R-11).
 const NET_NAMED_BEYOND_ISIP = /import\s*\{(?!\s*isIP\s*\}\s*from)[^}]*\}\s*from\s*['"](?:node:)?net['"]/g;
 const NET_ONLY_SPEC = String.raw`['"](?:node:)?net['"]`;
-const NET_BINDING_ANY = new RegExp(String.raw`from\s*${NET_ONLY_SPEC}|(?:require|import)\s*\(\s*${NET_ONLY_SPEC}\s*\)`, 'g');
+// v390 R-12 (v391: a `...net` spread is read): every whole-word `net` in code that is not `net.isIP*` (or `net.BlockList`, in
+// the form for the row that declares it). On a net-only row the only one allowed is the namespace binding itself. Noise
+// direction, stated: a word `net` in a string moves the count.
+const NET_WORD_BEYOND_ISIP = /(?<![\w$:'"`\/-])(?<!(?<!\.\.)\.)net(?![\w$'"`:\/-])(?!\s*\.\s*isIP(?:v4|v6)?\b)/g;
+const NET_WORD_BEYOND_ISIP_AND_BLOCKLIST = /(?<![\w$:'"`\/-])(?<!(?<!\.\.)\.)net(?![\w$'"`:\/-])(?!\s*\.\s*(?:isIP(?:v4|v6)?|BlockList)\b)/g;
 const NET_BINDING_NAMESPACE = new RegExp(String.raw`import\s+(?:\*\s+as\s+)?net\s+from\s*${NET_ONLY_SPEC}|(?:const|let|var)\s+net\s*=\s*(?:await\s+)?(?:require|import)\s*\(\s*${NET_ONLY_SPEC}\s*\)`, 'g');
 const NET_BINDING_NAMED = new RegExp(String.raw`import\s*\{[^}]*\}\s*from\s*${NET_ONLY_SPEC}`, 'g');
+// v390 R-13: "net only for isIP" read off CODE — every load of node:net is a binding a witness can see (R-11), no `net` word
+// beyond that binding and isIP/BlockList (R-12), and no named import of node:net beyond `{ isIP }`. (w1-c2) holds the rows
+// that say it EQUAL to the files where this is true.
+function netOnlyForIsIP(code) {
+  const count = (re) => (code.match(re) ?? []).length;
+  const loads = netModuleLoadsIn(code).filter((l) => l.mod === 'net').length;
+  const namespace = count(NET_BINDING_NAMESPACE), named = count(NET_BINDING_NAMED);
+  return loads > 0 && namespace + named === loads && count(NET_WORD_BEYOND_ISIP_AND_BLOCKLIST) === namespace && count(NET_NAMED_BEYOND_ISIP) === 0;
+}
 const NET_IMPORTERS = {
   'plugins/040_tls_cert_auditor.mjs': { modules: ['net', 'tls'], agent: RAW_SOCKET, lookup: RESOLVES, createConnection: 'absent',
     tokens: { lookup: 0, agent: 0, createConnection: 0, Agent: 0, globalAgent: 0, keepAlive: 0 }, witness: [[NET_NAMED_BEYOND_ISIP, 0]],
@@ -718,9 +794,11 @@ test('(w1-c) every row states agent, lookup, createConnection and a reason; a ro
     if (/net only for isIP/.test(row.why)) {
       const zero = (row.witness ?? []).filter(([, n]) => n === 0).map(([re]) => re);
       const count = (re) => (code.match(re) ?? []).length;
-      const all = count(NET_BINDING_ANY), namespace = count(NET_BINDING_NAMESPACE), named = count(NET_BINDING_NAMED);
+      const all = netModuleLoadsIn(code).filter((l) => l.mod === 'net').length, namespace = count(NET_BINDING_NAMESPACE), named = count(NET_BINDING_NAMED);
       assert.ok(all > 0, `${rel}: the row says net serves only isIP and the file's code binds no node:net`);
-      assert.equal(namespace + named, all, `${rel}: ${all - namespace - named} binding(s) of node:net that no witness can see (another identifier, a destructured require, a re-export) under a row saying net serves only isIP`);
+      assert.equal(namespace + named, all, `${rel}: ${all - namespace - named} load(s) of node:net that no witness can see (another identifier, a getBuiltinModule or createRequire load, a destructured require, a re-export) under a row saying net serves only isIP`);
+      const word = zero.includes(NET_BEYOND_ISIP_AND_BLOCKLIST) ? NET_WORD_BEYOND_ISIP_AND_BLOCKLIST : NET_WORD_BEYOND_ISIP;
+      assert.equal(count(word), namespace, `${rel}: ${count(word)} whole-word \`net\` in code beyond isIP${word === NET_WORD_BEYOND_ISIP ? '' : '/BlockList'}, and only the namespace binding (${namespace}) may be one — an optional or computed member, an alias, a destructured member, a spread or the namespace passed on`);
       if (namespace) assert.ok(zero.some((re) => re === NET_BEYOND_ISIP || re === NET_BEYOND_ISIP_AND_BLOCKLIST), `${rel}: the file binds a \`net\` namespace and the row carries no zero-count namespace witness holding "net only for isIP"`);
       if (named) assert.ok(zero.includes(NET_NAMED_BEYOND_ISIP), `${rel}: the file imports node:net by name and the row carries no zero-count NAMED-import witness holding "net only for isIP"`);
     }
