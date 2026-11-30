@@ -588,8 +588,9 @@ test('(w1-r, first) the whole-word `net` count beyond isIP: the namespace bindin
     }
     assert.equal(n(`${bound}const o = { net: 1 };`, re), 2, `NOISE direction, stated: an object key \`net\` counts (${form})`);
     assert.equal(n("const s = 'loads node:net now';", re), 1, `NOISE direction, stated: node:net inside a longer string counts (${form})`);
-    // A QUOTED node:net specifier stays out, held by the quote right after `net` in the trailing class (v474 R-16).
-    for (const s of ["const s = 'node:net';", 'const s = `node:net`;']) {
+    // A QUOTED node:net specifier stays out, held by the quote right after `net` in the trailing class (v474 R-16). Each of
+    // the three quote characters, ' " and `, has its own literal here (v475 R-17, G63: `"` was held only by the tree).
+    for (const s of ["const s = 'node:net';", 'const s = "node:net";', 'const s = `node:net`;']) {
       assert.equal(n(s, re), 0, `a quoted node:net specifier is not the binding: the trailing quote holds it (${form}): ${s}`);
     }
     // LIMITS, stated and pinned (v473 G54): each reads as the binding alone. Delete an assertion the day its limit closes.
