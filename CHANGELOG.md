@@ -12,10 +12,12 @@ For Enterprise Edition release notes, see [`@nsasoft/nsauditor-ai-ee`](https://w
 
 A scanned web server can answer with a redirect whose `Location` header carries a user name and password
 (`http://user:pass@host/…`). That userinfo is a credential of the scanned host. 006 HTTP Probe copied the header into its
-banner, and the banner reached every output written from the scan.
+banner, and the banner reached the outputs listed below.
 
 **What to do**
 - Upgrade to 1.2.1.
+- Enterprise customers: Enterprise 2.2.0 accepts Community 1.2.0, so an existing install keeps it. Upgrade Community
+  yourself: `npm i -g nsauditor-ai@1.2.1`.
 - If a host you scanned may have returned a credential in a redirect, rotate that credential. Rotate it even if only an
   AI assistant saw it: upgrading does not remove it from a saved scan, a CI log or a conversation history.
 - Review CI logs and other places that kept the scanner's stdout, and the saved scan outputs listed below.
@@ -27,6 +29,8 @@ banner, and the banner reached every output written from the scan.
   the client is an AI assistant, the userinfo entered that assistant's context. The other MCP tools were not tested.
 - 028 UPnP wrote a device's SSDP `LOCATION`, userinfo included, into its row and its debug lines. This was tested at the
   plugin, not driven through the CLI.
+- The markdown report and the `--since` report did not carry it in the runs driven. SARIF, CSV and webhook output were
+  not tested.
 
 **Which spellings, and what was driven**
 - Until 1.2.0 the ordinary form `http://user:pass@host/` was written too. In 1.2.0 the plugin manager's receipt scrub
@@ -34,20 +38,26 @@ banner, and the banner reached every output written from the scan.
   (`http:\\user:pass@host/`) and a special scheme with fewer than two slashes (`https:user:pass@host/`) were still written.
 - Driven with the ordinary form: 0.1.0, 0.2.56, 0.2.57, 1.0.0, 1.1.0, 1.1.1 and 1.1.2 wrote it; 1.2.0 did not. Driven
   with the network-path and backslash forms: 0.1.0 and 1.2.0 wrote them. The `https:user:pass@` form was driven on 1.2.0
-  through MCP `scan_host`. The releases between were read, not driven: 006 has copied the `Location` header since 0.1.0.
-  In 1.1.2, 010 Webapp Detector's error text carried the ordinary form as well.
+  through MCP `scan_host`. The other releases were not driven. In the source of each tagged release from 0.1.0, 006
+  copies the `Location` header and nothing removes a userinfo from it.
+- In 1.1.2, the one release where each row was traced to its plugin, 010 Webapp Detector's error text carried the
+  ordinary form as well; in 0.1.0 it did not, and the other releases were not traced.
 
 **What 1.2.1 changes**
 - 006 HTTP Probe, 028 UPnP and 010 Webapp Detector's header line write a `Location` with its userinfo replaced by
-  `<credentials>`, in every spelling a URL parser reads as credentials when it resolves the value against an http page
-  or an https page. The rest of the value is written as the server sent it, without its query and fragment as before.
+  `<credentials>` wherever Node's URL parser reads credentials when it resolves the value against an http page or an
+  https page, and keep that rewrite only when the result re-parses to the same host with the placeholder in the
+  userinfo's place; otherwise the whole value is written as `<unreadable location>`. The rest of the value is written as
+  the server sent it, without its query and fragment as before.
 - A `Location` that either page cannot read is written as `<unreadable location>`, never as its bytes. This includes a
   value that begins `http:` or `https:` without `//` and that the other page cannot read as a host: a bare `http:`,
   `http:/`, `http:?q`, `http:foo bar`.
 - The plugin manager's receipt scrub, the second layer, now also recognises the network-path and backslash forms and a
-  special scheme with fewer than two slashes, in one pass whose time grows linearly with the length of what a host
-  wrote. 010's error text (the URL in a failed fetch or a redirect-limit line) passes through this scrub; it is that
-  text's only layer.
+  special scheme with fewer than two slashes. 010's error text (the URL in a failed fetch or a redirect-limit line)
+  passes through this scrub; it is that text's only layer.
+- In 1.2.0 the receipt scrub's time grew much faster than the length of a long unbroken run of letters a host wrote:
+  17.7 s for 128,000 characters, measured on the function. How long a string a plugin can hand the scrub was not
+  measured. 1.2.1 replaces it with one pass; on 13 input families the tests bound it under 1 s at 200,000 characters.
 
 **Stated limits**
 - The scanner writes a URL's path as the host sent it, and a path can hold a secret. From an http page,

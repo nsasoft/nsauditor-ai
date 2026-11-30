@@ -20,14 +20,15 @@ NSAuditor AI is the open-source core of a privacy-first security intelligence pl
 **Latest: CE 1.2.1 + Enterprise 2.2.0 — *security fix: a redirect's user name and password are no longer written into scan output*.**
 ⚠️ **Every Community release from 0.1.0 through 1.2.0 is affected. Upgrade to 1.2.1.** A scanned web server's redirect
 can carry a user name and password in its `Location` header (`http://user:pass@host/…`). 006 HTTP Probe copied that
-header into its banner, and it reached stdout, the saved scan outputs, the request sent to your AI provider when AI
-analysis was on, and the result of the MCP `scan_host` tool. Rotate any credential a scanned host may have returned in a
-redirect, even if only an AI assistant saw it, and review CI logs that kept the scanner's stdout. In 1.2.1, 006, 028 UPnP
-and 010 Webapp Detector's header line write `<credentials>` in place of the userinfo, in every spelling a URL parser
-reads as credentials, and a `Location` they cannot read as `<unreadable location>`. The scanner still writes a URL's
-path as the host sent it, and a path can hold a secret. What was tested and what this release does not cover are in the
-[CHANGELOG](./CHANGELOG.md). Plugin count UNCHANGED at 27 Community + 29 Enterprise; every coverage matrix UNCHANGED.
-Enterprise 2.2.0 pairs with this release.
+header into its banner, and it reached stdout, the saved scan outputs the CHANGELOG lists, the request sent to your AI
+provider when AI analysis was on, and, measured on 1.2.0, the result of the MCP `scan_host` tool. Rotate any credential a
+scanned host may have returned in a redirect, even if only an AI assistant saw it, and review CI logs that kept the
+scanner's stdout. In 1.2.1, 006, 028 UPnP and 010 Webapp Detector's header line write `<credentials>` in place of the
+userinfo a URL parser reads, and a `Location` they cannot read or cannot rewrite exactly as `<unreadable location>`.
+The scanner still writes a URL's path as the host sent it, and a path can hold a secret. What was tested and what this
+release does not cover are in the [CHANGELOG](./CHANGELOG.md). Plugin count UNCHANGED at 27 Community + 29 Enterprise;
+every coverage matrix UNCHANGED. Enterprise 2.2.0 pairs with this release and accepts Community 1.2.0, so an existing
+Enterprise install keeps 1.2.0: upgrade Community yourself with `npm i -g nsauditor-ai@1.2.1`.
 Two limits from Enterprise 1.3.0 still hold in the Pro delta and Enterprise MTTR: a scan made before Enterprise 1.3.0
 could not record a plugin left out of it, so in a comparison with one an agent's row that scan lacks is not refused;
 and a scan that discovered ports with the Nmap plugin (024) alone records no port oracle, so an analysis agent's or the

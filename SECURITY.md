@@ -5,10 +5,12 @@ NSAuditor AI Community Edition runs entirely on your infrastructure.
 ## A redirect's user name and password in scan output — fixed in 1.2.1
 
 Every Community release from 0.1.0 through 1.2.0 is affected. A scanned web server's redirect can carry a user name and
-password in its `Location` header; those releases could write it to stdout, to the saved scan outputs, to the request
-sent to your AI provider when AI analysis is on, and to the result of the MCP `scan_host` tool. Upgrade to 1.2.1, and
-rotate any credential a scanned host may have returned in a redirect, even if only an AI assistant saw it. What was
-driven, where the userinfo went and what 1.2.1 does not cover are in the [CHANGELOG](./CHANGELOG.md).
+password in its `Location` header; those releases could write it to stdout, to the saved scan outputs the CHANGELOG
+lists, to the request sent to your AI provider when AI analysis is on, and, measured on 1.2.0, to the result of the MCP
+`scan_host` tool. Upgrade to 1.2.1, and rotate any credential a scanned host may have returned in a redirect, even if
+only an AI assistant saw it. Enterprise 2.2.0 accepts Community 1.2.0, so an existing Enterprise install keeps it:
+upgrade Community yourself with `npm i -g nsauditor-ai@1.2.1`. What was driven, where the userinfo went and what 1.2.1
+does not cover are in the [CHANGELOG](./CHANGELOG.md).
 
 ## The Node.js runtime: 24.22.3 or newer
 
