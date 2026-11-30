@@ -6,6 +6,74 @@ For Enterprise Edition release notes, see [`@nsasoft/nsauditor-ai-ee`](https://w
 
 ---
 
+## 1.2.1 (2026-11-30) — security fix: 006 HTTP Probe, 028 UPnP and 010 Webapp Detector's header line replace the user name and password in a `Location` a scanned host sent; the receipt scrub recognises more spellings and runs in one pass; paired with Enterprise 2.2.0
+
+**Security fix. Every Community release from 0.1.0 through 1.2.0 is affected. Upgrade to 1.2.1.**
+
+A scanned web server can answer with a redirect whose `Location` header carries a user name and password
+(`http://user:pass@host/…`). That userinfo is a credential of the scanned host. 006 HTTP Probe copied the header into its
+banner, and the banner reached the outputs listed below.
+
+**What to do**
+- Upgrade to 1.2.1.
+- Enterprise customers: Enterprise 2.2.0 accepts Community 1.2.0, so an existing install keeps it. Upgrade Community
+  yourself: `npm i -g nsauditor-ai@1.2.1`.
+- If a host you scanned may have returned a credential in a redirect, rotate that credential. Rotate it even if only an
+  AI assistant saw it: upgrading does not remove it from a saved scan, a CI log or a conversation history.
+- Review CI logs and other places that kept the scanner's stdout, and the saved scan outputs listed below.
+
+**Where the userinfo went**
+- stdout, the conclusion JSON and HTML, and the AI payload file.
+- With AI analysis on, the request sent to your AI provider.
+- Through the MCP `scan_host` tool, the tool result returned to the MCP client (measured on 1.2.0, three spellings). When
+  the client is an AI assistant, the userinfo entered that assistant's context. The other MCP tools were not tested.
+- 028 UPnP wrote a device's SSDP `LOCATION`, userinfo included, into its row and its debug lines. This was tested at the
+  plugin, not driven through the CLI.
+- The markdown report and the `--since` report did not carry it in the runs driven. SARIF, CSV and webhook output were
+  not tested.
+
+**Which spellings, and what was driven**
+- Until 1.2.0 the ordinary form `http://user:pass@host/` was written too. In 1.2.0 the plugin manager's receipt scrub
+  removed that form and no other: a network-path reference (`//user:pass@host/`), the backslash form
+  (`http:\\user:pass@host/`) and a special scheme with fewer than two slashes (`https:user:pass@host/`) were still written.
+- Driven with the ordinary form: 0.1.0, 0.2.56, 0.2.57, 1.0.0, 1.1.0, 1.1.1 and 1.1.2 wrote it; 1.2.0 did not. Driven
+  with the network-path and backslash forms: 0.1.0 and 1.2.0 wrote them. The `https:user:pass@` form was driven on 1.2.0
+  through MCP `scan_host`. The other releases were not driven. In the source of each tagged release from 0.1.0, 006
+  copies the `Location` header and nothing removes a userinfo from it.
+- In 1.1.2, the one release where each row was traced to its plugin, 010 Webapp Detector's error text carried the
+  ordinary form as well; in 0.1.0 it did not, and the other releases were not traced.
+
+**What 1.2.1 changes**
+- 006 HTTP Probe, 028 UPnP and 010 Webapp Detector's header line write a `Location` with its userinfo replaced by
+  `<credentials>` wherever Node's URL parser reads credentials when it resolves the value against an http page or an
+  https page, and keep that rewrite only when the result re-parses to the same host with the placeholder in the
+  userinfo's place; otherwise the whole value is written as `<unreadable location>`. The rest of the value is written as
+  the server sent it, without its query and fragment as before.
+- A `Location` that either page cannot read is written as `<unreadable location>`, never as its bytes. This includes a
+  value that begins `http:` or `https:` without `//` and that the other page cannot read as a host: a bare `http:`,
+  `http:/`, `http:?q`, `http:foo bar`.
+- The plugin manager's receipt scrub, the second layer, now also recognises the network-path and backslash forms and a
+  special scheme with fewer than two slashes. 010's error text (the URL in a failed fetch or a redirect-limit line)
+  passes through this scrub; it is that text's only layer.
+- In 1.2.0 the receipt scrub's time grew much faster than the length of a long unbroken run of letters a host wrote:
+  17.7 s for 128,000 characters, measured on the function. How long a string a plugin can hand the scrub was not
+  measured. 1.2.1 replaces it with one pass; the tests fail if any of 13 input families takes 1 s or more at
+  200,000 characters.
+
+**Stated limits**
+- The scanner writes a URL's path as the host sent it, and a path can hold a secret. From an http page,
+  `http:user:pass@host/p` is a path: 010 follows it as one and writes the path of the followed redirect, while 006 writes
+  `<credentials>` for the same bytes because it reads both pages. The same holds for `https:user:pass@host/p` from an
+  https page.
+- The receipt scrub is lexical and stops at whitespace, so a userinfo holding a space or a tab passes it. 006 and 028
+  remove those.
+- 028's device `manufacturerURL` and WSD's `XAddrs` are written through the receipt scrub alone; whether either reaches
+  an output was not established.
+- The MCP tools other than `scan_host` were not tested, and `scan_host` was driven with its authentication check
+  disabled on the test process.
+
+Paired with Enterprise 2.2.0.
+
 ## Unreleased
 
 - **DNS security audit (060): DNSSEC is measured. From 1.1.0 to 1.2.0 it was never measured, and 1.0.0 reported every domain as unsigned.** The audit now asks the resolvers this host is configured with, in the order `dns.getServers()` lists them and at port 53 unless an entry names another port, over UDP and then over TCP when a reply is truncated. It asks for the SOA record of the target and of each parent up to the zone apex, then for that zone's DNSKEY and DS records. From 1.1.0 to 1.2.0 the audit asked Node for DNSKEY and DS records, a request Node refuses. So each of 1.1.0, 1.1.1, 1.1.2 and 1.2.0 recorded DNSSEC as not measured (`ERR_INVALID_ARG_VALUE`) for every domain, signed or not, and wrote no DNSSEC row (each driven over a signed and an unsigned zone). 1.0.0 asked the same way, then fell back to an ANY query, whose answer Node returns without DNSKEY or DS records. So it wrote "No DNSSEC deployment detected" (MEDIUM) for every domain, a signed one included (driven over a signed zone and a real signed domain). Releases before 1.0.0 were not checked. Every domain's DNSSEC result can therefore move at this release. The four rows: `dnssec_active` (PASS): DNSKEY and DS records present. `no_dnssec`: neither present. `dnssec_partial`: a DNSKEY without a DS, so the chain of trust is not established. `dnssec_ds_without_dnskey` (new): a DS in the parent with no DNSKEY in the zone. The last three are MEDIUM. Signatures are not validated: every row says the records are as reported by the configured resolver and that signatures were not validated, and `dnssec_active` means the records are present, not that the zone validates. Each row names the zone it measured. For a name below the apex it names the zone that holds the name. For an alias (CNAME) it says that the zone the alias points into was not checked, and it never prints the alias target. When no configured resolver gives a reply the audit can read (a SERVFAIL, a refusal, a timeout or a reply it cannot parse), or the zone apex cannot be found, DNSSEC is recorded as not measured with that code and no row is written. At a name the resolver says does not exist (NXDOMAIN), DNSSEC is not measured (`ENOTFOUND`), while the audit's other checks still report an absence there, as before. After upgrading, `report --since` against a run from 1.1.0–1.2.0 shows the new DNSSEC row as not comparable, citing the earlier run's DNSSEC gap, and never as new. Against a run from 1.0.0 it shows 1.0.0's DNSSEC row as resolved and this release's row as new, for every domain this release writes a DNSSEC row for, one whose DNSSEC did not change included: 1.0.0's row was not a measurement. Timing: one resolver gets at most two attempts, each waiting min(1999, max(100, floor(timeoutMs / 4))) milliseconds. At the default timeout, two silent resolvers use the whole deadline and a third is never asked (`ETIMEOUT`). A reply that arrives after its attempt's window is not read. A SERVFAIL (rcode 2) the audit reads in a matched reply withholds the PASS: no `dnssec_active` row is written, and DNSSEC is recorded as not measured (`ESERVFAIL`). The three MEDIUM rows stand. A refusal or a timeout at one resolver withholds nothing when another resolver answers. Limits: a resolver later in the list is not asked once an earlier one decides, so its SERVFAIL is never seen. A SERVFAIL that does not repeat the question is not a matched reply: it is read as silence and does not withhold the PASS.

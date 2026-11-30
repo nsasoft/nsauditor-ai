@@ -7,9 +7,13 @@
 import upnp from 'node-upnp-utils';
 import { isPrivateLike, canonicalIp } from '../utils/net_validation.mjs';
 import { targetAddressFor, notLocalReason } from '../utils/scan_pin.mjs';
+import { redactLocation } from '../utils/cookie_redaction.mjs';
 
 const DEBUG = /^(1|true|yes|on)$/i.test(String(process.env.DEBUG_MODE || process.env.UPNP_DEBUG || ""));
 function dlog(...a) { if (DEBUG) console.log("[upnp-scanner]", ...a); }
+// A device's LOCATION as 028 WRITES it — row, banner, analysis, debug line — never as it fetches it: its userinfo is a
+// credential and its query can carry one (1.2.1, VERDICT-v480 G71; the same redactor as 006's banner).
+const shownLocation = (location) => (location ? redactLocation(location) : location);
 
 // Active M-SEARCH targets for comprehensive discovery
 const SEARCH_TARGETS = [
@@ -183,7 +187,7 @@ function analyzeSsdpHeaders(headers, rinfo) {
     notificationType: headers.NT,
     uniqueServiceName: headers.USN,
     server: headers.SERVER,
-    location: headers.LOCATION,
+    location: shownLocation(headers.LOCATION),
     cacheControl: headers['CACHE-CONTROL'],
     maxAge: null,
     bootId: headers['BOOTID.UPNP.ORG'],
@@ -255,7 +259,7 @@ export const DESCRIPTION_REFUSED = Symbol('description refused');
 async function fetchDeviceDescription(location, answeringAddress, timeout = 5000) {
   if (!location) return null;
   if (!descriptionUrlAllowed(location, answeringAddress)) {
-    dlog(`Refused device description URL ${location}: not on the answering device ${answeringAddress}`);
+    dlog(`Refused device description URL ${shownLocation(location)}: not on the answering device ${answeringAddress}`);
     return DESCRIPTION_REFUSED;
   }
 
@@ -276,14 +280,15 @@ async function fetchDeviceDescription(location, answeringAddress, timeout = 5000
     if (response.ok) {
       return await response.text();
     } else {
-      dlog(`HTTP ${response.status} when fetching ${location}`);
+      dlog(`HTTP ${response.status} when fetching ${shownLocation(location)}`);
       return null;
     }
   } catch (e) {
     if (e.name === 'AbortError') {
-      dlog("Fetch timeout for device description:", location);
+      dlog("Fetch timeout for device description:", shownLocation(location));
     } else {
-      dlog("Failed to fetch device description:", e?.message || e);
+      // fetch() quotes the URL in its own message (a URL with credentials is refused that way): the shown form replaces it.
+      dlog("Failed to fetch device description:", String(e?.message || e).split(location).join(shownLocation(location)));
     }
     return null;
   }
@@ -420,7 +425,7 @@ async function runWithUpnp(targetHost, timeoutMs, opts) {
       
       infoParts.push(`address=${address}`);
       if (location) {
-        infoParts.push(`location=${location}`);
+        infoParts.push(`location=${shownLocation(location)}`);
       }
       if (descriptionRefused) {
         infoParts.push('description refused (LOCATION is not on the answering device)');
@@ -433,7 +438,7 @@ async function runWithUpnp(targetHost, timeoutMs, opts) {
           USN: usn,
           SERVER: server,
           ST: st,
-          LOCATION: location,
+          LOCATION: shownLocation(location),
           'CACHE-CONTROL': headers['CACHE-CONTROL'],
           DATE: headers.DATE,
           EXT: headers.EXT
