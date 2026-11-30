@@ -63,7 +63,8 @@ banner, and the banner reached the outputs listed below.
 **Stated limits**
 - The scanner writes a URL's path as the host sent it, and a path can hold a secret. From an http page,
   `http:user:pass@host/p` is a path: 010 follows it as one and writes the path of the followed redirect, while 006 writes
-  `<credentials>` for the same bytes because it reads both pages.
+  `<credentials>` for the same bytes because it reads both pages. The same holds for `https:user:pass@host/p` from an
+  https page.
 - The receipt scrub is lexical and stops at whitespace, so a userinfo holding a space or a tab passes it. 006 and 028
   remove those.
 - 028's device `manufacturerURL` and WSD's `XAddrs` are written through the receipt scrub alone; whether either reaches
