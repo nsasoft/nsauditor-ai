@@ -91,3 +91,60 @@ test('(E3) the SSDP multicast group (the R2 class), a name, and IPv6 loopback on
   assert.ok(r.out.includes('no_ssdp_egress: 4 send(s)'), r.out);
   for (const a of ['239.255.255.250', 'localhost', '192.0.2.1', '::1']) assert.ok(r.out.includes(`{"address":"${a}","port":1900}`), a);
 });
+
+// ── CHILDREN (EE VERDICT-v513 U2, J2): a process a census file spawns inherits the guard through its environment ──────
+// The fixture file imports the helper; its test spawns child.mjs with the environment it inherited. The SINK reaches the
+// fixture and its child through NODE_OPTIONS (never an import), so whatever the child's guard passes on lands in the sink
+// and nothing leaves this machine whether the helper is right or wrong. The record variable is DECLARED here and deleted
+// from the fixture's environment, so the fixture is a top-level file however this file is run.
+const RECORD_ENV = 'NO_SSDP_EGRESS_RECORD';
+function runChildFixture(child, spawnOpts = '{ encoding: \'utf8\', timeout: 20000 }') {
+  const dir = mkdtempSync(join(tmpdir(), 'g96-egress-child-'));
+  try {
+    writeFileSync(join(dir, 'sink.mjs'), SINK);
+    writeFileSync(join(dir, 'child.mjs'), child);
+    const file = join(dir, 'fixture.test.mjs');
+    writeFileSync(file, `import ${JSON.stringify(HELPER)};\nimport test from 'node:test';\nimport { spawnSync } from 'node:child_process';\n` +
+      `test('spawns', () => {\n  const r = spawnSync(process.execPath, [${JSON.stringify(join(dir, 'child.mjs'))}], ${spawnOpts});\n` +
+      `  console.log('CHILD-STATUS ' + r.status + ' ' + String(r.stdout).trim());\n});\n`);
+    const sinkOut = join(dir, 'sink.out');
+    const sinkImport = `--import ${JSON.stringify(pathToFileURL(join(dir, 'sink.mjs')).href)}`;
+    const env = { ...process.env, SINK_OUT: sinkOut, NODE_OPTIONS: [process.env.NODE_OPTIONS, sinkImport].filter(Boolean).join(' ') };
+    delete env.NODE_TEST_CONTEXT;
+    delete env[RECORD_ENV];
+    const r = spawnSync(process.execPath, ['--test', file], { env, encoding: 'utf8', timeout: 60_000 });
+    const sunk = existsSync(sinkOut) ? readFileSync(sinkOut, 'utf8').split('\n').filter(Boolean) : [];
+    return { status: r.status, out: (r.stdout || '') + (r.stderr || ''), sunk };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+const CHILD_SENDS = (dests) => `import dgram from 'node:dgram';
+const s = dgram.createSocket('udp4'); const buf = Buffer.from('M-SEARCH * HTTP/1.1\\r\\n\\r\\n'); const out = [];
+for (const [p, a] of ${JSON.stringify(dests)}) out.push(await new Promise((ok) => s.send(buf, p, a, (e, n) => ok([e ? e.code : null, n]))));
+s.close();
+console.log(dgram.Socket.prototype.send.name + ' ' + JSON.stringify(out));
+`;
+
+test('(E4) a CHILD that inherits the environment: its port-1900 sends outside loopback are not passed on, complete with 0 bytes, and fail the PARENT file by its path (the J2 shape)', () => {
+  const r = runChildFixture(CHILD_SENDS([[PORT, '192.0.2.1'], [PORT, '239.255.255.250']]));
+  assert.deepEqual(r.sunk, [], 'nothing the child sent was passed on');
+  assert.notEqual(r.status, 0, `the parent file fails: ${r.out}`);
+  assert.match(r.out, /✖ .*fixture\.test\.mjs/, 'the runner names the parent FILE');
+  assert.match(r.out, /CHILD-STATUS 1 noSsdpEgress \[\[null,0\],\[null,0\]\]/, 'the child loaded the guard, its callbacks completed with 0 bytes, and it failed itself');
+  assert.ok(r.out.includes('no_ssdp_egress: 2 send(s) to port 1900 outside 127.0.0.0/8 were blocked in a child process and fail this file'), r.out);
+  for (const a of ['192.0.2.1', '239.255.255.250']) assert.ok(r.out.includes(`"address":"${a}","port":1900`), a);
+});
+
+test('(E5) the fourth quadrant: a child that sends to port 1900 on loopback and to another port carries the guard, passes both on, and the file is green', () => {
+  const r = runChildFixture(CHILD_SENDS([[PORT, '127.0.0.1'], [1901, '192.0.2.1']]));
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /CHILD-STATUS 0 noSsdpEgress \[\[null,1\],\[null,1\]\]/, 'the child loaded the guard and both sends were passed on');
+  assert.deepEqual(r.sunk, ['127.0.0.1:1900', '192.0.2.1:1901']);
+  assert.ok(!r.out.includes('no_ssdp_egress:'), 'nothing reported as blocked');
+});
+
+test('(E6) the STATED LIMIT: a child given an environment without NODE_OPTIONS does not load the guard (it sends nothing here)', () => {
+  const r = runChildFixture(`import dgram from 'node:dgram';\nconsole.log('guarded=' + (dgram.Socket.prototype.send.name === 'noSsdpEgress'));\n`,
+    '{ encoding: \'utf8\', timeout: 20000, env: { PATH: process.env.PATH } }');
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /CHILD-STATUS 0 guarded=false/, 'the child runs without the guard: this shape is outside it');
+});

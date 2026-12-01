@@ -16,14 +16,20 @@
 // SEND-TIME one: the file imports tests/helpers/no_ssdp_egress.mjs first, which does not pass on a send to port 1900
 // outside 127.0.0.0/8 and fails the FILE on it (VERDICT-v512 S2; proven on its own shape by
 // tests/no_ssdp_egress_helper.test.mjs). C3 reads that import.
-// STATED LIMITS (VERDICT-v512 H1-H3), each a shape this file reads green:
+// STATED LIMITS (VERDICT-v512 H1-H3, VERDICT-v513 J2), each a shape this file reads green:
 //   (H3) a run target held in a variable is not read (lan_discovery_target_address's DEVICE, the T6 host list);
 //   (H1) C2 skips the test-library class whole, and that class's witness is text holding both halves of the key, so a
 //        test-library file that deletes the key and runs the real library at a routable address passes here;
 //   (H2) the population is files that NAME upnp_scanner: a test that drives every plugin (the plugin manager, the CLI)
-//        runs 028 without naming it and is in no row of the table.
-// The send-time helper turns H1 and H3 red inside the table's files. It cannot reach H2: H2's measurement is the suite
-// under the UDP tap (EE Z/v408, Z/architect-v512/measure), which has no scheduled place yet.
+//        runs 028 without naming it and is in no row of the table;
+//   (H4) a CHILD process: no witness here reads what a table file's child runs. Three table files spawn one today:
+//        location_userinfo_redaction's UPNP_DEBUG test runs 028 in its child, report_coverage_gaps runs the CLI with 060
+//        alone, and upnp_receive_guard's child never calls run.
+// The send-time helper turns H1 and H3 red in the file's own process, and in a child that inherits the file's
+// environment: it hands itself on through NODE_OPTIONS and the child's blocked sends fail the parent file
+// (tests/no_ssdp_egress_helper.test.mjs E4, E5). A child given an environment without NODE_OPTIONS is outside it (E6).
+// It cannot reach H2: H2's measurement is the suite under the UDP tap (EE Z/v408, Z/architect-v512/measure), which has
+// no scheduled place yet.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -76,9 +82,12 @@ function routableIPv4(s) {
 }
 // The first argument of every `.run(` call when it is a string literal. A `[`, an identifier or a template is not read.
 const literalRunTargets = (text) => [...text.matchAll(/\.run\(\s*(['"])([^'"\n]*)\1/g)].map((m) => m[2]);
-// The first import statement of a file, the line itself (VERDICT-v512 S2 (ii)): the send-time helper must come before
-// every other module, so nothing a later import evaluates can send before it is in place.
-const firstImport = (text) => /^import\b[^\n]*$/m.exec(text)?.[0] ?? null;
+// The first STATEMENT of a file, the line itself (VERDICT-v512 S2 (ii), VERDICT-v513 U3): the send-time helper must come
+// before every other module, so nothing a later import evaluates can send before it is in place. Block comments are
+// removed, then the first line that is neither blank nor a `//` line is read, trimmed: an import line inside a block
+// comment or a template literal is not a statement and is not the witness. Stated limit: the reader is lexical, so a
+// `/*` inside a string literal ahead of the first statement would be read as a comment opener.
+const firstStatement = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').split('\n').map((l) => l.trim()).find((l) => l && !l.startsWith('//')) ?? null;
 const EGRESS_IMPORT = "import './helpers/no_ssdp_egress.mjs';";
 
 const NAMED = walk(TESTS).filter((p) => readFileSync(p, 'utf8').includes('upnp_scanner')).map((p) => relative(ROOT, p).split('\\').join('/')).sort();
@@ -103,7 +112,7 @@ test('(C3) each class carries its witness, and every class but no-run imports th
   for (const [f, [cls]] of Object.entries(TABLE)) {
     const text = readFileSync(join(ROOT, f), 'utf8');
     const targets = literalRunTargets(text);
-    if (cls !== 'no-run') assert.equal(firstImport(text), EGRESS_IMPORT, `${f}: the first import is not the send-time helper`);
+    if (cls !== 'no-run') assert.equal(firstStatement(text), EGRESS_IMPORT, `${f}: the first import is not the send-time helper`);
     const keyed = text.includes('UPNP_TEST_FAKE') && text.includes('__upnpFakeFactory');
     if (cls === 'test-library') {
       assert.ok(keyed, `${f}: test-library without both halves of the key`);
@@ -133,13 +142,18 @@ test('(C4) the R1 rule reads the shape it names: a real-library run at 192.168.1
   assert.equal(routableIPv4('224.0.0.1'), false);
 });
 
-// The fourth quadrant of the import witness: it reads the FIRST import line, past comments, and a helper import that is
+// The fourth quadrant of the import witness: it reads the FIRST statement, past comments, and a helper import that is
 // not first is not the witness. Built from parts so this file carries no import line that is not its own.
 test('(C5) the import witness reads the shape it names: the helper first passes; second, or absent, does not', () => {
   const I = 'im' + 'port ';
   const helper = `${I}'./helpers/no_ssdp_egress.mjs';`;
-  assert.equal(firstImport(`// a comment\n// ${I}'./x.mjs';\n${helper}\n${I}test from 'node:test';\n`), EGRESS_IMPORT, 'a commented-out import is not read');
-  assert.notEqual(firstImport(`${I}'./helpers/no_operator_dotenv.mjs';\n${helper}\n`), EGRESS_IMPORT);
-  assert.equal(firstImport(`const x = 1;\n`), null);
-  assert.equal(firstImport(`${helper}\n`), EGRESS_IMPORT);
+  assert.equal(firstStatement(`// a comment\n// ${I}'./x.mjs';\n${helper}\n${I}test from 'node:test';\n`), EGRESS_IMPORT, 'a commented-out import is not read');
+  assert.notEqual(firstStatement(`${I}'./helpers/no_operator_dotenv.mjs';\n${helper}\n`), EGRESS_IMPORT);
+  assert.notEqual(firstStatement(`const x = 1;\n`), EGRESS_IMPORT, 'a file whose first statement is not an import');
+  assert.equal(firstStatement(`${helper}\n`), EGRESS_IMPORT);
+  // VERDICT-v513 U3 (J3): text that is not a statement is not the witness, though its line begins with the import.
+  const B = '/' + '*'; const E = '*' + '/'; const T = '`';
+  assert.notEqual(firstStatement(`${B}\n${helper}\n${E}\n${I}test from 'node:test';\n`), EGRESS_IMPORT, 'a helper import inside a block comment is not the witness');
+  assert.notEqual(firstStatement(`const src = ${T}\n${helper}\n${T};\n${I}test from 'node:test';\n`), EGRESS_IMPORT, 'a helper import inside a template literal is not the witness');
+  assert.equal(firstStatement(`${B}* a header\n * comment ${E}\n// a line\n\n${helper}\n${I}test from 'node:test';\n`), EGRESS_IMPORT, 'past a block comment and line comments, the helper first is the witness');
 });

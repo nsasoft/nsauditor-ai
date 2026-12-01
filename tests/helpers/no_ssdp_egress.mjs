@@ -19,13 +19,39 @@
 //
 // The destination is read the way node reads send(msg[, offset, length][, port][, address][, callback]) (lib/dgram.js);
 // a connected socket's is its remoteAddress(). An omitted address is node's default, loopback, and passes. A NAME
-// ('localhost') is not resolved here: on port 1900 it is blocked. Stated limits: a socket made by something other than
-// node:dgram (a native addon, a child process) is not wrapped; and this file reads only the files that import it, which is
-// why the suite under the UDP tap stays the measurement (VERDICT-v512 H2).
+// ('localhost') is not resolved here: on port 1900 it is blocked.
+//
+// CHILDREN (EE VERDICT-v513 U2, J2). A process the file spawns runs outside this module unless it loads it too. So the
+// file's process adds this module to NODE_OPTIONS and names a record file in NO_SSDP_EGRESS_RECORD; a node child that
+// inherits the environment loads it, does not pass its own blocked sends on, fails itself, and appends each one to the
+// record file at the moment it blocks it. The file's exit handler reads the record and fails the FILE, so a child whose
+// exit status nobody asserts still fails the file that spawned it. Measured before building on it: a test appended to
+// location_userinfo_redaction whose child drops UPNP_TEST_FAKE and runs the real library at 10.0.0.5 read 36 of 36,
+// exit 0, with 24 sends caught by a sink (EE Z/architect-v513/measure, Z/v410/u2).
+//
+// Stated limits: a child given an environment without NODE_OPTIONS or without NO_SSDP_EGRESS_RECORD is not guarded
+// (tests/no_ssdp_egress_helper.test.mjs E6 pins it); a child still sending after the file has exited is not read; a
+// socket made by something other than node:dgram (a native addon) is not wrapped; and this file reads only the files that
+// import it and their children, which is why the suite under the UDP tap stays the measurement (VERDICT-v512 H2).
 import dgram from 'node:dgram';
+import { appendFileSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
 
 const SSDP_PORT = 1900;
 export const blocked = [];
+
+// The file's process makes the record and hands the guard on; a child finds the record already named and writes to it.
+export const RECORD_ENV = 'NO_SSDP_EGRESS_RECORD';
+const inheritedRecord = process.env[RECORD_ENV] || null;
+const record = inheritedRecord ?? join(tmpdir(), `no_ssdp_egress-${process.pid}-${randomBytes(6).toString('hex')}.jsonl`);
+if (!inheritedRecord) {
+  process.env[RECORD_ENV] = record;
+  const self = import.meta.url;
+  const options = process.env.NODE_OPTIONS ?? '';
+  if (!options.includes(self)) process.env.NODE_OPTIONS = `${options} --import ${JSON.stringify(self)}`.trim();
+}
 
 const LOOPBACK = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 const isLoopbackV4 = (a) => typeof a === 'string' && LOOPBACK.test(a) && a.split('.').every((x) => Number(x) <= 255);
@@ -49,14 +75,31 @@ const original = dgram.Socket.prototype.send;
 dgram.Socket.prototype.send = function noSsdpEgress(...args) {
   const dest = destination(this, args);
   if (passes(dest)) return original.apply(this, args);
-  blocked.push({ address: String(dest.address), port: Number(dest.port) });
+  const entry = { address: String(dest.address), port: Number(dest.port) };
+  blocked.push(entry);
+  if (inheritedRecord) appendFileSync(record, `${JSON.stringify({ ...entry, pid: process.pid })}\n`);
   if (dest.callback) process.nextTick(() => dest.callback(null, 0));
   return undefined;
 };
 
+/** The record's lines, each a blocked send of a child; a line a child was still writing is skipped, never fatal. */
+export function readRecord(path) {
+  let text = '';
+  try { text = readFileSync(path, 'utf8'); } catch { return []; }
+  return text.split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } });
+}
+
 process.on('exit', () => {
-  if (blocked.length === 0) return;
-  process.stderr.write(`no_ssdp_egress: ${blocked.length} send(s) to port ${SSDP_PORT} outside 127.0.0.0/8 were blocked and fail this file: ` +
-    `${JSON.stringify(blocked)}\n`);
-  process.exitCode = 1;
+  const children = inheritedRecord ? [] : readRecord(record);
+  if (!inheritedRecord) rmSync(record, { force: true });
+  if (blocked.length > 0) {
+    process.stderr.write(`no_ssdp_egress: ${blocked.length} send(s) to port ${SSDP_PORT} outside 127.0.0.0/8 were blocked and fail this file: ` +
+      `${JSON.stringify(blocked)}\n`);
+    process.exitCode = 1;
+  }
+  if (children.length > 0) {
+    process.stderr.write(`no_ssdp_egress: ${children.length} send(s) to port ${SSDP_PORT} outside 127.0.0.0/8 were blocked in a child process ` +
+      `and fail this file: ${JSON.stringify(children)}\n`);
+    process.exitCode = 1;
+  }
 });
