@@ -157,9 +157,9 @@ function urlShapeRefused(location) {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return true;
   return Boolean(url.username || url.password);
 }
-const droppedSince = (upnp, before) => {
-  const now = droppedResponses(upnp); const out = {};
-  for (const [k, v] of Object.entries(now)) if (v - (before[k] ?? 0) > 0) out[k] = v - (before[k] ?? 0);
+const droppedBetween = (before, after) => {
+  const out = {};
+  for (const [k, v] of Object.entries(after)) if (v - (before[k] ?? 0) > 0) out[k] = v - (before[k] ?? 0);
   return out;
 };
 
@@ -389,9 +389,10 @@ function deduplicateDevices(devices) {
     const signature = `${baseUsn}|${address}`;
     
     if (!seen.has(signature)) {
-      // Store first occurrence
+      // Store first occurrence — a COPY: the merge below writes into it, and the device object is the library's, read by
+      // every host sharing the discovery (G91, EE RULINGS-v502 D7, RULINGS-v504 3).
       seen.set(signature, {
-        device,
+        device: { ...device },
         searchTargets: new Set([headers.ST].filter(Boolean))
       });
     } else {
@@ -443,7 +444,73 @@ function incompleteError(inc) {
     `${inc.classes.join(', ')}; ${inc.codes.join(', ')})`;
 }
 
-async function runWithUpnp(targetHost, timeoutMs, opts) {
+// ONE SHARED DISCOVERY (G91, EE RULINGS-v502 D1-D9 as amended by RULINGS-v504). The library is a single instance and
+// refuses a second discovery while one is in flight ('The discovery process is running.'), so with --parallel every
+// overlapping host but one read `error` (EE Z/v402/k1, Z/v403/g91, and the real CLI on 2c18f27, Z/v404/cond2-neg). A
+// search carries no target address — it is of the segment, and the target enters only at matching — so the result of the
+// seven searches is SHARED by every run that arrives while it is in flight; everything after it (dedup, zones A / W / B,
+// S1, the description request, matching) runs per host over that result, and no host's pass writes into it (D7).
+// D2: a run that arrives after the discovery settled starts a new one; a settled result is never handed on. D5: only a
+// run with the same parameters (wait, mx, SEARCH_TARGETS) joins; any other waits for the in-flight one to settle, then
+// starts its own, and never overlaps it. D6: the discovery belongs to this module, not to the run that started it — a
+// starter the manager abandons does not end it for its joiners. The library's error and refusal counters are read at the
+// discovery's start and at its settle, so every sharer carries the same counts and a later discovery's events never
+// enter an earlier host's record (RULINGS-v504 2).
+const DISCOVERIES = new WeakMap();   // library instance -> { current: the in-flight discovery or null }
+const DROPPED_WAITER = "UPnP/SSDP discovery not started: this run's budget ended while a discovery with other parameters was in flight";
+function startSharedDiscovery(upnp, slot, key, wait, mx) {
+  const record = { key, startedAtMs: Date.now(), startedPerf: performance.now(), joined: false, promise: null };
+  record.startedAt = new Date(record.startedAtMs).toISOString();
+  slot.current = record;
+  const droppedBefore = droppedResponses(upnp);
+  const refusedBefore = refusedAnnouncements(upnp);
+  record.promise = (async () => {
+    const searches = [];
+    try {
+      for (const st of SEARCH_TARGETS) {
+        try {
+          dlog(`Searching for ${st}`);
+          const devices = await upnp.discover({ wait, mx, st });
+          searches.push({ st, devices: [...devices] });
+          dlog(`Found ${devices.length} devices for ${st}`);
+        } catch (e) {
+          dlog(`Error searching for ${st}:`, e?.message || e);
+          searches.push({ st, failed: true, error: e });
+        }
+      }
+    } finally {
+      if (slot.current === record) slot.current = null;   // D2: settled
+    }
+    return {
+      searches,
+      startedAt: record.startedAt,
+      dropped: droppedBetween(droppedBefore, droppedResponses(upnp)),
+      refused: refusedAnnouncements(upnp) - refusedBefore
+    };
+  })();
+  return record;
+}
+/** The discovery this run reads: the in-flight one when its key matches (a joiner), else a new one (the starter). A run
+ *  with another key waits; past `deadline` (the manager's raced budget, absent outside the manager) it starts nothing. */
+async function joinSharedDiscovery(upnp, wait, mx, deadline) {
+  let slot = DISCOVERIES.get(upnp);
+  if (!slot) { slot = { current: null }; DISCOVERIES.set(upnp, slot); }
+  const key = JSON.stringify([wait, mx, SEARCH_TARGETS]);
+  for (;;) {
+    const cur = slot.current;
+    if (!cur) return { record: startSharedDiscovery(upnp, slot, key, wait, mx), joinedAfterMs: 0 };
+    if (cur.key === key) {
+      cur.joined = true;
+      // A ceiling in whole milliseconds on the monotonic clock, at least 1: a joiner arrived after the start, so it never
+      // reads 0, which names the starter (ceil alone reads 0 when the two clock reads are equal; RULINGS-v505 2).
+      return { record: cur, joinedAfterMs: Math.max(1, Math.ceil(performance.now() - cur.startedPerf)) };
+    }
+    await cur.promise;
+    if (deadline !== null && performance.now() >= deadline) throw new Error(DROPPED_WAITER);
+  }
+}
+
+async function runWithUpnp(targetHost, timeoutMs, opts, deadline = null) {
   let upnp;
   if (process.env.UPNP_TEST_FAKE && globalThis.__upnpFakeFactory) {
     upnp = globalThis.__upnpFakeFactory();
@@ -451,8 +518,11 @@ async function runWithUpnp(targetHost, timeoutMs, opts) {
     const { default: upnpModule } = await import('node-upnp-utils');
     upnp = guardReceivePacket(upnpModule);
   }
-  const droppedBefore = droppedResponses(upnp);
-  const refusedBefore = refusedAnnouncements(upnp);
+  const wait = perTargetWaitSec(timeoutMs);
+  const { record, joinedAfterMs } = await joinSharedDiscovery(upnp, wait, perTargetMx(wait), deadline);
+  const sharedResult = await record.promise;   // never rejects: a failed search is recorded in it by name
+  // D4: the sharing facts, in details only. The starter's `shared` is final here: no run joins a settled discovery.
+  const discovery = { shared: joinedAfterMs > 0 || record.joined, startedAt: sharedResult.startedAt, joinedAfterMs };
 
   const allDevices = [];
   const notRead = [];
@@ -474,25 +544,20 @@ async function runWithUpnp(targetHost, timeoutMs, opts) {
           codes: [...new Set(thrown.map((e) => safeCode(e?.code)))].sort()
         }
       : null;
-    return { rows, failedRows, matched, notRead, incomplete, dropped: droppedSince(upnp, droppedBefore), refused: refusedAnnouncements(upnp) - refusedBefore };
+    return { rows, failedRows, matched, notRead, incomplete, dropped: sharedResult.dropped, refused: sharedResult.refused, discovery };
   };
 
   try {
-    // Perform discovery with multiple search targets. A target whose search threw is recorded by its SEARCH_TARGETS name
-    // and the others still run (G89, RULINGS-v498 3): measured, a library throw out of discover() (EE Z/v402/measure C16)
-    // and a second concurrent run on the library's singleton ('The discovery process is running.', Z/v402/k1) were both
-    // swallowed here and the run wrote "No responses received".
-    for (const searchTarget of SEARCH_TARGETS) {
-      try {
-        dlog(`Searching for ${searchTarget}`);
-        const wait = perTargetWaitSec(timeoutMs);
-        const devices = await upnp.discover({ wait, mx: perTargetMx(wait), st: searchTarget });
-        allDevices.push(...devices);
-        dlog(`Found ${devices.length} devices for ${searchTarget}`);
-      } catch (e) {
-        dlog(`Error searching for ${searchTarget}:`, e?.message || e);
-        searchTargetsFailed.push(searchTarget);
-        thrown.push(e);
+    // This host's pass over the shared searches. A target whose search threw is recorded by its SEARCH_TARGETS name and
+    // the others are still read (G89, RULINGS-v498 3): measured, a library throw out of discover() (EE Z/v402/measure C16)
+    // was swallowed here and the run wrote "No responses received". Every host sharing a failed discovery carries the
+    // same failure (G91 D3).
+    for (const s of sharedResult.searches) {
+      if (s.failed) {
+        searchTargetsFailed.push(s.st);
+        thrown.push(s.error);
+      } else {
+        allDevices.push(...s.devices);
       }
     }
 
@@ -660,6 +725,11 @@ export default {
   runStrategy: "single",
 
   async run(host, _port = 1900, opts = {}) {
+    // The manager's raced budget (callPlugin and _runOne set context.effectiveTimeoutMs): a run waiting under G91 D5 starts
+    // nothing once it has passed. With no manager nothing races the run and it has no deadline. The deadline is on the
+    // monotonic clock, as joinedAfterMs is: a wall-clock step must not drop a waiter that still has budget (VERDICT-v506 A4).
+    const budgetMs = Number(opts?.context?.effectiveTimeoutMs);
+    const deadline = Number.isFinite(budgetMs) && budgetMs > 0 ? performance.now() + budgetMs : null;
     const timeoutMs = Number(opts.timeoutMs ?? process.env.NSA_UPNP_TIMEOUT_MS ?? DEFAULT_UPNP_WINDOW_MS);
     const data = [];
     // "Local" is decided on the address the scan resolved the target to, and devices are matched against it: a NAME pinned
@@ -686,7 +756,7 @@ export default {
       };
     }
 
-    const { rows, failedRows = [], matched, notRead = [], dropped, refused = 0, incomplete = null } = await runWithUpnp(address, timeoutMs, opts);
+    const { rows, failedRows = [], matched, notRead = [], dropped, refused = 0, incomplete = null, discovery } = await runWithUpnp(address, timeoutMs, opts, deadline);
     if (refused > 0) {
       console.warn(`[upnp-scanner] ${refused} ssdp:alive announcement(s) named a description URL on a host other than the announcing device and were dropped before the UPnP library could fetch it`);
     }
@@ -778,8 +848,10 @@ export default {
       // outputs with its rows, notRead and findings (plugin_manager.mjs). Absent on a complete run.
       ...(incomplete ? { error: incompleteError(incomplete) } : {}),
       // Always present; one entry per (device address, description port, reason) whose 2xx reply was not read.
-      // `incomplete` (fixed vocabulary) only on an incomplete run.
-      details: { notRead, ...(incomplete ? { incomplete } : {}) },
+      // `incomplete` (fixed vocabulary) only on an incomplete run. `discovery` (G91 D4) on every run that started or joined
+      // a discovery: { shared, startedAt (the discovery's own start), joinedAfterMs }. joinedAfterMs is 0 for the starter;
+      // for a joiner it is a CEILING in whole milliseconds on the monotonic clock from the discovery's start, at least 1.
+      details: { notRead, ...(incomplete ? { incomplete } : {}), discovery },
       ...(notRead.length > 0 ? { findings: { coverage: [upnpCoverageGap(notRead)] } } : {})
     };
   }

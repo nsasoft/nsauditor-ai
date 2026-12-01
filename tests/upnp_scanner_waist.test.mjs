@@ -21,6 +21,7 @@ import zlib from 'node:zlib';
 import * as upnpModule from '../plugins/upnp_scanner.mjs';
 import { requestTarget } from '../utils/target_http.mjs';
 import { installDestinationDouble, closedPort, makeCert, withTrustedCa } from './helpers/destination_double.mjs';
+import { dropSoloDiscovery } from './helpers/upnp_solo_discovery.mjs';
 
 // A namespace import: a missing export is a red LEG, never a file that fails to load.
 const upnpPlugin = upnpModule.default;
@@ -191,13 +192,15 @@ test('(RULINGS-v495 2c) the host cause keeps its text byte for byte: a LOCATION 
 test('(U2, fourth quadrant first) a 2xx XML reply is read into the banner: no notRead entry and no findings key; the request carries 028\'s User-Agent byte for byte and asks for identity', async () => {
   const L = await serve(xml200('Plain'));
   try {
+    const t0 = Date.now();
     const { r } = await run028([dev('127.0.0.1', `http://127.0.0.1:${L.port}/desc.xml`)], route(L.port));
+    const t1 = Date.now();
     const { row, banner } = oneRow(r);
     assert.equal(banner.descriptionXML, XML('Plain'));
     assert.equal(banner.descriptionRefused, undefined);
     assert.equal(banner.descriptionNotRead, undefined);
     assert.ok(!/description (refused|not read)/.test(row.probe_info), row.probe_info);
-    assert.deepEqual(r.details, { notRead: [] });
+    assert.deepEqual(dropSoloDiscovery(r, t0, t1).details, { notRead: [] });
     assert.equal(Object.hasOwn(r, 'findings'), false, 'no findings key when nothing was left unread');
     assert.equal(L.seen.length, 1);
     const q = L.seen[0];
@@ -262,9 +265,11 @@ test('(U2) a timeout before the headers is null and never a gap, at the 3 s dead
 test('(gap) a gzip-coded 2xx is not read: ONE gap row at port 1900, the entry names the device by its answering address, the description port and a constant path; the device row and banner say not read', async () => {
   const L = await serve(gzip200('Coded'));
   try {
+    const t0 = Date.now();
     const { r } = await run028([dev('127.0.0.1', `http://127.0.0.1:${L.port}/desc.xml`)], route(L.port));
+    const t1 = Date.now();
     const entry = { address: '127.0.0.1', port: L.port, path: 'device-description', method: 'GET', reason: 'encoded-body', encoding: ['gzip'] };
-    assert.deepEqual(r.details, { notRead: [entry] });
+    assert.deepEqual(dropSoloDiscovery(r, t0, t1).details, { notRead: [entry] });
     assert.deepEqual(r.findings, { coverage: [{ severity: 'info', check: 'upnp_description_not_read', title: GAP_TITLE, detail: GAP_DETAIL,
       port: 1900, details: { evidenceGap: true, gapOnly: true, notRead: [entry] } }] });
     const { row, banner } = oneRow(r);
@@ -358,7 +363,9 @@ test('details.notRead is on every return of run(): a non-local target and a run 
   assert.equal(skipped.skipped, true, 'the premise: a documentation address is not local');
   assert.deepEqual(skipped.details, { notRead: [] });
   assert.equal(Object.hasOwn(skipped, 'findings'), false);
+  const t0 = Date.now();
   const { r } = await run028([], {});
-  assert.deepEqual(r.details, { notRead: [] });
+  const t1 = Date.now();
+  assert.deepEqual(dropSoloDiscovery(r, t0, t1).details, { notRead: [] });
   assert.equal(Object.hasOwn(r, 'findings'), false);
 });

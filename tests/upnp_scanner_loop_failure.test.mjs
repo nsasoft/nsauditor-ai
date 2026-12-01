@@ -99,7 +99,12 @@ const stringOrNull = (v) => v === null || typeof v === 'string';
 
 // ── L0, the fourth quadrant: nothing threw, so nothing changed ───────────────────────────────────────────────────────
 test('(L0) no device and no throw: today\'s result byte for byte (captured on cc2c3e3), no `error`, and the REAL plugin manager records 028 as ran', async () => {
+  const t0 = Date.now();
   const r = await run028(async () => []);
+  const t1 = Date.now();
+  // G91 (EE RULINGS-v504 1, RULINGS-v505 1), this file's one edit: a solo run's details.discovery, then the rest byte for byte.
+  const { dropSoloDiscovery } = await import('./helpers/upnp_solo_discovery.mjs');
+  dropSoloDiscovery(r, t0, t1);
   assert.equal(JSON.stringify(r), NO_DEVICE_RESULT_CC2C3E3);
   assert.equal(r.error, undefined);
   const m = await viaManager(async () => []);
