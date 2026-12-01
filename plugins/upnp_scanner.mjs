@@ -248,34 +248,47 @@ function extractDeviceInfo(device, deviceXml) {
     services: []
   };
 
-  // Extract from device object if available
+  // Extract from device object if available. Every field is the DEVICE's text, parsed by the library (xml2js,
+  // explicitArray:false), so each is taken through deviceText: string or null, never an object (G89, EE RULINGS-v498 S1).
   if (device?.description?.device) {
     const desc = device.description.device;
-    info.friendlyName = desc.friendlyName;
-    info.manufacturer = desc.manufacturer;
-    info.manufacturerURL = desc.manufacturerURL;
-    info.modelName = desc.modelName;
-    info.modelNumber = desc.modelNumber;
-    info.modelDescription = desc.modelDescription;
-    info.serialNumber = desc.serialNumber;
-    info.UDN = desc.UDN;
-    info.deviceType = desc.deviceType;
+    info.friendlyName = deviceText(desc.friendlyName);
+    info.manufacturer = deviceText(desc.manufacturer);
+    info.manufacturerURL = deviceText(desc.manufacturerURL);
+    info.modelName = deviceText(desc.modelName);
+    info.modelNumber = deviceText(desc.modelNumber);
+    info.modelDescription = deviceText(desc.modelDescription);
+    info.serialNumber = deviceText(desc.serialNumber);
+    info.UDN = deviceText(desc.UDN);
+    info.deviceType = deviceText(desc.deviceType);
 
     // Extract services
     if (desc.serviceList?.service) {
-      const services = Array.isArray(desc.serviceList.service) ? 
+      const services = Array.isArray(desc.serviceList.service) ?
         desc.serviceList.service : [desc.serviceList.service];
       info.services = services.map(svc => ({
-        serviceType: svc.serviceType,
-        serviceId: svc.serviceId,
-        controlURL: svc.controlURL,
-        eventSubURL: svc.eventSubURL,
-        SCPDURL: svc.SCPDURL
+        serviceType: deviceText(svc?.serviceType),
+        serviceId: deviceText(svc?.serviceId),
+        controlURL: deviceText(svc?.controlURL),
+        eventSubURL: deviceText(svc?.eventSubURL),
+        SCPDURL: deviceText(svc?.SCPDURL)
       }));
     }
   }
 
   return info;
+}
+
+// A device-chosen description value as text (G89, EE RULINGS-v498 S1): the value when it is a string; else, for an object,
+// its OWN `_` when that is a string (xml2js's text node for an element that also carries attributes or child elements);
+// else null. Measured (EE Z/v402/measure C8, C10): an element holding a child named <toString> parses to an object whose
+// own toString is a string, and the template that wrote it into the row threw a TypeError. Nothing but a string or null
+// leaves extractDeviceInfo, so nothing device-chosen reaches a later serialiser as an object. A child element NAMED `_`
+// reads as text too: xml2js puts it in the same key.
+function deviceText(value) {
+  if (typeof value === 'string') return value;
+  if (value !== null && typeof value === 'object' && Object.prototype.hasOwnProperty.call(value, '_') && typeof value._ === 'string') return value._;
+  return null;
 }
 
 // 028'S OWN DESCRIPTION REQUEST (EE Z-1 item 5, C-4; RULINGS-v472 U1-U3, RULINGS-v495). It is made only to the
@@ -403,6 +416,33 @@ function deduplicateDevices(devices) {
   });
 }
 
+// G89 (EE RULINGS-v498): what an incomplete run says. Fixed text and closed-set tokens only — never an error's message or
+// name (dlog under UPNP_DEBUG excepted).
+const NOT_MEASURED_INFO = 'UPnP/SSDP discovery did not complete: not measured, never a reading of no devices';
+function throwClass(err) {
+  if (err instanceof TypeError) return 'TypeError';
+  if (err instanceof RangeError) return 'RangeError';
+  return 'Error';
+}
+// One device whose row could not be built (S2): its address as the SOCKET reported it (the library's rinfo, never the
+// device's text), whether it answered from the target, the stage, the class and the code.
+function rowNotBuilt(address, matchedTarget, stage, err) {
+  const shown = typeof address === 'string' ? address : null;
+  const cls = throwClass(err);
+  const code = safeCode(err?.code);
+  return {
+    probe_protocol: "upnp",
+    probe_port: 1900,
+    probe_info: `${matchedTarget ? 'Matched host — ' : 'Discovered — '}device row not built (${stage}, ${cls}) address=${shown ?? 'unknown'}`,
+    response_banner: JSON.stringify({ address: shown, rowNotBuilt: true, stage, class: cls, code })
+  };
+}
+function incompleteError(inc) {
+  return `UPnP/SSDP discovery did not complete (search targets failed: ${inc.searchTargetsFailed.length ? inc.searchTargetsFailed.join(', ') : 'none'}; ` +
+    `device rows not built: ${inc.deviceRowsNotBuilt}; device loop failed: ${inc.deviceLoopFailed ? 'yes' : 'no'}; ` +
+    `${inc.classes.join(', ')}; ${inc.codes.join(', ')})`;
+}
+
 async function runWithUpnp(targetHost, timeoutMs, opts) {
   let upnp;
   if (process.env.UPNP_TEST_FAKE && globalThis.__upnpFakeFactory) {
@@ -416,11 +456,32 @@ async function runWithUpnp(targetHost, timeoutMs, opts) {
 
   const allDevices = [];
   const notRead = [];
+  // Declared before the try (G89, RULINGS-v498 S3): what was built is returned on every path.
+  const rows = [];
+  const failedRows = [];
+  const searchTargetsFailed = [];
+  const thrown = [];
+  let deviceLoopFailed = false;
   let matched = false;
   const includeNonMatched = /^(1|true|yes|on)$/i.test(String(process.env.UPNP_INCLUDE_NON_MATCHED || ""));
+  const finish = () => {
+    const incomplete = searchTargetsFailed.length > 0 || failedRows.length > 0 || deviceLoopFailed
+      ? {
+          searchTargetsFailed: SEARCH_TARGETS.filter((t) => searchTargetsFailed.includes(t)),
+          deviceRowsNotBuilt: failedRows.length,
+          deviceLoopFailed,
+          classes: [...new Set(thrown.map(throwClass))].sort(),
+          codes: [...new Set(thrown.map((e) => safeCode(e?.code)))].sort()
+        }
+      : null;
+    return { rows, failedRows, matched, notRead, incomplete, dropped: droppedSince(upnp, droppedBefore), refused: refusedAnnouncements(upnp) - refusedBefore };
+  };
 
   try {
-    // Perform discovery with multiple search targets
+    // Perform discovery with multiple search targets. A target whose search threw is recorded by its SEARCH_TARGETS name
+    // and the others still run (G89, RULINGS-v498 3): measured, a library throw out of discover() (EE Z/v402/measure C16)
+    // and a second concurrent run on the library's singleton ('The discovery process is running.', Z/v402/k1) were both
+    // swallowed here and the run wrote "No responses received".
     for (const searchTarget of SEARCH_TARGETS) {
       try {
         dlog(`Searching for ${searchTarget}`);
@@ -430,6 +491,8 @@ async function runWithUpnp(targetHost, timeoutMs, opts) {
         dlog(`Found ${devices.length} devices for ${searchTarget}`);
       } catch (e) {
         dlog(`Error searching for ${searchTarget}:`, e?.message || e);
+        searchTargetsFailed.push(searchTarget);
+        thrown.push(e);
       }
     }
 
@@ -437,33 +500,45 @@ async function runWithUpnp(targetHost, timeoutMs, opts) {
     const uniqueDevices = deduplicateDevices(allDevices);
     dlog(`Total unique devices discovered: ${uniqueDevices.length}`);
 
-    const rows = [];
-    
+    // PER-DEVICE CONTAINMENT (G89, RULINGS-v498 S2). Zone A (the headers) and zone B (the row) each run inside the
+    // device's own try: a throw of ANY class there makes that device a fixed-text row and the loop goes on. Zone W, 028's
+    // description request, is OUTSIDE both: a TypeError from it is the waist's, and it reaches the outer catch as one.
     for (const device of uniqueDevices) {
-      const address = device.address;
-      const ipHit = ipMatches(targetHost, address);
-      const keepRow = ipHit || includeNonMatched;
+      let address = null;
+      let ipHit = false;
+      let headers, usn, location, server, st, os, version, ssdpAnalysis;
+      try {   // zone A
+        address = device.address;
+        ipHit = ipMatches(targetHost, address);
+        const keepRow = ipHit || includeNonMatched;
 
-      if (!keepRow) continue;
+        if (!keepRow) continue;
 
-      const headers = device.headers || {};
-      const usn = headers.USN || 'unknown';
-      const location = headers.LOCATION || '';
-      const server = headers.SERVER || '';
-      const st = headers.ST || 'upnp:rootdevice';
-      
-      // Enhanced OS detection
-      const { os, version } = extractOsFromServer(server);
-      
-      // Enhanced SSDP analysis
-      const ssdpAnalysis = analyzeSsdpHeaders(headers, { address, port: 1900 });
-      
-      // Fetch and parse device description if available
-      let deviceXml = null;
-      let refusal = null;          // the fixed text of a refusal: no request was made
-      let descriptionNotRead = null;
-      if (location) {
-        const d = await fetchDeviceDescription(location, address);
+        headers = device.headers || {};
+        usn = headers.USN || 'unknown';
+        location = headers.LOCATION || '';
+        server = headers.SERVER || '';
+        st = headers.ST || 'upnp:rootdevice';
+
+        // Enhanced OS detection
+        ({ os, version } = extractOsFromServer(server));
+
+        // Enhanced SSDP analysis
+        ssdpAnalysis = analyzeSsdpHeaders(headers, { address, port: 1900 });
+      } catch (e) {
+        failedRows.push(rowNotBuilt(address, ipHit, 'headers', e));
+        thrown.push(e);
+        if (ipHit) matched = true;   // an answer from the target address is never recorded as no device
+        continue;
+      }
+
+      // zone W: fetch the device description if available
+      const d = location ? await fetchDeviceDescription(location, address) : null;
+
+      try {   // zone B
+        let deviceXml = null;
+        let refusal = null;          // the fixed text of a refusal: no request was made
+        let descriptionNotRead = null;
         if (d === DESCRIPTION_REFUSED) refusal = 'description refused (LOCATION is not on the answering device)';
         else if (d === DESCRIPTION_SHAPE_REFUSED) refusal = 'description refused (LOCATION is not an http or https URL without credentials)';
         else if (d?.notRead) {
@@ -471,74 +546,77 @@ async function runWithUpnp(targetHost, timeoutMs, opts) {
           const entry = notReadEntry(address, location, d.notRead);
           if (!notRead.some((e) => sameEntry(e, entry))) notRead.push(entry);
         } else if (d) deviceXml = d.text;
-      }
-      
-      // Extract detailed device information
-      const deviceInfo = extractDeviceInfo(device, deviceXml);
-      
-      // Build comprehensive info string
-      const infoParts = [];
-      infoParts.push(`type=${st}`);
-      
-      if (deviceInfo.friendlyName) {
-        infoParts.push(`name="${deviceInfo.friendlyName}"`);
-      }
-      if (deviceInfo.manufacturer) {
-        infoParts.push(`manufacturer="${deviceInfo.manufacturer}"`);
-      }
-      if (deviceInfo.modelName) {
-        infoParts.push(`model="${deviceInfo.modelName}"`);
-      }
-      if (deviceInfo.modelNumber) {
-        infoParts.push(`modelNumber="${deviceInfo.modelNumber}"`);
-      }
-      if (os) {
-        infoParts.push(`os="${os}${version ? ` ${version}` : ''}"`);
-      }
-      if (ssdpAnalysis.maxAge) {
-        infoParts.push(`maxAge=${ssdpAnalysis.maxAge}s`);
-      }
-      
-      infoParts.push(`address=${address}`);
-      if (location) {
-        infoParts.push(`location=${shownLocation(location)}`);
-      }
-      if (refusal) infoParts.push(refusal);
-      // A 2xx not read must not read like a non-2xx (v388 item 1d): a fixed text naming the waist's reason code.
-      if (descriptionNotRead) infoParts.push(`description not read (${descriptionNotRead.reason})`);
 
-      // Enhanced banner with comprehensive data
-      const bannerObj = {
-        address,
-        headers: {
-          USN: usn,
-          SERVER: server,
-          ST: st,
-          LOCATION: shownLocation(location),
-          'CACHE-CONTROL': headers['CACHE-CONTROL'],
-          DATE: headers.DATE,
-          EXT: headers.EXT
-        },
-        ssdpAnalysis,
-        deviceInfo,
-        descriptionXML: deviceXml ? deviceXml.substring(0, 2000) : null, // Limit XML size
-        xmlTruncated: deviceXml && deviceXml.length > 2000,
-        ...(refusal ? { descriptionRefused: true } : {}),
-        ...(descriptionNotRead ? { descriptionNotRead } : {})
-      };
+        // Extract detailed device information
+        const deviceInfo = extractDeviceInfo(device, deviceXml);
 
-      const row = {
-        probe_protocol: "upnp",
-        probe_port: 1900,
-        probe_info: (ipHit ? "Matched host — " : "Discovered — ") + infoParts.join(" "),
-        response_banner: JSON.stringify(bannerObj),
-        os,
-        osVersion: version,
-        ssdpHeaders: ssdpAnalysis,
-        deviceDetails: deviceInfo
-      };
-      
-      rows.push(row);
+        // Build comprehensive info string
+        const infoParts = [];
+        infoParts.push(`type=${st}`);
+
+        if (deviceInfo.friendlyName) {
+          infoParts.push(`name="${deviceInfo.friendlyName}"`);
+        }
+        if (deviceInfo.manufacturer) {
+          infoParts.push(`manufacturer="${deviceInfo.manufacturer}"`);
+        }
+        if (deviceInfo.modelName) {
+          infoParts.push(`model="${deviceInfo.modelName}"`);
+        }
+        if (deviceInfo.modelNumber) {
+          infoParts.push(`modelNumber="${deviceInfo.modelNumber}"`);
+        }
+        if (os) {
+          infoParts.push(`os="${os}${version ? ` ${version}` : ''}"`);
+        }
+        if (ssdpAnalysis.maxAge) {
+          infoParts.push(`maxAge=${ssdpAnalysis.maxAge}s`);
+        }
+
+        infoParts.push(`address=${address}`);
+        if (location) {
+          infoParts.push(`location=${shownLocation(location)}`);
+        }
+        if (refusal) infoParts.push(refusal);
+        // A 2xx not read must not read like a non-2xx (v388 item 1d): a fixed text naming the waist's reason code.
+        if (descriptionNotRead) infoParts.push(`description not read (${descriptionNotRead.reason})`);
+
+        // Enhanced banner with comprehensive data
+        const bannerObj = {
+          address,
+          headers: {
+            USN: usn,
+            SERVER: server,
+            ST: st,
+            LOCATION: shownLocation(location),
+            'CACHE-CONTROL': headers['CACHE-CONTROL'],
+            DATE: headers.DATE,
+            EXT: headers.EXT
+          },
+          ssdpAnalysis,
+          deviceInfo,
+          descriptionXML: deviceXml ? deviceXml.substring(0, 2000) : null, // Limit XML size
+          xmlTruncated: deviceXml && deviceXml.length > 2000,
+          ...(refusal ? { descriptionRefused: true } : {}),
+          ...(descriptionNotRead ? { descriptionNotRead } : {})
+        };
+
+        const row = {
+          probe_protocol: "upnp",
+          probe_port: 1900,
+          probe_info: (ipHit ? "Matched host — " : "Discovered — ") + infoParts.join(" "),
+          response_banner: JSON.stringify(bannerObj),
+          os,
+          osVersion: version,
+          ssdpHeaders: ssdpAnalysis,
+          deviceDetails: deviceInfo
+        };
+
+        rows.push(row);
+      } catch (e) {
+        failedRows.push(rowNotBuilt(address, ipHit, 'row', e));
+        thrown.push(e);
+      }
 
       if (ipHit) {
         matched = true;
@@ -546,11 +624,17 @@ async function runWithUpnp(targetHost, timeoutMs, opts) {
       }
     }
 
-    return { rows, matched, notRead, dropped: droppedSince(upnp, droppedBefore), refused: refusedAnnouncements(upnp) - refusedBefore };
-    
+    return finish();
+
   } catch (e) {
+    // S3 (RULINGS-v496 (c), RULINGS-v498): a TypeError here is this product's own — the waist's out of zone W, or a bug —
+    // and propagates (S-4). Any other throw keeps every row and notRead entry already built and marks the run incomplete;
+    // it is never written as "No responses received".
+    if (e instanceof TypeError) throw e;
     dlog("UPnP discovery error:", e?.message || e);
-    return { rows: [], matched: false, notRead: [], dropped: droppedSince(upnp, droppedBefore), refused: refusedAnnouncements(upnp) - refusedBefore };
+    deviceLoopFailed = true;
+    thrown.push(e);
+    return finish();
   }
 }
 
@@ -602,7 +686,7 @@ export default {
       };
     }
 
-    const { rows, matched, notRead = [], dropped, refused = 0 } = await runWithUpnp(address, timeoutMs, opts);
+    const { rows, failedRows = [], matched, notRead = [], dropped, refused = 0, incomplete = null } = await runWithUpnp(address, timeoutMs, opts);
     if (refused > 0) {
       console.warn(`[upnp-scanner] ${refused} ssdp:alive announcement(s) named a description URL on a host other than the announcing device and were dropped before the UPnP library could fetch it`);
     }
@@ -612,7 +696,9 @@ export default {
       console.warn(`[upnp-scanner] ${upnpLibraryErrors} UPnP answer(s) failed inside the UPnP library and were caught (${Object.entries(dropped).map(([k, v]) => `${k} ×${v}`).join(', ')}); each device is still listed from its answer, and this scanner fetches the description of every device it reports itself`);
     }
 
-    if (rows.length === 0) {
+    // The no-device row only when no search target threw, the loop finished and every device row was built (G89, EE
+    // RULINGS-v498 5). An incomplete run writes the not-measured row instead — after the rows when there are any.
+    if (!incomplete && rows.length === 0) {
       data.push({
         probe_protocol: "upnp",
         probe_port: 1900,
@@ -632,12 +718,27 @@ export default {
         return 0;
       });
       
-      data.push(...rows);
+      data.push(...rows, ...failedRows);
+    }
+
+    if (incomplete) {
+      data.push({
+        probe_protocol: "upnp",
+        probe_port: 1900,
+        probe_info: NOT_MEASURED_INFO,
+        response_banner: JSON.stringify({
+          searchTargets: SEARCH_TARGETS,
+          timeout: timeoutMs,
+          waitPerTargetSec: perTargetWaitSec(timeoutMs),
+          reason: "Discovery did not complete",
+          incomplete
+        })
+      });
     }
 
     // Add summary row for matched devices
     if (matched) {
-      const matchedRows = rows.filter(r => r.probe_info.includes("Matched host"));
+      const matchedRows = [...rows, ...failedRows].filter(r => r.probe_info.includes("Matched host"));
       const uniqueDeviceTypes = [...new Set(matchedRows.map(r => {
         const match = r.probe_info.match(/type=([^\s]+)/);
         return match ? match[1] : 'unknown';
@@ -673,8 +774,12 @@ export default {
       upnpLibraryErrorsByName: dropped,
       upnpRefusedAnnouncements: refused,
       data,
+      // An incomplete run (G89): manifest status 'error' with this fixed text as its reason; the result still reaches the
+      // outputs with its rows, notRead and findings (plugin_manager.mjs). Absent on a complete run.
+      ...(incomplete ? { error: incompleteError(incomplete) } : {}),
       // Always present; one entry per (device address, description port, reason) whose 2xx reply was not read.
-      details: { notRead },
+      // `incomplete` (fixed vocabulary) only on an incomplete run.
+      details: { notRead, ...(incomplete ? { incomplete } : {}) },
       ...(notRead.length > 0 ? { findings: { coverage: [upnpCoverageGap(notRead)] } } : {})
     };
   }
