@@ -96,9 +96,10 @@ test('(E3) the SSDP multicast group (the R2 class), a name, and IPv6 loopback on
 // The fixture file imports the helper; its test spawns child.mjs with the environment it inherited. The SINK reaches the
 // fixture and its child through NODE_OPTIONS (never an import), so whatever the child's guard passes on lands in the sink
 // and nothing leaves this machine whether the helper is right or wrong. The record variable is DECLARED here and deleted
-// from the fixture's environment, so the fixture is a top-level file however this file is run.
+// from the fixture's environment, so the fixture is a top-level file however this file is run; `extraEnv` puts values
+// back on purpose (E7, E8).
 const RECORD_ENV = 'NO_SSDP_EGRESS_RECORD';
-function runChildFixture(child, spawnOpts = '{ encoding: \'utf8\', timeout: 20000 }') {
+function runChildFixture(child, spawnOpts = '{ encoding: \'utf8\', timeout: 20000 }', extraEnv = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'g96-egress-child-'));
   try {
     writeFileSync(join(dir, 'sink.mjs'), SINK);
@@ -112,6 +113,7 @@ function runChildFixture(child, spawnOpts = '{ encoding: \'utf8\', timeout: 2000
     const env = { ...process.env, SINK_OUT: sinkOut, NODE_OPTIONS: [process.env.NODE_OPTIONS, sinkImport].filter(Boolean).join(' ') };
     delete env.NODE_TEST_CONTEXT;
     delete env[RECORD_ENV];
+    Object.assign(env, extraEnv);
     const r = spawnSync(process.execPath, ['--test', file], { env, encoding: 'utf8', timeout: 60_000 });
     const sunk = existsSync(sinkOut) ? readFileSync(sinkOut, 'utf8').split('\n').filter(Boolean) : [];
     return { status: r.status, out: (r.stdout || '') + (r.stderr || ''), sunk };
@@ -124,22 +126,41 @@ s.close();
 console.log(dgram.Socket.prototype.send.name + ' ' + JSON.stringify(out));
 `;
 
-test('(E4) a CHILD that inherits the environment: its port-1900 sends outside loopback are not passed on, complete with 0 bytes, and fail the PARENT file by its path (the J2 shape)', () => {
-  const r = runChildFixture(CHILD_SENDS([[PORT, '192.0.2.1'], [PORT, '239.255.255.250']]));
+const BLOCKED_DESTS = [[PORT, '192.0.2.1'], [PORT, '239.255.255.250']];
+const PASSED_DESTS = [[PORT, '127.0.0.1'], [1901, '192.0.2.1']];
+function assertChildBlocked(r) {
   assert.deepEqual(r.sunk, [], 'nothing the child sent was passed on');
   assert.notEqual(r.status, 0, `the parent file fails: ${r.out}`);
   assert.match(r.out, /✖ .*fixture\.test\.mjs/, 'the runner names the parent FILE');
   assert.match(r.out, /CHILD-STATUS 1 noSsdpEgress \[\[null,0\],\[null,0\]\]/, 'the child loaded the guard, its callbacks completed with 0 bytes, and it failed itself');
   assert.ok(r.out.includes('no_ssdp_egress: 2 send(s) to port 1900 outside 127.0.0.0/8 were blocked in a child process and fail this file'), r.out);
   for (const a of ['192.0.2.1', '239.255.255.250']) assert.ok(r.out.includes(`"address":"${a}","port":1900`), a);
-});
-
-test('(E5) the fourth quadrant: a child that sends to port 1900 on loopback and to another port carries the guard, passes both on, and the file is green', () => {
-  const r = runChildFixture(CHILD_SENDS([[PORT, '127.0.0.1'], [1901, '192.0.2.1']]));
+}
+function assertChildPasses(r) {
   assert.equal(r.status, 0, r.out);
   assert.match(r.out, /CHILD-STATUS 0 noSsdpEgress \[\[null,1\],\[null,1\]\]/, 'the child loaded the guard and both sends were passed on');
   assert.deepEqual(r.sunk, ['127.0.0.1:1900', '192.0.2.1:1901']);
   assert.ok(!r.out.includes('no_ssdp_egress:'), 'nothing reported as blocked');
+}
+
+test('(E4) a CHILD that inherits the environment: its port-1900 sends outside loopback are not passed on, complete with 0 bytes, and fail the PARENT file by its path (the J2 shape)', () => {
+  assertChildBlocked(runChildFixture(CHILD_SENDS(BLOCKED_DESTS)));
+});
+
+test('(E5) the fourth quadrant: a child that sends to port 1900 on loopback and to another port carries the guard, passes both on, and the file is green', () => {
+  assertChildPasses(runChildFixture(CHILD_SENDS(PASSED_DESTS)));
+});
+
+// EE VERDICT-v514 W1: the record variable alone must not make a file a child. A file whose environment already holds a
+// record variable (stale, from a shell or a non-parent process) and no helper in NODE_OPTIONS is a top-level file.
+const STALE_RECORD = { [RECORD_ENV]: join(tmpdir(), `no_ssdp_egress-stale-${process.pid}-absent-dir`, 'record.jsonl') };
+
+test('(E7) a file started with a STALE record variable is still the parent: its child is guarded and fails the file (W1)', () => {
+  assertChildBlocked(runChildFixture(CHILD_SENDS(BLOCKED_DESTS), undefined, STALE_RECORD));
+});
+
+test('(E8) the fourth quadrant of E7: under the same stale variable, a loopback and an other-port send are passed on and the file is green', () => {
+  assertChildPasses(runChildFixture(CHILD_SENDS(PASSED_DESTS), undefined, STALE_RECORD));
 });
 
 test('(E6) the STATED LIMIT: a child given an environment without NODE_OPTIONS does not load the guard (it sends nothing here)', () => {

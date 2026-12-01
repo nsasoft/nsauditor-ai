@@ -29,8 +29,14 @@
 // location_userinfo_redaction whose child drops UPNP_TEST_FAKE and runs the real library at 10.0.0.5 read 36 of 36,
 // exit 0, with 24 sends caught by a sink (EE Z/architect-v513/measure, Z/v410/u2).
 //
-// Stated limits: a child given an environment without NODE_OPTIONS or without NO_SSDP_EGRESS_RECORD is not guarded
-// (tests/no_ssdp_egress_helper.test.mjs E6 pins it); a child still sending after the file has exited is not read; a
+// A process is a child only when this module is ALREADY in its NODE_OPTIONS (it was preloaded); the record variable
+// alone does not make it one, so a stale value from a shell or another process cannot switch the hand-on off (EE
+// VERDICT-v514 W1; E7, E8).
+//
+// Stated limits: a child given an environment without NODE_OPTIONS is not guarded (tests/no_ssdp_egress_helper.test.mjs
+// E6); a child that keeps NODE_OPTIONS and loses the record variable blocks its own sends and fails itself, and the
+// parent file is not failed by it; a full environment (both variables) inherited from a process that is not the file's
+// parent writes to a record nobody reads; a child still sending after the file has exited is not read; a
 // socket made by something other than node:dgram (a native addon) is not wrapped; and this file reads only the files that
 // import it and their children, which is why the suite under the UDP tap stays the measurement (VERDICT-v512 H2).
 import dgram from 'node:dgram';
@@ -44,13 +50,14 @@ export const blocked = [];
 
 // The file's process makes the record and hands the guard on; a child finds the record already named and writes to it.
 export const RECORD_ENV = 'NO_SSDP_EGRESS_RECORD';
-const inheritedRecord = process.env[RECORD_ENV] || null;
+const self = import.meta.url;
+const options = process.env.NODE_OPTIONS ?? '';
+const preloaded = options.includes(self);
+const inheritedRecord = preloaded ? (process.env[RECORD_ENV] || null) : null;
 const record = inheritedRecord ?? join(tmpdir(), `no_ssdp_egress-${process.pid}-${randomBytes(6).toString('hex')}.jsonl`);
 if (!inheritedRecord) {
   process.env[RECORD_ENV] = record;
-  const self = import.meta.url;
-  const options = process.env.NODE_OPTIONS ?? '';
-  if (!options.includes(self)) process.env.NODE_OPTIONS = `${options} --import ${JSON.stringify(self)}`.trim();
+  if (!preloaded) process.env.NODE_OPTIONS = `${options} --import ${JSON.stringify(self)}`.trim();
 }
 
 const LOOPBACK = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;

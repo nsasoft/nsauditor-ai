@@ -83,11 +83,11 @@ function routableIPv4(s) {
 // The first argument of every `.run(` call when it is a string literal. A `[`, an identifier or a template is not read.
 const literalRunTargets = (text) => [...text.matchAll(/\.run\(\s*(['"])([^'"\n]*)\1/g)].map((m) => m[2]);
 // The first STATEMENT of a file, the line itself (VERDICT-v512 S2 (ii), VERDICT-v513 U3): the send-time helper must come
-// before every other module, so nothing a later import evaluates can send before it is in place. Block comments are
-// removed, then the first line that is neither blank nor a `//` line is read, trimmed: an import line inside a block
-// comment or a template literal is not a statement and is not the witness. Stated limit: the reader is lexical, so a
-// `/*` inside a string literal ahead of the first statement would be read as a comment opener.
-const firstStatement = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').split('\n').map((l) => l.trim()).find((l) => l && !l.startsWith('//')) ?? null;
+// before every other module, so nothing a later import evaluates can send before it is in place. Leading trivia is
+// consumed left to right, one construct at a time (whitespace, a `//` line, a block comment), so each consumes its own
+// extent: a comment opener inside a `//` line stays inside that line (VERDICT-v514 W2). The first line after it is read,
+// trimmed: an import line inside a block comment or a template literal is not a statement and is not the witness.
+const firstStatement = (text) => text.replace(/^(?:\s+|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*/, '').split('\n')[0].trim() || null;
 const EGRESS_IMPORT = "import './helpers/no_ssdp_egress.mjs';";
 
 const NAMED = walk(TESTS).filter((p) => readFileSync(p, 'utf8').includes('upnp_scanner')).map((p) => relative(ROOT, p).split('\\').join('/')).sort();
@@ -156,4 +156,8 @@ test('(C5) the import witness reads the shape it names: the helper first passes;
   assert.notEqual(firstStatement(`${B}\n${helper}\n${E}\n${I}test from 'node:test';\n`), EGRESS_IMPORT, 'a helper import inside a block comment is not the witness');
   assert.notEqual(firstStatement(`const src = ${T}\n${helper}\n${T};\n${I}test from 'node:test';\n`), EGRESS_IMPORT, 'a helper import inside a template literal is not the witness');
   assert.equal(firstStatement(`${B}* a header\n * comment ${E}\n// a line\n\n${helper}\n${I}test from 'node:test';\n`), EGRESS_IMPORT, 'past a block comment and line comments, the helper first is the witness');
+  // VERDICT-v514 W2: a `//` line that holds a comment opener (a glob such as tests/*/*.mjs) is a line comment, not the
+  // start of a block comment that runs to a later closer. (tests/**/*.mjs closes itself: its slash-star-star-slash reads as
+  // an empty block comment, so it is not this shape.)
+  assert.notEqual(firstStatement(`// run: node --test tests/*${'/'}*.mjs\n${I}test from 'node:test';\n// end ${E}\n${helper}\n`), EGRESS_IMPORT, 'a glob in a line comment does not open a block comment');
 });
