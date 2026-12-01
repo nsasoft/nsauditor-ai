@@ -673,7 +673,8 @@ async function runWithUpnp(targetHost, timeoutMs, opts, deadline = null) {
   // G96: this host's unicast search, after its share of the discovery (the measured order: multicast, then unicast). Its
   // devices join THIS host's list only, after the shared searches' devices, so a device both heard keeps its multicast form.
   const unicast = await unicastLeg(targetHost, opts, deadline, testKey);
-  let multicastHeardTarget = false;
+  // true, false or null (EE VERDICT-v512 S4): null until the pass over the searches has read them.
+  let multicastHeardTarget = null;
 
   const allDevices = [];
   const notRead = [];
@@ -713,8 +714,11 @@ async function runWithUpnp(targetHost, timeoutMs, opts, deadline = null) {
       }
     }
     // VERDICT-v509 C6: whether the multicast searches heard the target at all. Unicast answered and multicast silent is
-    // in-run evidence that a multicast-only responder may be missing; details only, never a row sentence.
-    multicastHeardTarget = allDevices.some((d) => ipMatches(targetHost, d?.address));
+    // in-run evidence that a multicast-only responder may be missing; details only, never a row sentence. VERDICT-v512 S4:
+    // a failed search that leaves the target unheard is NOT MEASURED (null), never false. A run incomplete only because a
+    // device row was not built read every search, and keeps true or false.
+    const heard = allDevices.some((d) => ipMatches(targetHost, d?.address));
+    multicastHeardTarget = heard ? true : (searchTargetsFailed.length > 0 ? null : false);
     allDevices.push(...unicast.devices);
 
     // Deduplicate devices
@@ -1022,7 +1026,8 @@ export default {
       // for a joiner it is a CEILING in whole milliseconds on the monotonic clock from the discovery's start, at least 1.
       // `unicast` and `multicastHeardTarget` (G96, VERDICT-v509 P5) on the same runs: the unicast search's record
       // { attempted, reason (why not attempted, a fixed text), sent, answered (datagrams from the target), usnBases,
-      // ignored (datagrams from any other address), error (a code) }, and whether the multicast searches heard the target.
+      // ignored (datagrams from any other address), error (a code) }, and whether the multicast searches heard the target:
+      // true, false, or null when a multicast search failed and none of the others heard it (not measured; VERDICT-v512 S4).
       details: { notRead, ...(incomplete ? { incomplete } : {}), discovery, unicast, multicastHeardTarget },
       ...(notRead.length > 0 ? { findings: { coverage: [upnpCoverageGap(notRead)] } } : {})
     };

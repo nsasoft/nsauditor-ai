@@ -8,6 +8,7 @@
 // D6 the discovery belongs to the module · D7 no aliasing · D8 one host's device does not fail another.
 //
 // Every oracle is DECLARED, never computed from the plugin. The fourth quadrant comes first (S0).
+import './helpers/no_ssdp_egress.mjs';
 import './helpers/no_operator_dotenv.mjs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';

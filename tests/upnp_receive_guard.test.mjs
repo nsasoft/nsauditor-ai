@@ -10,6 +10,7 @@
 //
 // No LAN: the answers are crafted SSDP packets handed to the REAL `_receivePacket`, and the description is
 // served by a local server that can be told to be slow. The race is the reset the library itself performs.
+import './helpers/no_ssdp_egress.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';

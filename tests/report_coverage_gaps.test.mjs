@@ -20,6 +20,7 @@
 // The conclusion files the executive legs read are written by the REAL scanSingleHost (v393 G-B); the run records by the
 // real record writers. The queue file is the one file written here: no EE producer runs in CE.
 // ─────────────────────────────────────────────────────────────────────────────
+import './helpers/no_ssdp_egress.mjs';
 import './helpers/no_operator_dotenv.mjs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';

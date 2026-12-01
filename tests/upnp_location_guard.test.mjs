@@ -15,6 +15,7 @@
 // name, never the answering address) and served by a counting listener, so "refused" is measured as
 // zero requests. Metadata and public hosts appear only in the predicate legs, which fetch nothing.
 
+import './helpers/no_ssdp_egress.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';

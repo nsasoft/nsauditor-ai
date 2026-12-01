@@ -9,6 +9,7 @@
 // This file drives the REAL module's discover(), recording only its three side-effecting seams —
 // startDiscovery (the socket and M-SEARCH send), wait (the timer), stopDiscovery — so no packet leaves
 // the machine and no test waits, while the parameter handling under test is the library's own code.
+import './helpers/no_ssdp_egress.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import upnp from 'node-upnp-utils';

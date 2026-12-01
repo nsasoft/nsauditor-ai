@@ -20,6 +20,7 @@
 // parse WITH a username or a password under at least one page, a keep fixture WITHOUT under both — so a fixture that
 // stopped being what its row says fails as a fixture. And for the scrub, its three rules written as regexes: the tokenised
 // scrub must give their output on every fixture and on 20,000 generated strings (they are quadratic, so only short ones).
+import './helpers/no_ssdp_egress.mjs';
 import './helpers/no_operator_dotenv.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

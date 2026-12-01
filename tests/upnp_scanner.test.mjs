@@ -1,4 +1,5 @@
 // tests/upnp_scanner.test.mjs
+import './helpers/no_ssdp_egress.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';

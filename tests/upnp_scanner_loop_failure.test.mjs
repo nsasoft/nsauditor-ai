@@ -10,6 +10,7 @@
 // Z/v402/k1 (two concurrent runs on the singleton: the second's seven searches threw and it wrote "No responses received").
 //
 // Every oracle below is DECLARED, never computed from the plugin. The fourth quadrant comes first (L0).
+import './helpers/no_ssdp_egress.mjs';
 import './helpers/no_operator_dotenv.mjs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';

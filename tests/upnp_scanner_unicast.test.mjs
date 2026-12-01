@@ -14,6 +14,7 @@
 //
 // Legs T1-T9 of VERDICT-v509 P7, the fourth quadrant first (T1, T2), then two B3 legs (the slot assigned last).
 // Every oracle is DECLARED, never computed from the plugin.
+import './helpers/no_ssdp_egress.mjs';
 import './helpers/no_operator_dotenv.mjs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -385,6 +386,52 @@ test('(T10) answers from the target that are not device answers: sentence three 
     assert.equal(r.up, false, arm);
     assert.equal(r.error, undefined, `${arm}: the status is unchanged`);
   }
+});
+
+// ── T11: what multicastHeardTarget says when a search failed (EE VERDICT-v512 S4) ──────────────────────────────────────
+// true: a completed multicast search heard the target · false: every search completed and none heard it · null: a search
+// failed and no completed one heard it, so whether multicast would have heard the target was NOT MEASURED. A run that is
+// incomplete only because a device row was not built read every search, and keeps true or false.
+const FAILS = 'upnp:rootdevice';
+function searchLib(perSt) {
+  const lib = { calls: 0 };
+  lib.discover = async ({ st }) => { lib.calls += 1; await delay(1); return perSt(st); };
+  return lib;
+}
+const failing = (devicesOnAll) => searchLib((st) => { if (st === FAILS) throw new RangeError('g96-t11'); return st === 'ssdp:all' ? devicesOnAll : []; });
+const targetDevice = (address) => ({ address, headers: upnpLib._parseSdpResponseHeader(answer()) });
+function brokenHeaders(address) {
+  const headers = upnpLib._parseSdpResponseHeader(answer());
+  Object.defineProperty(headers, 'SERVER', { enumerable: true, get() { throw new TypeError('g96-t11-row'); } });
+  return { address, headers };
+}
+
+test('(T11) multicastHeardTarget is true, false or null: null only when a multicast search failed and no completed one heard the target', async () => {
+  // Arm 1: every search completed and none heard the target.
+  const a1 = await run028('127.0.0.1', { lib: searchLib(() => []) });
+  assert.equal(a1.details.incomplete, undefined, 'arm 1 is complete');
+  assert.equal(a1.details.multicastHeardTarget, false, 'arm 1: complete and silent is false');
+
+  // Arm 2: one search failed, the others completed and silent.
+  const a2 = await run028('127.0.0.1', { lib: failing([]) });
+  assert.deepEqual(a2.details.incomplete.searchTargetsFailed, [FAILS], 'arm 2: the failed search is named');
+  assert.equal(a2.details.multicastHeardTarget, null, 'arm 2: not measured is null, never false');
+
+  // Arm 3: one search failed, another heard the target.
+  const a3 = await run028('127.0.0.1', { lib: failing([targetDevice('127.0.0.1')]) });
+  assert.deepEqual(a3.details.incomplete.searchTargetsFailed, [FAILS]);
+  assert.equal(a3.details.multicastHeardTarget, true, 'arm 3: heard is true whatever else failed');
+
+  // Arm 4: every search completed; one device row was not built. Heard (4a) and not heard (4b): never null.
+  const a4a = await run028('127.0.0.1', { lib: searchLib((st) => (st === 'ssdp:all' ? [brokenHeaders('127.0.0.1')] : [])) });
+  assert.deepEqual([a4a.details.incomplete.searchTargetsFailed, a4a.details.incomplete.deviceRowsNotBuilt], [[], 1], 'arm 4a: incomplete by a row');
+  assert.equal(a4a.details.multicastHeardTarget, true, 'arm 4a: the searches were all read, and one heard the target');
+  process.env.UPNP_INCLUDE_NON_MATCHED = '1';   // the other address's row is attempted only with this set
+  let a4b;
+  try { a4b = await run028('127.0.0.1', { lib: searchLib((st) => (st === 'ssdp:all' ? [brokenHeaders('127.0.0.9')] : [])) }); }
+  finally { delete process.env.UPNP_INCLUDE_NON_MATCHED; }
+  assert.deepEqual([a4b.details.incomplete.searchTargetsFailed, a4b.details.incomplete.deviceRowsNotBuilt], [[], 1], 'arm 4b: incomplete by a row');
+  assert.equal(a4b.details.multicastHeardTarget, false, 'arm 4b: the searches were all read, and none heard the target');
 });
 
 // ── T9: lifecycle ────────────────────────────────────────────────────────────────────────────────────────────────────

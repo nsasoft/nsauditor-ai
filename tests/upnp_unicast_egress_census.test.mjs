@@ -1,20 +1,29 @@
-// WHICH TESTS CAN MAKE 028 SEND A UNICAST M-SEARCH, AND WHERE (G96; EE VERDICT-v511 R1). Since the unicast leg
-// (CE 998babb) 028 sends three unicast M-SEARCH datagrams to the scan target's port 1900 on every run outside the test
-// library: the target must be an IPv4 unicast address that is not 0/8, link-local 169.254/16, multicast or 240/4.
+// WHICH TESTS CAN MAKE 028 SEND A UNICAST M-SEARCH, AND WHERE (G96; EE VERDICT-v511 R1, VERDICT-v512 S2). Since the
+// unicast leg (CE 998babb) 028 sends three unicast M-SEARCH datagrams to the scan target's port 1900 on every run outside
+// the test library: the target must be an IPv4 unicast address that is not 0/8, link-local 169.254/16, multicast or 240/4.
 // Measured by the architect seat's UDP tap (EE Z/architect-v511/measure): `npm test` then sent three of them to
 // 192.168.1.1:1900 on every machine, from tests/upnp_receive_guard.test.mjs, which ran 028 on the real library at that
-// address with its discovery seams stubbed. Reading for the class missed it once (trap 73); this census is the rule.
+// address with its discovery seams stubbed. Reading for the class missed it once (trap 73).
 //
-// DENY BY DEFAULT: every file under tests/ whose text names upnp_scanner is in the table below with ONE class, and the
-// table names no file that is gone (equality, both directions). The classes:
+// DENY BY DEFAULT over ONE population: every file under tests/ whose text names upnp_scanner is in the table below with
+// ONE class, and the table names no file that is gone (equality, both directions). The classes:
 //   test-library          every run under the double key (UPNP_TEST_FAKE + globalThis.__upnpFakeFactory) and never the
 //                         seam port: under the key without upnpUnicastTestPort the leg is not attempted (VERDICT-v511 Q1)
 //   loopback-owned-port   the seam port, on loopback only: the leg sends to a responder the test owns
 //   link-local-or-non-ipv4  the real library, and every literal run target link-local, loopback or not IPv4 (no leg)
 //   no-run                never calls 028's run with an address (a source read, a concluder input, a comment)
-// Each class has a static WITNESS below, a necessary condition and not a proof. STATED LIMIT: a run target held in a
-// variable is not read here (lan_discovery_target_address's DEVICE, the T6 host list); the tap over the whole suite is
-// the measurement (EE Z/v408), and this file is the guard that keeps the class from coming back between measurements.
+// Each class has a static WITNESS below, a necessary condition and not a proof. Every class but no-run also has a
+// SEND-TIME one: the file imports tests/helpers/no_ssdp_egress.mjs first, which does not pass on a send to port 1900
+// outside 127.0.0.0/8 and fails the FILE on it (VERDICT-v512 S2; proven on its own shape by
+// tests/no_ssdp_egress_helper.test.mjs). C3 reads that import.
+// STATED LIMITS (VERDICT-v512 H1-H3), each a shape this file reads green:
+//   (H3) a run target held in a variable is not read (lan_discovery_target_address's DEVICE, the T6 host list);
+//   (H1) C2 skips the test-library class whole, and that class's witness is text holding both halves of the key, so a
+//        test-library file that deletes the key and runs the real library at a routable address passes here;
+//   (H2) the population is files that NAME upnp_scanner: a test that drives every plugin (the plugin manager, the CLI)
+//        runs 028 without naming it and is in no row of the table.
+// The send-time helper turns H1 and H3 red inside the table's files. It cannot reach H2: H2's measurement is the suite
+// under the UDP tap (EE Z/v408, Z/architect-v512/measure), which has no scheduled place yet.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -67,6 +76,10 @@ function routableIPv4(s) {
 }
 // The first argument of every `.run(` call when it is a string literal. A `[`, an identifier or a template is not read.
 const literalRunTargets = (text) => [...text.matchAll(/\.run\(\s*(['"])([^'"\n]*)\1/g)].map((m) => m[2]);
+// The first import statement of a file, the line itself (VERDICT-v512 S2 (ii)): the send-time helper must come before
+// every other module, so nothing a later import evaluates can send before it is in place.
+const firstImport = (text) => /^import\b[^\n]*$/m.exec(text)?.[0] ?? null;
+const EGRESS_IMPORT = "import './helpers/no_ssdp_egress.mjs';";
 
 const NAMED = walk(TESTS).filter((p) => readFileSync(p, 'utf8').includes('upnp_scanner')).map((p) => relative(ROOT, p).split('\\').join('/')).sort();
 
@@ -86,10 +99,11 @@ test('(C2) no literal run target outside the test library is an address 028 woul
   assert.deepEqual(hits, []);
 });
 
-test('(C3) each class carries its witness', () => {
+test('(C3) each class carries its witness, and every class but no-run imports the send-time helper first', () => {
   for (const [f, [cls]] of Object.entries(TABLE)) {
     const text = readFileSync(join(ROOT, f), 'utf8');
     const targets = literalRunTargets(text);
+    if (cls !== 'no-run') assert.equal(firstImport(text), EGRESS_IMPORT, `${f}: the first import is not the send-time helper`);
     const keyed = text.includes('UPNP_TEST_FAKE') && text.includes('__upnpFakeFactory');
     if (cls === 'test-library') {
       assert.ok(keyed, `${f}: test-library without both halves of the key`);
@@ -117,4 +131,15 @@ test('(C4) the R1 rule reads the shape it names: a real-library run at 192.168.1
   assert.deepEqual(literalRunTargets(`concluder${R}[{ id: '028' }])`), []);
   assert.equal(routableIPv4('10.0.0.1'), true);
   assert.equal(routableIPv4('224.0.0.1'), false);
+});
+
+// The fourth quadrant of the import witness: it reads the FIRST import line, past comments, and a helper import that is
+// not first is not the witness. Built from parts so this file carries no import line that is not its own.
+test('(C5) the import witness reads the shape it names: the helper first passes; second, or absent, does not', () => {
+  const I = 'im' + 'port ';
+  const helper = `${I}'./helpers/no_ssdp_egress.mjs';`;
+  assert.equal(firstImport(`// a comment\n// ${I}'./x.mjs';\n${helper}\n${I}test from 'node:test';\n`), EGRESS_IMPORT, 'a commented-out import is not read');
+  assert.notEqual(firstImport(`${I}'./helpers/no_operator_dotenv.mjs';\n${helper}\n`), EGRESS_IMPORT);
+  assert.equal(firstImport(`const x = 1;\n`), null);
+  assert.equal(firstImport(`${helper}\n`), EGRESS_IMPORT);
 });

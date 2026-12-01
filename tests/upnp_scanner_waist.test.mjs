@@ -9,8 +9,10 @@
 // What 028 reads from its own request is the description XML in the banner (descriptionXML, 2000 characters). The device's
 // friendlyName, manufacturer and model come from node-upnp-utils' OWN description fetch (G-20), which is not on the waist,
 // when the library has one; a device the library listed WITHOUT one (these doubles list none) takes them from 028's own
-// read, parsed as the library parses its own (G96, EE VERDICT-v511 R3) — so U2's row now carries name="Plain".
+// read, parsed as the library parses its own (G96, EE VERDICT-v511 R3) — so U2's row carries name="Plain", and U2's first
+// leg pins it (EE VERDICT-v512 S5).
 // ─────────────────────────────────────────────────────────────────────────────
+import './helpers/no_ssdp_egress.mjs';
 import './helpers/no_operator_dotenv.mjs';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -202,6 +204,9 @@ test('(U2, fourth quadrant first) a 2xx XML reply is read into the banner: no no
     assert.equal(banner.descriptionRefused, undefined);
     assert.equal(banner.descriptionNotRead, undefined);
     assert.ok(!/description (refused|not read)/.test(row.probe_info), row.probe_info);
+    // EE VERDICT-v512 S5: the device has no library description, so its identity comes from 028's own read (VERDICT-v511
+    // R3). Pinned here: before R3 no leg of this file read this row's identity fields at all.
+    assert.match(row.probe_info, /name="Plain"/, 'the name from 028\'s own description read');
     assert.deepEqual(dropSoloDiscovery(r, t0, t1, { heard: true }).details, { notRead: [] });   // G96: the library listed the target
     assert.equal(Object.hasOwn(r, 'findings'), false, 'no findings key when nothing was left unread');
     assert.equal(L.seen.length, 1);

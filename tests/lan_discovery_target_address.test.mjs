@@ -16,6 +16,7 @@
 // FOURTH QUADRANT FIRST: a private IP literal is still attempted and still matched — or the change could pass by
 // declining everything.
 // ─────────────────────────────────────────────────────────────────────────────
+import './helpers/no_ssdp_egress.mjs';
 import './helpers/no_operator_home.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
