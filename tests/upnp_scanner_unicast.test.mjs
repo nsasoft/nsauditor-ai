@@ -383,6 +383,8 @@ test('(T10) answers from the target that are not device answers: sentence three 
     assert.equal(r.data[0].probe_info, SENTENCE_THREE, arm);
     assert.ok(!has(r, SENTENCE_ONE) && !has(r, SENTENCE_TWO), `${arm}: neither no-device sentence`);
     assert.equal(JSON.parse(r.data[0].response_banner).reason, BANNER_REASON_THREE, arm);
+    // H7 (EE board, unrated): `up` when the target answered with no device answer. This pins what 028 does today, so a
+    // change is seen; it is not a ruling that false is right.
     assert.equal(r.up, false, arm);
     assert.equal(r.error, undefined, `${arm}: the status is unchanged`);
   }
