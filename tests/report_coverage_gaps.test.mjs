@@ -5,11 +5,13 @@
 // leaves the executive COUNT only when its producer DECLARES (`gapOnly`) that the row records nothing but a surface the
 // scanner could not read. A gap-flagged row with no declaration is counted as before AND listed: on Enterprise cloud rows
 // the marker is additive (a public bucket whose object sample was truncated is one row), so the rule fails toward counting.
-// Today the declaring producers are CE's 040 and 050 and the loader's 060 row; no Enterprise producer declares.
+// Today the declaring producers are CE's 010, 040 and 050 and the loader's 060 row; no Enterprise producer declares.
 //
 // One fixture per loader SOURCE path, each driven by the REAL producer where one exists in CE:
 //   040 result.findings[] (array)        a port the port scanner saw open whose every connection is RESET (two ports)
 //   050 result.findings.coverage (dict)  every reply gzip-coded, so no body was read
+//   010 result.findings.coverage (dict)  the FINAL reply gzip-coded, so its body was not read (C4-R3: the webapp detector
+//                                        moved onto the waist); run under the suite's ONE destination double (D-5)
 //   060 result.details.notMeasured[]     the DMARC lookup times out, on a 120-char zone (the loader cuts its title: Q1)
 //   a MEDIUM array gap                   shape copied from the Gate-2 aws run, plugin 1120, result.findings[] (v394 M2)
 //   the EE finding queue                 shape copied from EE utils/service_set_input_gap.mjs:103-127 (v394 M4)
@@ -52,6 +54,9 @@ const { default: p050 } = await import('../plugins/050_tribe_health.mjs');
 // the same table, or this file sends real UDP to the machine's resolver.
 await serveTable(answer);
 const { default: p060 } = await import('../plugins/060_dns_sec_auditor.mjs');
+const { default: p010 } = await import('../plugins/webapp_detector.mjs');
+const { installDestinationDouble, closedPort } = await import('./helpers/destination_double.mjs');
+const { countHostFindings } = await import('../utils/report_inputs.mjs');
 const { default: concluder } = await import('../plugins/result_concluder.mjs');
 const { buildMarkdownReport } = await import('../utils/report_md.mjs');
 const { shapeHostFindings } = await import('../utils/report_inputs.mjs');
@@ -101,6 +106,38 @@ async function run060() {
   TABLE = { [`SOA ${ZONE}`]: { nsname: `ns1.${ZONE}`, hostmaster: `hostmaster.${ZONE}`, serial: 1 }, [`A ${ZONE}`]: ['192.0.2.10'], [`TXT ${ZONE}`]: [['v=spf1 -all']], [`TXT _dmarc.${ZONE}`]: 'ETIMEOUT', [`A *.${ZONE}`]: 'ENOTFOUND' };
   return p060.run(ZONE, 0, { dkimSelectors: 'google' });
 }
+// 010 under the suite's ONE destination double (EE VERDICT-v475 ADDENDUM-1 D-5): its default https:443 and http:80 go to
+// ports this run opened and closed, its subject port to the listener, anything else is refused. `sent` is the listener's
+// own wire record of each reply's head (`res._header`: writeHead's object form never goes through setHeader).
+const COOKIE_VALUES = ['wsid-secret-81', 'wtheme-secret-82'];   // S-3: two Set-Cookie lines, each value a canary
+const CRED = 'wcred-canary-83';                                  // W-b: a userinfo canary in a Location
+async function under010(reply) {
+  const sent = [];
+  const srv = http.createServer((req, res) => { req.resume(); reply(res); sent.push(res._header); });
+  const port = await listen(srv);
+  const routes = { '127.0.0.1:443': await closedPort(), '127.0.0.1:80': await closedPort(), [`127.0.0.1:${port}`]: port };
+  const d = installDestinationDouble({ routes });
+  try {
+    const r = await p010.run('127.0.0.1', 0, { ports: String(port) });
+    const asked = d.asked.map((a) => `${a.host}:${a.port}`);
+    assert.deepEqual(asked.filter((k) => !Object.hasOwn(routes, k)), [], '010 asked for nothing outside its routes');
+    assert.ok(asked.includes(`127.0.0.1:${port}`), '010 asked for its subject port');
+    return { r, sent };
+  } finally { d.restore(); srv.close(); srv.closeAllConnections?.(); }
+}
+async function run010() {
+  const gz = Buffer.from([0x1f, 0x8b, 0x08, 0x00, 0xde, 0xad, 0xbe, 0xef]);
+  const { r, sent } = await under010((res) => { res.writeHead(200, { 'content-encoding': 'gzip', 'content-type': 'text/html',
+    'set-cookie': [`wsid=${COOKIE_VALUES[0]}; Path=/; HttpOnly`, `wtheme=${COOKIE_VALUES[1]}`] }); res.end(gz); });
+  for (const v of COOKIE_VALUES) assert.equal(sent.filter((h) => h.includes(`=${v}`)).length, sent.length, `positive control: every reply carried ${v}`);
+  assert.equal(r.findings?.coverage?.length, 1, 'the premise: one 010 gap row');
+  return r;
+}
+async function run010cred() {
+  const { r, sent } = await under010((res) => { res.writeHead(302, { location: `http://u:${CRED}@127.0.0.1:9/` }); res.end(); });
+  assert.ok(sent.length >= 1 && sent.every((h) => h.includes(CRED)), 'positive control: the Location the listener sent carries the canary');
+  return r;
+}
 // v394 M2: a gap at MEDIUM, its shape copied from the Gate-2 aws run (plugin 1120, result.findings[], a replication
 // destination whose region could not be read). Names are examples, not the account's. A graded MEDIUM sits beside it.
 const p1120 = { id: '1120', name: 'AWS S3 Lifecycle + Cross-Region Replication Auditor', priority: 100, requirements: {}, runStrategy: 'single' };
@@ -124,13 +161,13 @@ const QUEUE_GAP = { id: 'F-g72-input-gap', category: 'CRYPTO', status: 'UNVERIFI
 /** The same result with its gap rows removed — the paired control, stripped where each source path writes the gap. */
 function strip(id, r) {
   const y = structuredClone(r);
-  if (id === '050') { delete y.findings.coverage; y.details.notRead = []; } else if (id === '060') y.details.notMeasured = [];
+  if (id === '050' || id === '010') { delete y.findings.coverage; y.details.notRead = []; } else if (id === '060') y.details.notMeasured = [];
   else y.findings = y.findings.filter((f) => f?.details?.evidenceGap !== true);
   return y;
 }
 
-const R = { '040': await run040(), '050': await run050(), '060': await run060(), 1120: r1120() };
-const PLUGIN = { '040': p040, '050': p050, '060': p060, 1120: p1120, ...MIXED_PLUGINS };
+const R = { '040': await run040(), '050': await run050(), '060': await run060(), 1120: r1120(), '010': await run010(), '010-cred': await run010cred() };
+const PLUGIN = { '040': p040, '050': p050, '060': p060, 1120: p1120, '010': p010, ...MIXED_PLUGINS };
 
 // ── the real writers ──────────────────────────────────────────────────────────────────────────────────────────────────
 const conclusionFiles = (root) => fs.readdirSync(root, { recursive: true }).map(String).filter((f) => f.endsWith('scan_conclusion_raw.json'));
@@ -414,6 +451,52 @@ test('(g-6) a gap-only run is not a clean result: the cover, Top Risks and the h
   assert.doesNotMatch(g.html, /<p>No findings were recorded in this run\.<\/p>/, 'never the bare sentence beside a gap');
 });
 
+// ── C4-R3: 010's gap through the four readers (conclusion file, md — the m-2 loop —, executive html, report --since);
+// S-3 and W-b, the report half ─────────────────────────────────────────────────────────────────────────────────────────
+test('(w-1) C4-R3 010: the conclusion file scanSingleHost writes carries the gap row and no cookie value; the history count leaves the gap row out (positive control: without the marker, it is counted)', async () => {
+  const outRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nsa-c4r3-'));
+  const { file } = await realRun(outRoot, '010', R['010']);
+  assert.equal(file.results.find((x) => String(x.id) === '010')?.result?.findings?.coverage?.length, 1, 'the conclusion file carries the gap row');
+  const gaps = shapeHostFindings(HOST, file).filter(isGap);
+  assert.equal(gaps.length, 1); assert.equal(gaps.filter(isDeclared).length, 1, 'declared gap-only by its producer');
+  // The history count leaves out EVERY gap-flagged row, declared or not (report_inputs.mjs, above isCoverageGap); the md and
+  // the executive leave out only a declared one (w-3, m-2). Positive control: the same row WITHOUT the marker is counted.
+  const unmarked = structuredClone(file);
+  unmarked.results.find((x) => String(x.id) === '010').result.findings.coverage[0].details.evidenceGap = false;
+  assert.equal(countHostFindings(HOST, unmarked), countHostFindings(HOST, file) + 1, 'positive control: the count reads 010\'s rows — without the gap marker the same row is counted');
+  for (const v of COOKIE_VALUES) assert.ok(!JSON.stringify(file).includes(v), `no cookie value in the conclusion file: ${v}`);
+});
+
+test('(w-2) S-3 / W-b, the report half: neither cookie value is in the md or the executive html of the 010 gap run, and the userinfo canary is in neither for the credentials run (positive controls: the listener sent each, in run010 / run010cred)', async () => {
+  const m = await md('010', R['010']); const g = await executive('010', R['010']);
+  for (const v of COOKIE_VALUES) { assert.ok(!m.includes(v), `md: ${v}`); assert.ok(!g.html.includes(v), `html: ${v}`); }
+  const mc = await md('010', R['010-cred']); const gc = await executive('010', R['010-cred']);
+  assert.ok(!JSON.stringify(R['010-cred']).includes(CRED), 'the canary is not in the result the writers are given');
+  assert.ok(!mc.includes(CRED), 'md: the userinfo canary'); assert.ok(!gc.html.includes(CRED), 'html: the userinfo canary');
+});
+
+test('(w-3) C4-R3 010: the executive html lists the gap row outside the chart and counts nothing for it; a gap-only run is not a clean result', async () => {
+  const g = await executive('010', R['010']); const g0 = await executive('010', strip('010', R['010']));
+  assert.equal(g.gaps.length, 1); assert.equal(g.gaps.filter(isDeclared).length, 1);
+  const rows = gapRows(g.html);
+  assert.equal(rows.length, 1, 'the gap row is listed');
+  assert.equal(cells(rows[0])[3], 'No', 'its "counted in the chart" cell reads No');
+  assert.deepEqual(bars(g.html), bars(g0.html), 'no bar counts it');
+  assert.equal(severityRows(g.html).length, severityRows(g0.html).length, 'no findings row counts it');
+  assert.match(section(g.html, 'cover'), /1 coverage-gap row is listed in the appendix, declared by its producer to record a surface the scanner could not read: this is not a clean result\./);
+});
+
+test('(w-4) C4-R3 010, report --since: the page prints the evidence-gaps limit, lists the gap there, and counts none', async () => {
+  const withGap = await executive('010', R['010'], { since: strip('010', R['010']) });
+  const noGap = await executive('010', strip('010', R['010']), { since: strip('010', R['010']) });
+  assert.ok(withGap.html.includes(escapeHtml(EVIDENCE_GAPS_RECORDED)), 'the page prints the limit');
+  assert.ok(!noGap.html.includes(escapeHtml(EVIDENCE_GAPS_RECORDED)), 'the control does not');
+  assert.equal(gapRows(withGap.html).length, 1);
+  assert.equal(coverNumber(withGap.html), 1);
+  assert.deepEqual(bars(withGap.html), bars(noGap.html), 'no bar counts a gap');
+  assert.equal(severityRows(withGap.html).length, severityRows(noGap.html).length, 'no findings row counts a gap');
+});
+
 test('(g-7) a declared row beside an undeclared one: the cover lists both, and each sentence names its own count, taken by a filter', async () => {
   const g = await executive('040', R['040'], { queue: [QUEUE_GAP] });
   assert.equal(g.gaps.length, 2); assert.equal(g.gaps.filter(isDeclared).length, 1, 'the premise: one declared (040), one not (the queue)');
@@ -480,7 +563,7 @@ test('(m-1) ABSENT is not EMPTY: an md built without plugin results says coverag
   assert.equal(gapSection(m), null);
 });
 
-for (const id of ['040', '050', '060']) {
+for (const id of ['040', '050', '060', '010']) {
   test(`(m-2) ${id}: the md lists each gap under "Coverage gaps" marked gap only, counts it beside the headline, and the headline does not move`, async () => {
     const m = await md(id, R[id]); const m0 = await md(id, strip(id, R[id]));
     const gaps = shapeHostFindings(HOST, { results: [{ id, name: PLUGIN[id].name, result: R[id] }] }).filter(isGap);
@@ -493,9 +576,9 @@ for (const id of ['040', '050', '060']) {
     assert.equal(lines.length, gaps.length, 'one line per loader gap row');
     assert.ok(lines.every((l) => l.startsWith(`- ${HOST}`) && !/null/.test(l)), 'each line names the host and prints no null');
     assert.ok(lines.every((l) => l.includes(` — ${DECLARED_MARK} `)), 'each declared row is marked gap only');
-    // R2 (VERDICT-v398 G2): every line prints its producer's severity, as the html table does. These three are INFO.
+    // R2 (VERDICT-v398 G2): every line prints its producer's severity, as the html table does. These declared rows are INFO.
     gaps.forEach((g, i) => assert.ok(lines[i].includes(` — ${g.severity} — ${DECLARED_MARK} `), `the severity is printed: ${lines[i]}`));
-    assert.ok(gaps.every((g) => g.severity === 'INFO'), 'the premise: the three declared rows are INFO');
+    assert.ok(gaps.every((g) => g.severity === 'INFO'), 'the premise: the declared rows are INFO');
     assert.match(sec, /A row marked \*\*gap only\*\* is declared by its producer to record only a surface the scanner could not read/);
     assert.ok(!sec.includes('may also state a finding'), 'no undeclared row, so no sentence about one');
     if (id === '050') assert.match(lines[0], /the body of 37 replies on port \d+ was not read/);

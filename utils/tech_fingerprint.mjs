@@ -148,7 +148,10 @@ export function fingerprint({ url, html = '', statusCode, headers = {} } = {}) {
   const srcs  = extractScriptSrcs(html);
   const metas = extractMetas(html);
   // url + statusCode reserved for future per-URL / status-code rules
-  const cookie = hdrs['set-cookie'] ?? ''; // set-cookie is multi-valued; joined for regex matching — cookie patterns should match anywhere in the joined string.
+  // The caller's set-cookie value as handed in. 010 (plugins/webapp_detector.mjs) hands the LAST Set-Cookie line only
+  // (lastSetCookie, what fetch left before the waist), so a cookie pattern sees that one line. No shipped signature keys on
+  // a cookie today (tests/webapp_detector_waist.test.mjs W5 pins it).
+  const cookie = hdrs['set-cookie'] ?? '';
 
   /** Resolve version for a detected sig given the surfaces already parsed. */
   function resolveVersion(sig) {

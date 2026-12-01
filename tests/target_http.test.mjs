@@ -335,6 +335,35 @@ test('pin (C-3): over TLS the pinned name is the SNI, and certificate verificati
   } finally { await new Promise((r) => srv.close(r)); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+// EE VERDICT-v474 Q2-c: the POSITIVE half of a redirect hop's pin, where loopback is admissible (no hop guard here). The shape
+// webapp_detector uses: runPinned(hopPins, …) for a hop, NESTED inside the scan's own pin (the W2 measurement,
+// Z/v389/w2/w2-measure.mjs, made permanent). What it adds over tests/scan_pin.test.mjs "a NESTED run (a redirect hop)…",
+// which asks the resolver alone: the waist's own transport (node:http through requestTarget, agent:false) reaching the pinned
+// lookup in a nested run. The negative half — a hop's request never reaching anything its check did not admit — is the
+// rebind leg in tests/webapp_detector_waist.test.mjs.
+test('pin (C-3): a NESTED pin — a hop pinned inside the scan\'s pin reaches its checked address, the entry name INHERITS the scan\'s pin, and the hop\'s pin is gone after', { timeout: 15000 }, async () => {
+  const s = await rawServer(replyOnce(200, [], 'ok'));
+  const ENTRY = 'z1-nest-entry.test', HOP = 'z1-nest-hop.test';   // RFC 6761: .test never resolves
+  const L = [{ address: '127.0.0.1', family: 4 }];
+  const go = (name) => requestTarget(`http://${name}:${s.port}/`, { timeoutMs: 3000 }).then((o) => `status ${o.status}`, (e) => `rejected ${e.code}`);
+  try {
+    assert.deepEqual([await go(ENTRY), await go(HOP)], ['rejected ENOTFOUND', 'rejected ENOTFOUND'], 'fourth quadrant: unpinned, neither name resolves');
+    assert.equal(s.state.connections, 0);
+    const seen = await runPinned({ [ENTRY]: L }, async () => {
+      const scanHop = await go(HOP);
+      const nested = await runPinned({ [HOP]: L }, async () => ({ hop: await go(HOP), entry: await go(ENTRY) }));
+      return { scanEntry: await go(ENTRY), scanHop, nested, hopAfter: await go(HOP) };
+    });
+    assert.equal(seen.scanEntry, 'status 200', 'the scan pin reaches the entry');
+    assert.equal(seen.scanHop, 'rejected ENOTFOUND', 'the hop is not pinned before its own run');
+    assert.equal(seen.nested.hop, 'status 200', 'the nested pin reaches the hop\'s checked address');
+    assert.equal(seen.nested.entry, 'status 200', 'the entry INHERITS the scan\'s pin inside the nested run (it has no hop pin of its own)');
+    assert.equal(seen.hopAfter, 'rejected ENOTFOUND', 'the hop\'s pin is gone after its run');
+    const hosts = s.state.requests.map((r) => r.headers.host.replace(/:\d+$/, ''));
+    assert.deepEqual(hosts, [HOP, ENTRY, ENTRY], 'three requests arrived (nested hop, nested entry, scan entry), each NAME as its own Host');
+  } finally { await s.close(); }
+});
+
 // ══ NOT-READ LEGS (C-1 / C-2) ═══════════════════════════════════════════════════════════════════════════════════════
 
 test('not read: a zstd reply — the witness sees global fetch feed the decoder, and the waist construct none', async () => {

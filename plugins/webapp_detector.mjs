@@ -5,8 +5,11 @@
 // Tries https:443, then http:80, then each TCP port --ports adds (both schemes), and stops at the first that answers.
 // THE REACH, stated: 010 runs only when TCP 80 or 443 is open; an added port is tried after https:443 and http:80 and
 // only if neither answers (1.3.0 item 12 — the CLI's --ports string never reached this plugin before).
-// NOTE: Unlike http_probe, undici/fetch cannot ignore TLS easily per-request, so self-signed
-// HTTPS will usually fail and the plugin will fall back to HTTP.
+// THE TRANSPORT (EE Z-1 item 5, C-4): every request goes through the target HTTP waist (utils/target_http.mjs), never the
+// global fetch. The waist verifies certificates and accepts no TLS override, so a self-signed HTTPS service fails and the
+// plugin falls back to HTTP, as it did under fetch. A reply whose body the waist does not read (a coded body, a body over
+// 1 MiB, one that timed out or failed) is a COVERAGE GAP: apps named from its headers are kept, nothing body-derived is
+// decided, and no text says the detection completed.
 //
 // Example use (plugin manager):
 //   webappDetector.run("192.168.1.1")
@@ -26,7 +29,9 @@
 //       response_banner: "200 OK\r\nserver: nginx\r\nx-powered-by: PHP/8.2"
 //     }
 //   ],
-//   apps: [ { name, categories, confidence, version?, slug, ... }, ... ]
+//   apps: [ { name, categories, confidence, version?, slug, ... }, ... ],
+//   details: { notRead: [] },               // always present; one entry when the final reply's body was not read
+//   findings: { coverage: [ <gap row> ] }   // only when details.notRead is not empty (050's shape)
 // }
 
 import { fingerprint } from '../utils/tech_fingerprint.mjs';
@@ -34,6 +39,7 @@ import { canonicalIp, classifyAddress, resolveAndValidateAll, allowAllHosts } fr
 import { runPinned } from '../utils/scan_pin.mjs';
 import { parsePortsSpec } from '../utils/ports_spec.mjs';
 import { redactSetCookie, redactLocation } from '../utils/cookie_redaction.mjs';
+import { requestTarget, WAIST_OWNED_HEADERS, MAX_TIMEOUT_MS, safeCode } from '../utils/target_http.mjs';
 
 const DEBUG =
   String(process.env.DEBUG_MODE || '').toLowerCase() === '1' ||
@@ -41,6 +47,22 @@ const DEBUG =
 
 function log(...args) {
   if (DEBUG) console.log('[webapp-detector]', ...args);
+}
+
+const USER_AGENT = 'Mozilla/5.0 (compatible; NetworkSecurityAuditor/1.18.0; +https://example.invalid)';
+const DEFAULT_TIMEOUT_MS = 15000;
+
+// WAPPALYZER_TIMEOUT_MS, read by 050's rule (S-4, v388 7): unset or "" is the default; digits (spaces trimmed) from 1 to
+// the waist's ceiling are read; anything else is a TypeError naming the variable, a FIXED text that never echoes the value,
+// thrown before any request — never a host-down or "timeout" reading. (`Number()` read "1e3" and "0x10" as other numbers.)
+function readTimeoutMs() {
+  const raw = process.env.WAPPALYZER_TIMEOUT_MS;
+  if (raw === undefined || raw === '') return DEFAULT_TIMEOUT_MS;
+  const n = /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : NaN;
+  if (!Number.isInteger(n) || n < 1 || n > MAX_TIMEOUT_MS) {
+    throw new TypeError(`WAPPALYZER_TIMEOUT_MS must be an integer number of milliseconds from 1 to ${MAX_TIMEOUT_MS}`);
+  }
+  return n;
 }
 
 function parseExtraHeaders() {
@@ -51,6 +73,27 @@ function parseExtraHeaders() {
   } catch {
     return {};
   }
+}
+
+// The operator's HTTP_EXTRA_HEADERS as the waist takes them (EE VERDICT-v474 Q1): every name the waist owns is dropped —
+// the set is READ from the waist, never listed here — so the Host is always the scanned name and the coding asked for is
+// always identity; each value is String()ed (as fetch did) and HTTP whitespace (space, tab, CR, LF) is stripped at both
+// ends (fetch stripped it; node:http throws on CR or LF). A CR or LF INSIDE a value, or a character beyond Latin-1, is
+// node:http's TypeError at the first request, before any byte is sent; its message names the header, never the value.
+const WAIST_OWNED = new Set(WAIST_OWNED_HEADERS);
+function operatorHeaders() {
+  const out = {};
+  for (const [name, value] of Object.entries(parseExtraHeaders())) {
+    if (WAIST_OWNED.has(name.toLowerCase())) continue;
+    out[name] = String(value).replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
+  }
+  return out;
+}
+
+// W5 (C-6): the waist hands every Set-Cookie line, in order; 010 keeps the LAST one, which is what fetch's Headers.forEach
+// left in the header map before the move. One function reduces it, before the headers leave fetchChain.
+function lastSetCookie(lines) {
+  return Array.isArray(lines) && lines.length > 0 ? lines[lines.length - 1] : undefined;
 }
 
 function buildBanner(statusCode, headers) {
@@ -81,76 +124,83 @@ function normalizeTarget(target) {
   return (target.host || target.hostname || target.name || '').replace(/^https?:\/\//i, '').split('/')[0];
 }
 
-// 1.3.0 lane 2 (R2): redirects are followed HERE, one hop at a time, never by undici. The target chooses
-// a hop, not the operator, and the scan-entry guard ran once, on the host the operator named — so with
-// `redirect: 'follow'` a target could send the scanner to loopback or cloud metadata and have the
-// answer's headers reflected into the result. A hop to the host the operator named (any port, http or
-// https) was admitted at entry and is followed; any other host goes through the MCP guard's policy:
-// loopback, link-local, metadata and unspecified refused in every configuration, private ranges only
-// under NSA_ALLOW_ALL_HOSTS, a name refused if ANY of its answers is. PINNED SINCE EE 2.0.0 (R1b): the hop's request
-// connects to the answers its check resolved (utils/scan_pin.mjs), as the entry host's do — until 2.0.0 the checked name
-// was resolved again by the request, so a hop name could rebind between its check and its fetch.
+// 1.3.0 lane 2 (R2): redirects are followed HERE, one hop at a time, never by the transport. The target chooses
+// a hop, not the operator, and the scan-entry guard ran once, on the host the operator named — so a transport that
+// followed redirects could send the scanner to loopback or cloud metadata and have the answer's headers reflected into
+// the result. A hop to the host the operator named (any port, http or https) was admitted at entry and is followed; any
+// other host goes through the MCP guard's policy: loopback, link-local, metadata and unspecified refused in every
+// configuration, private ranges only under NSA_ALLOW_ALL_HOSTS, a name refused if ANY of its answers is. PINNED SINCE EE
+// 2.0.0 (R1b): the hop's request connects to the answers its check resolved (utils/scan_pin.mjs), as the entry host's do —
+// until 2.0.0 the checked name was resolved again by the request, so a hop name could rebind between its check and its
+// request.
 const MAX_REDIRECT_HOPS = 5;
+
+// A redirect 010 does not follow. Its message is one of the FIXED texts below — never a Location, a host or a URL (A4) —
+// and it is recorded as that text, with the code EREDIRECT.
+class RedirectRefused extends Error {
+  constructor(text) { super(text); this.name = 'RedirectRefused'; this.code = 'EREDIRECT'; }
+}
 
 /** Refuse a hop the guard does not admit; return the checked answers to pin for it, or null (the entry host — pinned by
  *  the scan — or an address literal, which has nothing to pin). */
 async function assertHopAllowed(next, entryHost) {
   if (next.protocol !== 'http:' && next.protocol !== 'https:') {
-    throw new Error(`redirect to ${next.href} refused: only http and https hops are followed`);
+    throw new RedirectRefused('redirect refused: only http and https hops are followed');
   }
+  if (next.username || next.password) throw new RedirectRefused('redirect refused: a Location carrying credentials is not followed');
   const host = next.hostname.replace(/^\[|\]$/g, '');
   if (host.toLowerCase() === String(entryHost).replace(/^\[|\]$/g, '').toLowerCase()) return null;
   const allowPrivate = allowAllHosts();
   if (canonicalIp(host)) {
     const cls = classifyAddress(host);
-    if (cls === 'always' || (cls === 'private' && !allowPrivate)) {
-      throw new Error(`redirect to ${host} refused by the SSRF guard (blocked address range)`);
-    }
+    if (cls === 'always' || (cls === 'private' && !allowPrivate)) throw new RedirectRefused('redirect refused by the SSRF guard');
     return null;
   }
   try {
     return await resolveAndValidateAll(host, { allowPrivate });
-  } catch (err) {
-    throw new Error(`redirect to ${host} refused by the SSRF guard (${err.message})`);
+  } catch {
+    throw new RedirectRefused('redirect refused by the SSRF guard');
   }
 }
 
-async function fetchOnce(url, signal) {
-  const extra = parseExtraHeaders();
-  const base = {
-    'User-Agent': 'Mozilla/5.0 (compatible; NetworkSecurityAuditor/1.18.0; +https://example.invalid)',
-    DNT: '1',
-  };
+function deadlineReached() {
+  return Object.assign(new Error('deadline reached'), { name: 'AbortError', code: 'ETIMEDOUT' });
+}
+
+// One candidate URL, its redirects followed here. The whole chain keeps ONE deadline (W1): each hop's request gets what is
+// left of it. A 3xx carrying a Location is a hop whatever its body (its body is never a reading); the reply that is not a
+// hop is the final one, and `notRead` says whether its body was read. `hop` is how many redirects led to it.
+async function fetchChain(url, deadlineAt, extra) {
+  const base = { 'User-Agent': USER_AGENT, DNT: '1' };
   const entry = new URL(url);
   const entryHost = entry.hostname;
   // The operator's HTTP_EXTRA_HEADERS (where an Authorization or an API key goes) are for the origin the
   // operator named. Once a hop leaves that origin — another host, scheme or port — none of them is sent
-  // again, even if the chain comes back. (undici's own follow drops only Authorization cross-origin.)
+  // again, even if the chain comes back.
   let leftOrigin = false;
   let current = url;
   let hopPins = null;   // a hop to another host: its checked answers (the entry host is pinned by the scan itself)
   for (let hop = 0; ; hop++) {
     const headers = leftOrigin ? base : { ...base, ...extra };
-    // global fetch (undici) is available in Node >=18
-    const res = await runPinned(hopPins, () => fetch(current, { redirect: 'manual', headers, signal }));
-    const location = res.status >= 300 && res.status < 400 ? res.headers.get('location') : null;
+    const left = deadlineAt - Date.now();
+    if (left < 1) throw deadlineReached();
+    const res = await runPinned(hopPins, () => requestTarget(current, { method: 'GET', headers, timeoutMs: Math.min(left, MAX_TIMEOUT_MS) }));
+    const location = res.status >= 300 && res.status < 400 ? res.headers.location : undefined;
     if (location) {
-      if (hop >= MAX_REDIRECT_HOPS) {
-        throw new Error(`redirect limit (${MAX_REDIRECT_HOPS} hops) reached at ${current}`);
-      }
-      const next = new URL(location, current);
+      if (hop >= MAX_REDIRECT_HOPS) throw new RedirectRefused(`redirect limit (${MAX_REDIRECT_HOPS} hops) reached`);
+      let next;
+      try { next = new URL(location, current); } catch { throw new RedirectRefused('redirect refused: the Location is not a URL'); }
       const answers = await assertHopAllowed(next, entryHost);
       hopPins = answers ? { [next.hostname]: answers } : null;
       if (next.origin !== entry.origin) leftOrigin = true;
-      await res.body?.cancel?.().catch(() => {});
       current = next.href;
       continue;
     }
-    const statusCode = res.status;
-    const rawHeaders = {};
-    res.headers.forEach((v, k) => (rawHeaders[k.toLowerCase()] = v));
-    const html = await res.text();
-    return { url: current, statusCode, headers: rawHeaders, html };
+    const headersOut = { ...res.headers };
+    delete headersOut['set-cookie'];
+    const cookie = lastSetCookie(res.setCookie);
+    if (cookie !== undefined) headersOut['set-cookie'] = cookie;
+    return { url: current, statusCode: res.status, headers: headersOut, html: res.notRead ? '' : res.text, notRead: res.notRead, hop };
   }
 }
 
@@ -165,21 +215,18 @@ export function addedTcpPorts(spec) {
   return [];
 }
 
-async function tryDetectAt(url) {
-  const ctrl = new AbortController();
-  const timeoutMs = Number(process.env.WAPPALYZER_TIMEOUT_MS || 15000);
-  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+// A TypeError is not a reading of the host (a bad operator header, a bug): it propagates, as 050's does.
+async function tryDetectAt(url, timeoutMs, extra) {
   try {
-    log('fetch start —', url);
-    const { url: finalUrl, html, statusCode, headers } = await fetchOnce(url, ctrl.signal);
-    log('fetch end —', finalUrl, statusCode, `html=${html?.length ?? 0}`);
+    log('request start —', url);
+    const { url: finalUrl, html, statusCode, headers, notRead, hop } = await fetchChain(url, Date.now() + timeoutMs, extra);
+    log('request end —', statusCode, notRead ? `not read (${notRead.reason})` : `html=${html.length}`);
     const apps = await detectFromHtml(finalUrl, html, statusCode, headers);
-    return { ok: true, finalUrl, statusCode, headers, apps };
+    return { ok: true, finalUrl, statusCode, headers, apps, notRead, hop };
   } catch (e) {
-    log('fetch error —', url, e?.message || e);
+    if (e instanceof TypeError) throw e;
+    log('request error —', url, safeCode(e?.code));
     return { ok: false, error: e };
-  } finally {
-    clearTimeout(t);
   }
 }
 
@@ -210,6 +257,41 @@ function summarizeApps(apps) {
   return { program, version, list: names };
 }
 
+// The not-read entry: the plugin's own path constant ('/' for the candidate URL, 'redirect-hop' for a reply a redirect led
+// to — never the target's path), the method, the waist's reason and its mapped coding tokens. Nothing of the target's.
+function notReadEntry(hop, notRead) {
+  return {
+    path: hop === 0 ? '/' : 'redirect-hop',
+    method: 'GET',
+    reason: notRead.reason,
+    ...(Array.isArray(notRead.encoding) ? { encoding: notRead.encoding } : {}),
+  };
+}
+
+// The coverage gap (050's tribeCoverageGap shape): INFO, `details.evidenceGap`, DECLARED gap-only — it states no posture,
+// so the reports list it and leave it out of their counts. Its port is the port PROBED.
+function webappCoverageGap(notRead, port) {
+  return {
+    severity: 'info',
+    check: 'webapp_reply_not_read',
+    title: `[COVERAGE GAP] Webapp detection: the body of the reply on port ${port} was not read`,
+    detail:
+      'A response began and its body was not read (a coded reply, a body over the 1 MiB cap, or a body that timed out ' +
+      'or failed): the detections that decide from the body did not run. Apps named from the reply headers are reported. ' +
+      'This is not a pass.',
+    port,
+    details: { evidenceGap: true, gapOnly: true, notRead },
+  };
+}
+
+// An error row's text and code (W6; item 4's rule): built from the CODE or a FIXED text, never from an error's message.
+function errorRow(err) {
+  if (err?.name === 'AbortError') return { info: 'timeout', code: 'ETIMEDOUT' };
+  if (err instanceof RedirectRefused) return { info: err.message, code: err.code };
+  const code = safeCode(err?.code);
+  return { info: `target request failed (${code})`, code };
+}
+
 export default {
   id: '010',
   name: 'Webapp Detector',
@@ -226,6 +308,8 @@ export default {
    * @param {object} opts - options: { ports?: string | number[] | { tcp, udp } } — the CLI passes its --ports string
    */
   async run(host, port = 0, opts = {}) {
+    const timeoutMs = readTimeoutMs();
+    const extra = operatorHeaders();
     const result = {
       up: false,
       program: null,
@@ -234,6 +318,7 @@ export default {
       type: 'webapp',
       data: [],
       apps: [], // raw fingerprinter results
+      details: { notRead: [] },
     };
 
     let target = normalizeTarget(host);
@@ -257,7 +342,11 @@ export default {
 
     // Try in order added (prefers https:443, then http:80, then customs)
     for (const url of set) {
-      const r = await tryDetectAt(url);
+      const r = await tryDetectAt(url, timeoutMs, extra);
+      const proto = url.startsWith('https:') ? 'https' : 'http';
+      const portFromUrl = (() => {
+        try { const u = new URL(url); return Number(u.port || (u.protocol === 'https:' ? 443 : 80)); } catch { return proto === 'https' ? 443 : 80; }
+      })();
       if (r.ok) {
         result.up = true;
         result.apps = r.apps || [];
@@ -265,19 +354,20 @@ export default {
         if (program) result.program = program;
         if (version) result.version = version;
 
-        // Prepare a concise banner
-        const proto = url.startsWith('https:') ? 'https' : 'http';
-        const portFromUrl = (() => {
-          try {
-            const u = new URL(url);
-            return Number(u.port || (u.protocol === 'https:' ? 443 : 80));
-          } catch { return proto === 'https' ? 443 : 80; }
-        })();
+        let info = list.length ? `Detected web apps: ${list.join(', ')}` : `HTTP service detected (status ${r.statusCode})`;
+        if (r.notRead) {
+          const entry = notReadEntry(r.hop, r.notRead);
+          result.details.notRead.push(entry);
+          result.findings = { coverage: [webappCoverageGap(result.details.notRead, portFromUrl)] };
+          info = list.length
+            ? `Detected web apps from headers only: ${list.join(', ')}; the body was not read (${entry.reason})`
+            : `HTTP service detected (status ${r.statusCode}); no web app named from the headers; the body was not read (${entry.reason})`;
+        }
 
         result.data.push({
           probe_protocol: proto,
           probe_port: portFromUrl,
-          probe_info: list.length ? `Detected web apps: ${list.join(', ')}` : `HTTP service detected (status ${r.statusCode})`,
+          probe_info: info,
           response_banner: buildBanner(r.statusCode, r.headers),
         });
 
@@ -285,14 +375,12 @@ export default {
         break;
       } else {
         // Log error row for visibility
-        const proto = url.startsWith('https:') ? 'https' : 'http';
-        const portFromUrl = (() => {
-          try { const u = new URL(url); return Number(u.port || (u.protocol === 'https:' ? 443 : 80)); } catch { return proto === 'https' ? 443 : 80; }
-        })();
+        const { info, code } = errorRow(r.error);
         result.data.push({
           probe_protocol: proto,
           probe_port: portFromUrl,
-          probe_info: `Webapp detect error: ${r.error?.message || String(r.error || 'unknown error')}`,
+          probe_info: `Webapp detect error: ${info}`,
+          error_code: code,
           response_banner: null,
         });
       }
@@ -302,7 +390,8 @@ export default {
   },
 };
 
-// Concluder adapter: emits detected apps as service records for result fusion.
+// Concluder adapter: emits detected apps as service records for result fusion. When the reply's body was not read, each
+// record says the detection is incomplete: the apps it names came from the headers alone.
 export async function conclude({ host, result }) {
   if (!result?.up || !Array.isArray(result.apps) || result.apps.length === 0) return [];
 
@@ -310,6 +399,8 @@ export async function conclude({ host, result }) {
   const probeRecord = result.data?.find(d => d.probe_port && d.probe_port > 0);
   const port = probeRecord?.probe_port ?? 80;
   const protocol = probeRecord?.probe_protocol ?? 'tcp';
+  const notRead = Array.isArray(result.details?.notRead) ? result.details.notRead : [];
+  const incomplete = notRead.length > 0 ? `; detection incomplete: the body was not read (${notRead[0].reason})` : '';
 
   // Emit one service record per detected app
   return result.apps.map(app => ({
@@ -317,7 +408,7 @@ export async function conclude({ host, result }) {
     port,
     service: app.name ?? 'webapp',
     version: app.version ?? null,
-    info: Array.isArray(app.categories) ? app.categories.join(', ') : 'webapp',
+    info: (Array.isArray(app.categories) ? app.categories.join(', ') : 'webapp') + incomplete,
     authoritative: false,
   }));
 }

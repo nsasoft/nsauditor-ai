@@ -53,10 +53,12 @@ const BODILESS_STATUSES = new Set([204, 304]);
 
 const OPTION_KEYS = new Set(['method', 'headers', 'timeoutMs', 'maxBodyBytes']);
 // Headers the waist owns: the coding it asks for, and the framing of a one-shot request.
-const CALLER_FORBIDDEN_HEADERS = new Set([
+// Exported (EE VERDICT-v474 Q1-a) so a site that forwards an operator's headers drops exactly these names, read from here.
+export const WAIST_OWNED_HEADERS = Object.freeze([
   'accept-encoding', 'connection', 'content-length', 'transfer-encoding', 'host', 'te', 'trailer', 'upgrade',
   'keep-alive', 'proxy-connection', 'expect',
 ]);
+const CALLER_FORBIDDEN_HEADERS = new Set(WAIST_OWNED_HEADERS);
 // The IANA HTTP Content Coding Registry. A token outside it is reported as `other`: an attacker-chosen token is never
 // echoed, not even one that fits a safe charset (`refused` would match the concluder's re-label regex).
 const CODING_REGISTRY = new Set([
