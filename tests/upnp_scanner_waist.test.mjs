@@ -7,7 +7,9 @@
 // routed to a port it owns, anything else is refused before a socket opens, and each run asserts it asked for nothing else.
 //
 // What 028 reads from its own request is the description XML in the banner (descriptionXML, 2000 characters). The device's
-// friendlyName, manufacturer and model come from node-upnp-utils' OWN description fetch (G-20), which is not on the waist.
+// friendlyName, manufacturer and model come from node-upnp-utils' OWN description fetch (G-20), which is not on the waist,
+// when the library has one; a device the library listed WITHOUT one (these doubles list none) takes them from 028's own
+// read, parsed as the library parses its own (G96, EE VERDICT-v511 R3) — so U2's row now carries name="Plain".
 // ─────────────────────────────────────────────────────────────────────────────
 import './helpers/no_operator_dotenv.mjs';
 import { test, before, after } from 'node:test';

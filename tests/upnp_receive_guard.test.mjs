@@ -139,7 +139,12 @@ test('an answer caught during a run reaches the result as upnpLibraryErrors, wit
   const warn = console.warn;
   console.warn = (...a) => warned.push(a.join(' '));
   t.after(() => { for (const k of SEAMS) delete upnp[k]; console.warn = warn; });
-  const out = await upnpScanner.run('192.168.1.1', 1900, {});
+  // G96 (EE VERDICT-v511 R1): a LINK-LOCAL target, where 028's unicast search is never attempted (VERDICT-v509 P4(b)).
+  // This file ran at 192.168.1.1 without the test key, so `npm test` sent three real unicast M-SEARCH datagrams to that
+  // address on every machine (the architect seat's tap, EE Z/architect-v511/measure). tests/upnp_unicast_egress_census
+  // keeps the class out.
+  const out = await upnpScanner.run('169.254.1.1', 1900, {});
+  assert.equal(out.details.unicast.attempted, false, 'no unicast search from this file');
   assert.equal(out.upnpLibraryErrors, 1);
   assert.deepEqual(out.upnpLibraryErrorsByName, { TypeError: 1 });
   assert.equal(warned.filter((w) => /upnp-scanner.*1 UPnP answer/.test(w)).length, 1, `one warning naming the count: ${JSON.stringify(warned)}`);

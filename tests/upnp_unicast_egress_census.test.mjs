@@ -1,0 +1,120 @@
+// WHICH TESTS CAN MAKE 028 SEND A UNICAST M-SEARCH, AND WHERE (G96; EE VERDICT-v511 R1). Since the unicast leg
+// (CE 998babb) 028 sends three unicast M-SEARCH datagrams to the scan target's port 1900 on every run outside the test
+// library: the target must be an IPv4 unicast address that is not 0/8, link-local 169.254/16, multicast or 240/4.
+// Measured by the architect seat's UDP tap (EE Z/architect-v511/measure): `npm test` then sent three of them to
+// 192.168.1.1:1900 on every machine, from tests/upnp_receive_guard.test.mjs, which ran 028 on the real library at that
+// address with its discovery seams stubbed. Reading for the class missed it once (trap 73); this census is the rule.
+//
+// DENY BY DEFAULT: every file under tests/ whose text names upnp_scanner is in the table below with ONE class, and the
+// table names no file that is gone (equality, both directions). The classes:
+//   test-library          every run under the double key (UPNP_TEST_FAKE + globalThis.__upnpFakeFactory) and never the
+//                         seam port: under the key without upnpUnicastTestPort the leg is not attempted (VERDICT-v511 Q1)
+//   loopback-owned-port   the seam port, on loopback only: the leg sends to a responder the test owns
+//   link-local-or-non-ipv4  the real library, and every literal run target link-local, loopback or not IPv4 (no leg)
+//   no-run                never calls 028's run with an address (a source read, a concluder input, a comment)
+// Each class has a static WITNESS below, a necessary condition and not a proof. STATED LIMIT: a run target held in a
+// variable is not read here (lan_discovery_target_address's DEVICE, the T6 host list); the tap over the whole suite is
+// the measurement (EE Z/v408), and this file is the guard that keeps the class from coming back between measurements.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const TESTS = join(ROOT, 'tests');
+
+const TABLE = {
+  'tests/concluder_reaches_every_adapter.test.mjs': ['no-run', 'imports 028 for its name; the concluder reads a crafted result'],
+  'tests/fetch_redirect_policy_census.test.mjs': ['no-run', 'reads 028\'s source text'],
+  'tests/helpers/upnp_solo_discovery.mjs': ['no-run', 'a helper; names 028\'s tests in a comment'],
+  'tests/lan_discovery_target_address.test.mjs': ['test-library', 'UPNP_TEST_FAKE set at load; the fake factory answers'],
+  'tests/location_userinfo_redaction.test.mjs': ['test-library', 'every 028 run under the key'],
+  'tests/network_plugin_declared_budget.test.mjs': ['no-run', 'reads 028\'s declared timeoutMs'],
+  'tests/report_coverage_gaps.test.mjs': ['test-library', 'the 028 run is under the key; the concluder reads its result'],
+  'tests/scan_pin_census.test.mjs': ['no-run', 'reads 028\'s source text'],
+  'tests/target_http.test.mjs': ['no-run', 'names 028 as a waist caller'],
+  'tests/upnp_location_guard.test.mjs': ['test-library', 'the run is under the key'],
+  'tests/upnp_receive_guard.test.mjs': ['link-local-or-non-ipv4', 'the real library with its discovery seams stubbed; target 169.254.1.1'],
+  'tests/upnp_scanner.test.mjs': ['test-library', 'the 192.168.1.24 run is under the key, without the seam port'],
+  'tests/upnp_scanner_loop_failure.test.mjs': ['test-library', 'every run under the key'],
+  'tests/upnp_scanner_real_library.test.mjs': ['link-local-or-non-ipv4', 'the real library, seams stubbed; target 169.254.1.1'],
+  'tests/upnp_scanner_shared_discovery.test.mjs': ['test-library', 'every run under the key'],
+  'tests/upnp_scanner_unicast.test.mjs': ['loopback-owned-port', 'the seam port on 127.0.0.1; T1 (no key) sends to 127.0.0.1:1900'],
+  'tests/upnp_scanner_waist.test.mjs': ['test-library', 'every run under the key'],
+  'tests/upnp_unicast_egress_census.test.mjs': ['no-run', 'this file'],
+};
+const CLASSES = new Set(['test-library', 'loopback-owned-port', 'link-local-or-non-ipv4', 'no-run']);
+
+function walk(dir) {
+  const out = [];
+  for (const name of readdirSync(dir)) {
+    if (name === 'node_modules') continue;
+    const p = join(dir, name);
+    if (statSync(p).isDirectory()) out.push(...walk(p));
+    else if (/\.(mjs|cjs|js)$/.test(name)) out.push(p);
+  }
+  return out;
+}
+
+// DECLARED here, never imported from 028: the addresses 028 would send a unicast search to (P4(b)), minus loopback,
+// which the verdict accepts (Q2). A dotted IPv4 that is not 0/8, 127/8, 169.254/16, 224/4 or 240/4.
+function routableIPv4(s) {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s);
+  if (!m) return false;
+  const [a, b] = [Number(m[1]), Number(m[2])];
+  return a !== 0 && a !== 127 && !(a === 169 && b === 254) && a < 224;
+}
+// The first argument of every `.run(` call when it is a string literal. A `[`, an identifier or a template is not read.
+const literalRunTargets = (text) => [...text.matchAll(/\.run\(\s*(['"])([^'"\n]*)\1/g)].map((m) => m[2]);
+
+const NAMED = walk(TESTS).filter((p) => readFileSync(p, 'utf8').includes('upnp_scanner')).map((p) => relative(ROOT, p).split('\\').join('/')).sort();
+
+test('(C1) the census is deny-by-default: every test file naming upnp_scanner is in the table, and the table names no other', () => {
+  assert.ok(NAMED.length >= 10, `the walk found ${NAMED.length} files; a walk that found almost nothing is not a census`);
+  assert.deepEqual(NAMED.filter((f) => !(f in TABLE)), [], 'a file not in the table: give it ONE class and its reason');
+  assert.deepEqual(Object.keys(TABLE).filter((f) => !NAMED.includes(f)).sort(), [], 'a table entry for a file that no longer names 028');
+  for (const [f, [cls]] of Object.entries(TABLE)) assert.ok(CLASSES.has(cls), `${f}: ${cls} is not a class`);
+});
+
+test('(C2) no literal run target outside the test library is an address 028 would send a unicast search to (the R1 shape)', () => {
+  const hits = [];
+  for (const [f, [cls]] of Object.entries(TABLE)) {
+    if (cls === 'test-library') continue;
+    for (const t of literalRunTargets(readFileSync(join(ROOT, f), 'utf8'))) if (routableIPv4(t)) hits.push(`${f}: run target ${t}`);
+  }
+  assert.deepEqual(hits, []);
+});
+
+test('(C3) each class carries its witness', () => {
+  for (const [f, [cls]] of Object.entries(TABLE)) {
+    const text = readFileSync(join(ROOT, f), 'utf8');
+    const targets = literalRunTargets(text);
+    const keyed = text.includes('UPNP_TEST_FAKE') && text.includes('__upnpFakeFactory');
+    if (cls === 'test-library') {
+      assert.ok(keyed, `${f}: test-library without both halves of the key`);
+      assert.ok(!text.includes('upnpUnicastTestPort'), `${f}: the seam port sends to the TARGET address; that is the loopback-owned-port class`);
+    } else if (cls === 'loopback-owned-port') {
+      assert.ok(keyed && text.includes('upnpUnicastTestPort'), `${f}: the seam port under the key`);
+      assert.ok(targets.length > 0 && targets.every((t) => /^127\./.test(t)), `${f}: literal run targets ${JSON.stringify(targets)} are not all loopback`);
+    } else if (cls === 'link-local-or-non-ipv4') {
+      assert.ok(!keyed, `${f}: declared on the real library but carries the key`);
+      assert.ok(targets.length > 0, `${f}: no literal run target to check`);
+      assert.deepEqual(targets.filter(routableIPv4), [], f);
+    } else {
+      assert.deepEqual(targets, [], `${f}: declared no-run but calls run with a literal target`);
+    }
+  }
+});
+
+// The fourth quadrant: the witness and the R1 rule each fail on the shape they name, on a text that is not a repo file.
+test('(C4) the R1 rule reads the shape it names: a real-library run at 192.168.1.1 is a hit; 169.254.1.1, 127.0.0.1, ::1 and a variable are not', () => {
+  // Built from parts so this file's own text carries no literal run target (it is in the no-run class).
+  const R = '.' + 'run(';
+  assert.deepEqual(literalRunTargets(`await p${R}'192.168.1.1', 1900, {})`).filter(routableIPv4), ['192.168.1.1']);
+  assert.deepEqual(literalRunTargets(`p${R}'169.254.1.1'); p${R}'127.0.0.1'); p${R}"::1"); p${R}H)`).filter(routableIPv4), []);
+  assert.deepEqual(literalRunTargets(`p${R}'169.254.1.1'); p${R}'127.0.0.1')`), ['169.254.1.1', '127.0.0.1'], 'the reader sees both quote forms');
+  assert.deepEqual(literalRunTargets(`concluder${R}[{ id: '028' }])`), []);
+  assert.equal(routableIPv4('10.0.0.1'), true);
+  assert.equal(routableIPv4('224.0.0.1'), false);
+});

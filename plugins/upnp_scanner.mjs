@@ -429,6 +429,12 @@ const NOT_MEASURED_INFO = 'UPnP/SSDP discovery did not complete: not measured, n
 const NO_DEVICE_INFO_UNICAST = 'No UPnP/SSDP answer from the target address within the window (multicast search of the segment, unicast search of the target); a device that is present can go unheard';
 const NO_DEVICE_INFO_MULTICAST_ONLY = 'No UPnP/SSDP answer from the target address within the window (multicast search of the segment; no unicast search was sent); a device that is present can go unheard';
 const NO_DEVICE_REASON = 'No answer from the target address';
+// EE VERDICT-v511 R4: the target ANSWERED the unicast search and no answer was a device answer (an HTTP 200 OK carrying a
+// USN: a 200 without one, another start line, or every answer when the library's own parser is gone, since the classifier
+// fails closed). "No answer" would then be false by the run's own counter; an answer from the target address is never
+// recorded as no device (zone A's rule). Counts stay in details.unicast.
+const ANSWERED_NO_DEVICE_INFO = 'The target address answered the unicast UPnP/SSDP search with no device answer (HTTP 200 OK carrying a USN); not read as a device, never a reading of no devices';
+const ANSWERED_NO_DEVICE_REASON = 'Answers from the target address were not device answers';
 function throwClass(err) {
   if (err instanceof TypeError) return 'TypeError';
   if (err instanceof RangeError) return 'RangeError';
@@ -709,7 +715,6 @@ async function runWithUpnp(targetHost, timeoutMs, opts, deadline = null) {
     // VERDICT-v509 C6: whether the multicast searches heard the target at all. Unicast answered and multicast silent is
     // in-run evidence that a multicast-only responder may be missing; details only, never a row sentence.
     multicastHeardTarget = allDevices.some((d) => ipMatches(targetHost, d?.address));
-    const multicastSignatures = new Set(allDevices.map(deviceSignature));
     allDevices.push(...unicast.devices);
 
     // Deduplicate devices
@@ -763,10 +768,11 @@ async function runWithUpnp(targetHost, timeoutMs, opts, deadline = null) {
           if (!notRead.some((e) => sameEntry(e, entry))) notRead.push(entry);
         } else if (d) deviceXml = d.text;
 
-        // Extract detailed device information. A device only the unicast search heard has no library description; it
-        // takes its description from 028's own fetch, parsed as the library parses its own (C7: the row does not depend
-        // on which path heard the device).
-        const described = deviceXml && !device.description && !multicastSignatures.has(deviceSignature(device))
+        // Extract detailed device information. A device with no library description — heard by the unicast search only,
+        // or heard by a multicast search whose description fetch the library lost (its table reset under the fetch,
+        // upnp_receive_guard case 1) — takes its description from 028's own fetch, parsed as the library parses its own
+        // (C7, EE VERDICT-v511 R3: the row does not depend on which path heard the device).
+        const described = deviceXml && !device.description
           ? { ...device, description: await parseDescription(deviceXml) }
           : device;
         const deviceInfo = extractDeviceInfo(described, deviceXml);
@@ -867,7 +873,9 @@ export default {
   // evidence since EE 0.44.0 — seven searches at the library's 5 s default, the `wait` defect above.
   // POST-FIX: seven searches at `perTargetWaitSec` (2 s at the default window) plus ~0.6 s of send
   // overhead each, ~18 s with no device to describe, and up to 3 s more per matching device's
-  // description fetch; Gate 2 build 6 records the measured figure. Rule of record (architect ruling,
+  // description fetch; Gate 2 build 6 records the measured figure. G96 (EE VERDICT-v511 R8) adds the
+  // unicast search of the target after the multicast searches: up to ~1.5 s more per host (its listen,
+  // cut to the run's budget), and a description fetch per device only it heard. Rule of record (architect ruling,
   // build 6): ≥ 1.5 × the measured maximum, ≤ the 120 000 ceiling — 60 000 (1.53× the pre-fix
   // maximum). A budget buys TIME, never a pass: an exceeded declared budget still fails closed to
   // not-measured, and a caller wall still binds.
@@ -927,16 +935,18 @@ export default {
     // RULINGS-v498 5). An incomplete run writes the not-measured row instead — after the rows when there are any.
     // G96 (VERDICT-v509 P6, C3): the row speaks of the TARGET ADDRESS — other hosts on the segment may well have answered —
     // and says which searches were SENT, so it never names a unicast search that did not leave. Counts stay in details.
+    // A target that answered with no device answer is the third sentence (R4), never a no-device sentence.
     if (!incomplete && rows.length === 0) {
+      const answeredNoDevice = unicast?.answered > 0;
       data.push({
         probe_protocol: "upnp",
         probe_port: 1900,
-        probe_info: unicast?.sent > 0 ? NO_DEVICE_INFO_UNICAST : NO_DEVICE_INFO_MULTICAST_ONLY,
+        probe_info: answeredNoDevice ? ANSWERED_NO_DEVICE_INFO : unicast?.sent > 0 ? NO_DEVICE_INFO_UNICAST : NO_DEVICE_INFO_MULTICAST_ONLY,
         response_banner: JSON.stringify({
           searchTargets: SEARCH_TARGETS,
           timeout: timeoutMs,
           waitPerTargetSec: perTargetWaitSec(timeoutMs),
-          reason: NO_DEVICE_REASON
+          reason: answeredNoDevice ? ANSWERED_NO_DEVICE_REASON : NO_DEVICE_REASON
         })
       });
     } else {

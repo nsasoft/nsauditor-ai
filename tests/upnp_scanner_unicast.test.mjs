@@ -36,6 +36,9 @@ after(() => {
 const SENTENCE_ONE = 'No UPnP/SSDP answer from the target address within the window (multicast search of the segment, unicast search of the target); a device that is present can go unheard';
 const SENTENCE_TWO = 'No UPnP/SSDP answer from the target address within the window (multicast search of the segment; no unicast search was sent); a device that is present can go unheard';
 const BANNER_REASON = 'No answer from the target address';
+// EE VERDICT-v511 R4: the target answered the unicast search, and no answer was a device answer.
+const SENTENCE_THREE = 'The target address answered the unicast UPnP/SSDP search with no device answer (HTTP 200 OK carrying a USN); not read as a device, never a reading of no devices';
+const BANNER_REASON_THREE = 'Answers from the target address were not device answers';
 const NOT_IPV4 = 'the target address is not an IPv4 unicast address';
 const NO_TEST_PORT = 'test library without a unicast port';
 const NO_BUDGET = "the run's budget ended before the unicast search";
@@ -124,20 +127,42 @@ async function run028(host, { lib = fakeLib(), port, budgetMs, timeoutMs = 200 }
     ...(budgetMs !== undefined ? { context: { effectiveTimeoutMs: budgetMs } } : {}) };
   try { return await upnp.default.run(host, 1900, opts); } finally { restore(); }
 }
+// Q7 (EE VERDICT-v511): the reason set is CLOSED — null, or one of the three constants — on every run this file reads.
+const REASONS = new Set([NOT_IPV4, NO_TEST_PORT, NO_BUDGET]);
 function unicastOf(r) {
   assert.deepEqual(Object.keys(r.details.unicast).sort(), UNICAST_KEYS, 'details.unicast carries exactly the P5 fields');
+  const { reason } = r.details.unicast;
+  assert.ok(reason === null || REASONS.has(reason), `details.unicast.reason is outside the closed set: ${JSON.stringify(reason)}`);
   return r.details.unicast;
 }
 
 // ── T1, the fourth quadrant: without the key the seam is inert ────────────────────────────────────────────────────────
-test('(T1) inert without the key: opts carries a port, the key is absent, the loopback responder receives nothing', { timeout: 60_000 }, async () => {
+// R2 (EE VERDICT-v511): every UDP send of the run is recorded (passed through unchanged), so the leg proves where the unicast
+// search went and that this file sends nothing to the segment's multicast group.
+test('(T1) inert without the key: opts carries a port, the key is absent, the loopback responder receives nothing; the search goes to 127.0.0.1:1900 and nothing to the multicast group', { timeout: 60_000 }, async () => {
   const rsp = await answering();
+  // The real library object with its four discovery seams stubbed, as upnp_receive_guard does: no search of the segment.
+  const SEAMS = ['startDiscovery', 'wait', 'stopDiscovery', 'getActiveDeviceList'];
+  upnpLib.startDiscovery = async () => {};
+  upnpLib.wait = async () => {};
+  upnpLib.stopDiscovery = async () => {};
+  upnpLib.getActiveDeviceList = () => [];
+  const sends = [];
+  const original = dgram.Socket.prototype.send;
+  dgram.Socket.prototype.send = function recorded(msg, ...rest) {
+    const head = (Buffer.isBuffer(msg) ? msg.toString('utf8') : String(msg)).split('\r\n')[0];
+    sends.push({ to: `${rest.filter((x) => typeof x === 'string').at(-1)}:${rest.filter((x) => typeof x === 'number').at(-1)}`, head });
+    return original.call(this, msg, ...rest);
+  };
   try {
-    // No UPNP_TEST_FAKE and no factory: the real library, a real (short) discovery; the unicast leg goes to 1900.
+    // No UPNP_TEST_FAKE and no factory: the real library object; the unicast leg goes to 1900.
     const r = await upnp.default.run('127.0.0.1', 1900, { timeoutMs: 1, upnpUnicastTestPort: rsp.port });
     assert.equal(rsp.got.length, 0, 'the responder on the seam port received nothing');
     assert.equal(unicastOf(r).attempted, true, 'the leg ran, to the real port');
-  } finally { await rsp.close(); }
+    const own = sends.filter((x) => x.head === 'M-SEARCH * HTTP/1.1');
+    assert.deepEqual(own.filter((x) => x.to.startsWith('239.')), [], 'no M-SEARCH to the multicast group from this file');
+    assert.deepEqual(own.map((x) => x.to), Array(3).fill('127.0.0.1:1900'), 'the three unicast sends, to the real port');
+  } finally { dgram.Socket.prototype.send = original; for (const k of SEAMS) delete upnpLib[k]; await rsp.close(); }
 });
 
 // ── T2: a silent responder ───────────────────────────────────────────────────────────────────────────────────────────
@@ -302,6 +327,64 @@ test('(T8) identity: the result rows are byte-equal whether multicast only, unic
   assert.equal(arms.both.details.multicastHeardTarget, true);
   assert.equal(unicastOf(arms.multicast).answered, 0);
   assert.equal(unicastOf(arms.unicast).answered, 3);
+});
+
+// ── T8c: identity when the LIBRARY's description is absent (EE VERDICT-v511 R3, G3) ──────────────────────────────────
+// The library lists a device before it fetches the description, and the next search's start resets its table under an
+// in-flight fetch (upnp_receive_guard case 1), so a multicast-heard device can reach 028 with no description. 028 fetched
+// the same description itself: the row must be the row a unicast-only hearing of the same device builds.
+test('(T8c) identity: a multicast-heard device WITHOUT the library\'s description reads the same rows as the unicast-only arm', async (t) => {
+  const loc = await descServer(t);
+  const bare = { address: '127.0.0.1', headers: upnpLib._parseSdpResponseHeader(answer(loc)) };
+  const arms = {};
+  for (const [arm, devices, rspf] of [['unicast', [], () => answering(loc)], ['multicast-bare', [bare], silent], ['both-bare', [bare], () => answering(loc)]]) {
+    const rsp = await rspf();
+    try { arms[arm] = await run028('127.0.0.1', { port: rsp.port, lib: fakeLib(devices) }); } finally { await rsp.close(); }
+  }
+  for (const [arm, r] of Object.entries(arms)) {
+    assert.equal(built(r).length, 1, arm);
+    assert.match(built(r)[0].probe_info, /name="Bench IGD" manufacturer="Acme" model="G96"/, `${arm}: 028's description reached the row`);
+  }
+  const u = JSON.stringify(normaliseData(arms.unicast.data));
+  assert.equal(JSON.stringify(normaliseData(arms['multicast-bare'].data)), u, 'multicast without the library\'s description = unicast only');
+  assert.equal(JSON.stringify(normaliseData(arms['both-bare'].data)), u, 'both, the multicast form kept = unicast only');
+  assert.equal(arms['multicast-bare'].details.multicastHeardTarget, true);
+});
+
+// ── T10: the target answered, with no device answer (EE VERDICT-v511 R4, G4) ─────────────────────────────────────────
+// `answered` counts every datagram from the target; a row needs HTTP 200 OK carrying a USN. Without this branch the row
+// read "No UPnP/SSDP answer from the target address" beside details.unicast.answered 3, and it would do so on every scan if
+// a library release dropped _parseSdpResponseHeader (the classifier fails closed).
+test('(T10) answers from the target that are not device answers: sentence three and its banner reason, never a no-device sentence; answered 3, usnBases 0', async () => {
+  const noUsn = 'HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=600\r\nST: upnp:rootdevice\r\n\r\n';
+  const non200 = 'HTTP/1.1 404 Not Found\r\nST: upnp:rootdevice\r\nUSN: uuid:g96-t::upnp:rootdevice\r\n\r\n';
+  const arms = [
+    ['a 200 OK without a USN', () => noUsn, false],
+    ['a non-200 start line', () => non200, false],
+    ['the library\'s _parseSdpResponseHeader absent', () => answer(), true],
+  ];
+  for (const [arm, reply, dropParser] of arms) {
+    const rsp = await responder((text) => (text.startsWith('M-SEARCH') ? reply() : null));
+    const had = Object.getOwnPropertyDescriptor(upnpLib, '_parseSdpResponseHeader');
+    if (dropParser) Object.defineProperty(upnpLib, '_parseSdpResponseHeader', { value: undefined, configurable: true, writable: true });
+    let r;
+    try { r = await run028('127.0.0.1', { port: rsp.port }); }
+    finally {
+      if (dropParser) { if (had) Object.defineProperty(upnpLib, '_parseSdpResponseHeader', had); else delete upnpLib._parseSdpResponseHeader; }
+      await rsp.close();
+    }
+    if (dropParser) assert.equal(typeof upnpLib._parseSdpResponseHeader, 'function', 'the parser is restored');
+    const u = unicastOf(r);
+    assert.equal(u.answered, 3, arm);
+    assert.equal(u.usnBases, 0, arm);
+    assert.equal(built(r).length, 0, `${arm}: no device row`);
+    assert.equal(r.data.length, 1, arm);
+    assert.equal(r.data[0].probe_info, SENTENCE_THREE, arm);
+    assert.ok(!has(r, SENTENCE_ONE) && !has(r, SENTENCE_TWO), `${arm}: neither no-device sentence`);
+    assert.equal(JSON.parse(r.data[0].response_banner).reason, BANNER_REASON_THREE, arm);
+    assert.equal(r.up, false, arm);
+    assert.equal(r.error, undefined, `${arm}: the status is unchanged`);
+  }
 });
 
 // ── T9: lifecycle ────────────────────────────────────────────────────────────────────────────────────────────────────
