@@ -650,7 +650,7 @@ function unicastLeg(address, opts, deadline, testKey) {
 }
 
 /** A unicast-only device's description, from 028's OWN fetch, parsed as the library parses its own (upnp-utils-dd.js
- *  :174): so the row is the row the library's description would have built, whichever path heard the device. */
+ *  :174): name, manufacturer and model parse the same on either path (T8c); type= follows which answer was kept. */
 async function parseDescription(xml) {
   try { return await xml2js.parseStringPromise(xml, { explicitRoot: false, explicitArray: false }); } catch { return null; }
 }
@@ -775,7 +775,7 @@ async function runWithUpnp(targetHost, timeoutMs, opts, deadline = null) {
         // Extract detailed device information. A device with no library description — heard by the unicast search only,
         // or heard by a multicast search whose description fetch the library lost (its table reset under the fetch,
         // upnp_receive_guard case 1) — takes its description from 028's own fetch, parsed as the library parses its own
-        // (C7, EE VERDICT-v511 R3: the row does not depend on which path heard the device).
+        // (C7, EE VERDICT-v511 R3, narrowed by VERDICT-v525: name, manufacturer and model parse the same on either path, T8c).
         const described = deviceXml && !device.description
           ? { ...device, description: await parseDescription(deviceXml) }
           : device;
