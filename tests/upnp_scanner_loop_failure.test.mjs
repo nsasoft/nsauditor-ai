@@ -31,7 +31,8 @@ after(() => {
 const TARGETS = ['ssdp:all', 'upnp:rootdevice', 'urn:schemas-upnp-org:device:MediaRenderer:1', 'urn:schemas-upnp-org:device:MediaServer:1',
   'urn:schemas-upnp-org:service:ContentDirectory:1', 'urn:schemas-upnp-org:service:ConnectionManager:1', 'urn:schemas-wifialliance-org:device:WFADevice:1'];
 const NOT_MEASURED_INFO = 'UPnP/SSDP discovery did not complete: not measured, never a reading of no devices';
-const NO_DEVICE_INFO = 'No UPnP/SSDP devices relevant to target IP discovered within timeout window';
+const NO_DEVICE_INFO_PRE_G96 = 'No UPnP/SSDP devices relevant to target IP discovered within timeout window';
+const NO_DEVICE_INFO = 'No UPnP/SSDP answer from the target address within the window (multicast search of the segment; no unicast search was sent); a device that is present can go unheard';
 const errorText = ({ targets = [], rows = 0, loop = false, classes, codes = ['EOTHER'] }) =>
   `UPnP/SSDP discovery did not complete (search targets failed: ${targets.length ? targets.join(', ') : 'none'}; ` +
   `device rows not built: ${rows}; device loop failed: ${loop ? 'yes' : 'no'}; ${classes.join(', ')}; ${codes.join(', ')})`;
@@ -39,6 +40,17 @@ const GAP_TITLE = '[COVERAGE GAP] UPnP: the body of a device description reply w
 
 // Today's no-device result at timeoutMs 200, captured on CE cc2c3e3 before any G89 edit: L0 requires it byte for byte.
 const NO_DEVICE_RESULT_CC2C3E3 = '{"up":false,"program":"UPnP/SSDP","version":"1.1-Enhanced","os":null,"osVersion":null,"type":"upnp","deviceCount":0,"searchTargets":["ssdp:all","upnp:rootdevice","urn:schemas-upnp-org:device:MediaRenderer:1","urn:schemas-upnp-org:device:MediaServer:1","urn:schemas-upnp-org:service:ContentDirectory:1","urn:schemas-upnp-org:service:ConnectionManager:1","urn:schemas-wifialliance-org:device:WFADevice:1"],"waitPerTargetSec":1,"upnpLibraryErrors":0,"upnpLibraryErrorsByName":{},"upnpRefusedAnnouncements":0,"data":[{"probe_protocol":"upnp","probe_port":1900,"probe_info":"No UPnP/SSDP devices relevant to target IP discovered within timeout window","response_banner":"{\\"searchTargets\\":[\\"ssdp:all\\",\\"upnp:rootdevice\\",\\"urn:schemas-upnp-org:device:MediaRenderer:1\\",\\"urn:schemas-upnp-org:device:MediaServer:1\\",\\"urn:schemas-upnp-org:service:ContentDirectory:1\\",\\"urn:schemas-upnp-org:service:ConnectionManager:1\\",\\"urn:schemas-wifialliance-org:device:WFADevice:1\\"],\\"timeout\\":200,\\"waitPerTargetSec\\":1,\\"reason\\":\\"No responses received\\"}"}],"details":{"notRead":[]}}';
+
+// G96 (EE VERDICT-v509 P6): the no-device row MOVED, deliberately. Its sentence speaks of the TARGET ADDRESS and says which
+// searches were sent (sentence two here: the test library without the unicast seam sends none), and the banner's reason is
+// the constant 'No answer from the target address'. Two substitutions, each found exactly once in the capture; nothing
+// else in it moves. details.unicast and details.multicastHeardTarget are asserted and dropped by dropSoloDiscovery.
+const NO_DEVICE_REASON = 'No answer from the target address';
+const g96Moved = (capture) => {
+  for (const old of [NO_DEVICE_INFO_PRE_G96, 'No responses received']) assert.equal(capture.split(old).length, 2, `once: ${old}`);
+  return capture.replace(NO_DEVICE_INFO_PRE_G96, NO_DEVICE_INFO).replace('No responses received', NO_DEVICE_REASON);
+};
+const NO_DEVICE_RESULT_G96 = g96Moved(NO_DEVICE_RESULT_CC2C3E3);
 
 const H = (usn, over = {}) => ({ '$': 'HTTP/1.1 200 OK', 'CACHE-CONTROL': 'max-age=600', LOCATION: '',
   SERVER: 'Linux/5.10 UPnP/1.0 G89/1.0', ST: 'upnp:rootdevice', USN: `uuid:${usn}::upnp:rootdevice`, ...over });
@@ -105,7 +117,7 @@ test('(L0) no device and no throw: today\'s result byte for byte (captured on cc
   // G91 (EE RULINGS-v504 1, RULINGS-v505 1), this file's one edit: a solo run's details.discovery, then the rest byte for byte.
   const { dropSoloDiscovery } = await import('./helpers/upnp_solo_discovery.mjs');
   dropSoloDiscovery(r, t0, t1);
-  assert.equal(JSON.stringify(r), NO_DEVICE_RESULT_CC2C3E3);
+  assert.equal(JSON.stringify(r), NO_DEVICE_RESULT_G96);
   assert.equal(r.error, undefined);
   const m = await viaManager(async () => []);
   assert.equal(m.manifest.status, 'ran', `manifest: ${JSON.stringify(m.manifest)}`);
@@ -194,7 +206,7 @@ test('(L2, S2) a throw while reading a device\'s headers (a TypeError, contained
   assert.equal(r.deviceCount, 0);
   assert.equal(r.error, errorText({ rows: 1, classes: ['TypeError'] }));
   assert.ok(has(r, NOT_MEASURED_INFO));
-  assert.ok(!has(r, NO_DEVICE_INFO) && !JSON.stringify(r).includes('No responses received'));
+  assert.ok(!has(r, NO_DEVICE_INFO) && !JSON.stringify(r).includes(NO_DEVICE_REASON));
   noMarker(r, 'g89-marker-L2h');
 });
 
@@ -209,7 +221,7 @@ test('(L9, S2) ONE device at the target address whose ROW cannot be built (zone 
   assert.equal(r.deviceCount, 0, 'deviceCount counts built rows (RULINGS-v498 5)');
   assert.equal(r.details.incomplete.deviceRowsNotBuilt, 1, 'the one field that reconciles "1 device(s) found" with deviceCount 0');
   assert.equal(r.error, errorText({ rows: 1, classes: ['Error'] }));
-  assert.ok(!has(r, NO_DEVICE_INFO) && !JSON.stringify(r).includes('No responses received'));
+  assert.ok(!has(r, NO_DEVICE_INFO) && !JSON.stringify(r).includes(NO_DEVICE_REASON));
   noMarker(r, 'g89-marker-L9');
 });
 
@@ -249,7 +261,7 @@ test('(L4) discover() throws for ONE search target: the other targets\' rows are
 test('(L4) discover() throws for ALL seven targets (C16, K1): the not-measured row, never the no-device row or "No responses received"', async () => {
   const r = await run028(async () => { throw new RangeError('g89-marker-L4all'); });
   assert.deepEqual(r.data.map((x) => x.probe_info), [NOT_MEASURED_INFO]);
-  assert.ok(!JSON.stringify(r).includes('No responses received'));
+  assert.ok(!JSON.stringify(r).includes(NO_DEVICE_REASON));
   assert.equal(r.up, false);
   assert.equal(r.deviceCount, 0);
   assert.equal(r.error, errorText({ targets: TARGETS, classes: ['RangeError'] }));

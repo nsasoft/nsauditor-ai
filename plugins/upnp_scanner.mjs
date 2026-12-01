@@ -5,6 +5,9 @@
 // Set UPNP_INCLUDE_NON_MATCHED=1 to keep all discovered devices.
 
 import upnp from 'node-upnp-utils';
+import dgram from 'node:dgram';
+import net from 'node:net';
+import xml2js from 'xml2js';
 import { isPrivateLike, canonicalIp } from '../utils/net_validation.mjs';
 import { targetAddressFor, notLocalReason } from '../utils/scan_pin.mjs';
 import { redactLocation } from '../utils/cookie_redaction.mjs';
@@ -375,19 +378,20 @@ function upnpCoverageGap(notRead) {
   };
 }
 
+/** A device's identity for de-duplication: its USN base (before ::) and the address it answered from. */
+function deviceSignature(device) {
+  const usn = (device?.headers || {}).USN || '';
+  return `${usn.split('::')[0]}|${device?.address || ''}`;
+}
+
 function deduplicateDevices(devices) {
   // Use Map to track unique devices by USN base (before ::)
   const seen = new Map();
-  
+
   for (const device of devices) {
     const headers = device.headers || {};
-    const usn = headers.USN || '';
-    const baseUsn = usn.split('::')[0]; // Get base USN without service type
-    const address = device.address || '';
-    
-    // Create unique device signature
-    const signature = `${baseUsn}|${address}`;
-    
+    const signature = deviceSignature(device);
+
     if (!seen.has(signature)) {
       // Store first occurrence — a COPY: the merge below writes into it, and the device object is the library's, read by
       // every host sharing the discovery (G91, EE RULINGS-v502 D7, RULINGS-v504 3).
@@ -420,6 +424,11 @@ function deduplicateDevices(devices) {
 // G89 (EE RULINGS-v498): what an incomplete run says. Fixed text and closed-set tokens only — never an error's message or
 // name (dlog under UPNP_DEBUG excepted).
 const NOT_MEASURED_INFO = 'UPnP/SSDP discovery did not complete: not measured, never a reading of no devices';
+// G96 (EE VERDICT-v509 P6): the no-device row, chosen by what was SENT. "Can go unheard" is measured, not hedged: on one
+// router a multicast-only responder (Wi-Fi Simple Configuration) answered no unicast search at all (EE Z/v406 arm D).
+const NO_DEVICE_INFO_UNICAST = 'No UPnP/SSDP answer from the target address within the window (multicast search of the segment, unicast search of the target); a device that is present can go unheard';
+const NO_DEVICE_INFO_MULTICAST_ONLY = 'No UPnP/SSDP answer from the target address within the window (multicast search of the segment; no unicast search was sent); a device that is present can go unheard';
+const NO_DEVICE_REASON = 'No answer from the target address';
 function throwClass(err) {
   if (err instanceof TypeError) return 'TypeError';
   if (err instanceof RangeError) return 'RangeError';
@@ -459,12 +468,16 @@ function incompleteError(inc) {
 const DISCOVERIES = new WeakMap();   // library instance -> { current: the in-flight discovery or null }
 const DROPPED_WAITER = "UPnP/SSDP discovery not started: this run's budget ended while a discovery with other parameters was in flight";
 function startSharedDiscovery(upnp, slot, key, wait, mx) {
-  const record = { key, startedAtMs: Date.now(), startedPerf: performance.now(), joined: false, promise: null };
-  record.startedAt = new Date(record.startedAtMs).toISOString();
-  slot.current = record;
+  // B3 (EE VERDICT-v508 H3): the counters are read FIRST and the slot is assigned LAST, so a throw while the discovery is
+  // being started leaves the slot as it was, never holding a record without a promise. The body waits one microtask
+  // before its first search, so even a discovery whose every search throws synchronously settles AFTER the assignment
+  // below and clears the slot (D2); without that wait it would settle first and stay in the slot for every later run.
   const droppedBefore = droppedResponses(upnp);
   const refusedBefore = refusedAnnouncements(upnp);
+  const record = { key, startedAtMs: Date.now(), startedPerf: performance.now(), joined: false, promise: null };
+  record.startedAt = new Date(record.startedAtMs).toISOString();
   record.promise = (async () => {
+    await null;
     const searches = [];
     try {
       for (const st of SEARCH_TARGETS) {
@@ -488,6 +501,7 @@ function startSharedDiscovery(upnp, slot, key, wait, mx) {
       refused: refusedAnnouncements(upnp) - refusedBefore
     };
   })();
+  slot.current = record;
   return record;
 }
 /** The discovery this run reads: the in-flight one when its key matches (a joiner), else a new one (the starter). A run
@@ -510,10 +524,137 @@ async function joinSharedDiscovery(upnp, wait, mx, deadline) {
   }
 }
 
+// THE UNICAST SEARCH OF THE TARGET (G96, EE VERDICT-v509 P4-P6 as changed by VERDICT-v510 K1). Measured (EE Z/v406): the
+// router at 192.168.1.1 left whole MULTICAST searches unanswered for seconds to minutes at a time, alone as well as under a
+// scan, while a unicast M-SEARCH to its own address was answered 141 of 141 times — 29 of 29 in the cycles where multicast
+// heard nothing from it. That router runs two responders: the port-mapping IGD answers unicast; its WFADevice (WPS) root
+// answers multicast only (unicast 0 of 20), so a multicast-only responder CAN STILL GO UNHEARD after this leg.
+// The request is the measured one (Z/v406/g96/scripts/probeD.mjs): HOST <address>:1900, ST ssdp:all alone (upnp:rootdevice
+// added nothing, K1), MAN, MX 1, three sends 100 ms apart from an ephemeral port, a listen to 1500 ms after the first send,
+// cut to the run's budget on the monotonic clock. The leg is ADDITIVE and per host: it never writes the shared discovery
+// record (D7); it takes an answer only from the pinned address (an ephemeral UDP port hears anyone on the segment, so a
+// datagram from any other address is counted and never rowed); a taken answer is parsed by the library's own parser (the
+// receive guard's rule) and then built into a row by exactly the code a multicast answer goes through. A send or socket
+// error is recorded as a code and never thrown; the socket is closed on every exit.
+const UNICAST_PORT = 1900;
+const UNICAST_SENDS = 3;
+const UNICAST_GAP_MS = 100;
+const UNICAST_LISTEN_MS = 1500;
+// THE PORT SEAM (VERDICT-v509 P7): honoured only under the existing double key (UPNP_TEST_FAKE and
+// globalThis.__upnpFakeFactory); under the key without it the leg is not attempted, so a test never sends to a port it
+// does not own. No environment variable reads it.
+const UNICAST_TEST_PORT_KEY = 'upnpUnicastTestPort';
+const UNICAST_NOT_IPV4 = 'the target address is not an IPv4 unicast address';
+const UNICAST_NO_TEST_PORT = 'test library without a unicast port';
+const UNICAST_NO_BUDGET = "the run's budget ended before the unicast search";
+const unicastRequest = (address) =>
+  Buffer.from(`M-SEARCH * HTTP/1.1\r\nHOST: ${address}:1900\r\nST: ssdp:all\r\nMAN: "ssdp:discover"\r\nMX: 1\r\n\r\n`);
+const unicastNotAttempted = (reason) => ({
+  record: { attempted: false, reason, sent: 0, answered: 0, usnBases: 0, ignored: 0, error: null }, devices: []
+});
+
+/** P4(b): an IPv4 unicast address — dotted IPv4, and not 0.0.0.0/8, link-local 169.254/16, multicast 224/4 or 240/4. */
+function ipv4Unicast(address) {
+  if (!net.isIPv4(String(address ?? ''))) return false;
+  const [a, b] = String(address).split('.').map(Number);
+  return a !== 0 && !(a === 169 && b === 254) && a < 224;
+}
+
+/**
+ * One datagram on the unicast socket: from another address ({ from: 'other' }: counted, never rowed), or from the target,
+ * with the device the library would list for it — { address, headers } from the library's OWN header parse, only for an
+ * `HTTP/x 200 OK` carrying a USN (its M-SEARCH-answer rule, upnp-utils.js :343-364) — or null. A missing parser takes
+ * nothing: the check fails closed, as the receive guard's does.
+ */
+export function classifyUnicastDatagram(buffer, rinfo, pinnedAddress) {
+  if (rinfo?.address !== pinnedAddress) return { from: 'other' };
+  const none = { from: 'target', device: null };
+  const text = Buffer.isBuffer(buffer) ? buffer.toString('utf8') : String(buffer ?? '');
+  if (/^M-SEARCH/.test(text) || typeof upnp?._parseSdpResponseHeader !== 'function') return none;
+  let headers;
+  try { headers = upnp._parseSdpResponseHeader(text); } catch { return none; }
+  if (!headers || !headers.USN || !/^HTTP\/[\d.]+\s+200\s+OK/.test(String(headers['$']))) return none;
+  return { from: 'target', device: { address: rinfo.address, headers } };
+}
+
+async function unicastSearch(address, port, deadline) {
+  const rec = { attempted: true, reason: null, sent: 0, answered: 0, usnBases: 0, ignored: 0, error: null };
+  const taken = new Map();   // by USN, the first answer kept, as the library keys its device table (upnp-utils.js :364)
+  let socket = null;
+  let ended = false;
+  let wake = null;
+  const fail = (e) => { if (rec.error === null) rec.error = safeCode(e?.code); ended = true; wake?.(); };
+  const waitUntil = (at) => new Promise((ok) => {
+    if (ended) { ok(); return; }
+    const timer = setTimeout(done, Math.max(0, at - performance.now()));
+    function done() { clearTimeout(timer); wake = null; ok(); }
+    wake = done;
+  });
+  try {
+    socket = dgram.createSocket({ type: 'udp4' });
+    socket.on('error', fail);
+    socket.on('message', (buf, rinfo) => {
+      try {
+        const c = classifyUnicastDatagram(buf, rinfo, address);
+        if (c.from === 'other') { rec.ignored += 1; return; }
+        rec.answered += 1;
+        if (c.device && !taken.has(c.device.headers.USN)) taken.set(c.device.headers.USN, c.device);
+      } catch { /* a datagram that cannot be classified is not taken */ }
+    });
+    const bound = await new Promise((ok) => {
+      const onError = () => ok(false);
+      socket.once('error', onError);
+      socket.bind({ port: 0 }, () => { socket.removeListener('error', onError); ok(true); });
+    });
+    const t0 = performance.now();
+    const end = Math.min(t0 + UNICAST_LISTEN_MS, deadline ?? Infinity);
+    const msg = unicastRequest(address);
+    for (let i = 0; bound && i < UNICAST_SENDS && !ended && performance.now() < end; i++) {
+      if (i > 0) {
+        await waitUntil(Math.min(performance.now() + UNICAST_GAP_MS, end));
+        if (ended || performance.now() >= end) break;
+      }
+      const err = await new Promise((ok) => {
+        try { socket.send(msg, port, address, (e) => ok(e ?? null)); } catch (e) { ok(e); }
+      });
+      if (err) { fail(err); break; }
+      rec.sent += 1;
+    }
+    if (rec.sent > 0 && !ended) await waitUntil(end);
+  } catch (e) {
+    fail(e);
+  } finally {
+    if (socket) await new Promise((ok) => { try { socket.close(() => ok()); } catch { ok(); } });
+  }
+  const devices = [...taken.values()];
+  rec.usnBases = new Set(devices.map((d) => String(d.headers.USN).split('::')[0])).size;
+  return { record: rec, devices };
+}
+
+/** Whether, where and how the unicast search runs for this host; it never throws. */
+function unicastLeg(address, opts, deadline, testKey) {
+  if (!ipv4Unicast(address)) return unicastNotAttempted(UNICAST_NOT_IPV4);
+  let port = UNICAST_PORT;
+  if (testKey) {
+    if (opts?.[UNICAST_TEST_PORT_KEY] === undefined) return unicastNotAttempted(UNICAST_NO_TEST_PORT);
+    port = opts[UNICAST_TEST_PORT_KEY];
+  }
+  if (deadline !== null && performance.now() >= deadline) return unicastNotAttempted(UNICAST_NO_BUDGET);
+  return unicastSearch(address, port, deadline);
+}
+
+/** A unicast-only device's description, from 028's OWN fetch, parsed as the library parses its own (upnp-utils-dd.js
+ *  :174): so the row is the row the library's description would have built, whichever path heard the device. */
+async function parseDescription(xml) {
+  try { return await xml2js.parseStringPromise(xml, { explicitRoot: false, explicitArray: false }); } catch { return null; }
+}
+
 async function runWithUpnp(targetHost, timeoutMs, opts, deadline = null) {
   let upnp;
+  let testKey = false;
   if (process.env.UPNP_TEST_FAKE && globalThis.__upnpFakeFactory) {
     upnp = globalThis.__upnpFakeFactory();
+    testKey = true;
   } else {
     const { default: upnpModule } = await import('node-upnp-utils');
     upnp = guardReceivePacket(upnpModule);
@@ -523,6 +664,10 @@ async function runWithUpnp(targetHost, timeoutMs, opts, deadline = null) {
   const sharedResult = await record.promise;   // never rejects: a failed search is recorded in it by name
   // D4: the sharing facts, in details only. The starter's `shared` is final here: no run joins a settled discovery.
   const discovery = { shared: joinedAfterMs > 0 || record.joined, startedAt: sharedResult.startedAt, joinedAfterMs };
+  // G96: this host's unicast search, after its share of the discovery (the measured order: multicast, then unicast). Its
+  // devices join THIS host's list only, after the shared searches' devices, so a device both heard keeps its multicast form.
+  const unicast = await unicastLeg(targetHost, opts, deadline, testKey);
+  let multicastHeardTarget = false;
 
   const allDevices = [];
   const notRead = [];
@@ -544,7 +689,8 @@ async function runWithUpnp(targetHost, timeoutMs, opts, deadline = null) {
           codes: [...new Set(thrown.map((e) => safeCode(e?.code)))].sort()
         }
       : null;
-    return { rows, failedRows, matched, notRead, incomplete, dropped: sharedResult.dropped, refused: sharedResult.refused, discovery };
+    return { rows, failedRows, matched, notRead, incomplete, dropped: sharedResult.dropped, refused: sharedResult.refused, discovery,
+      unicast: unicast.record, multicastHeardTarget };
   };
 
   try {
@@ -560,6 +706,11 @@ async function runWithUpnp(targetHost, timeoutMs, opts, deadline = null) {
         allDevices.push(...s.devices);
       }
     }
+    // VERDICT-v509 C6: whether the multicast searches heard the target at all. Unicast answered and multicast silent is
+    // in-run evidence that a multicast-only responder may be missing; details only, never a row sentence.
+    multicastHeardTarget = allDevices.some((d) => ipMatches(targetHost, d?.address));
+    const multicastSignatures = new Set(allDevices.map(deviceSignature));
+    allDevices.push(...unicast.devices);
 
     // Deduplicate devices
     const uniqueDevices = deduplicateDevices(allDevices);
@@ -612,8 +763,13 @@ async function runWithUpnp(targetHost, timeoutMs, opts, deadline = null) {
           if (!notRead.some((e) => sameEntry(e, entry))) notRead.push(entry);
         } else if (d) deviceXml = d.text;
 
-        // Extract detailed device information
-        const deviceInfo = extractDeviceInfo(device, deviceXml);
+        // Extract detailed device information. A device only the unicast search heard has no library description; it
+        // takes its description from 028's own fetch, parsed as the library parses its own (C7: the row does not depend
+        // on which path heard the device).
+        const described = deviceXml && !device.description && !multicastSignatures.has(deviceSignature(device))
+          ? { ...device, description: await parseDescription(deviceXml) }
+          : device;
+        const deviceInfo = extractDeviceInfo(described, deviceXml);
 
         // Build comprehensive info string
         const infoParts = [];
@@ -756,7 +912,8 @@ export default {
       };
     }
 
-    const { rows, failedRows = [], matched, notRead = [], dropped, refused = 0, incomplete = null, discovery } = await runWithUpnp(address, timeoutMs, opts, deadline);
+    const { rows, failedRows = [], matched, notRead = [], dropped, refused = 0, incomplete = null, discovery, unicast, multicastHeardTarget } =
+      await runWithUpnp(address, timeoutMs, opts, deadline);
     if (refused > 0) {
       console.warn(`[upnp-scanner] ${refused} ssdp:alive announcement(s) named a description URL on a host other than the announcing device and were dropped before the UPnP library could fetch it`);
     }
@@ -768,16 +925,18 @@ export default {
 
     // The no-device row only when no search target threw, the loop finished and every device row was built (G89, EE
     // RULINGS-v498 5). An incomplete run writes the not-measured row instead — after the rows when there are any.
+    // G96 (VERDICT-v509 P6, C3): the row speaks of the TARGET ADDRESS — other hosts on the segment may well have answered —
+    // and says which searches were SENT, so it never names a unicast search that did not leave. Counts stay in details.
     if (!incomplete && rows.length === 0) {
       data.push({
         probe_protocol: "upnp",
         probe_port: 1900,
-        probe_info: "No UPnP/SSDP devices relevant to target IP discovered within timeout window",
+        probe_info: unicast?.sent > 0 ? NO_DEVICE_INFO_UNICAST : NO_DEVICE_INFO_MULTICAST_ONLY,
         response_banner: JSON.stringify({
           searchTargets: SEARCH_TARGETS,
           timeout: timeoutMs,
           waitPerTargetSec: perTargetWaitSec(timeoutMs),
-          reason: "No responses received"
+          reason: NO_DEVICE_REASON
         })
       });
     } else {
@@ -851,7 +1010,10 @@ export default {
       // `incomplete` (fixed vocabulary) only on an incomplete run. `discovery` (G91 D4) on every run that started or joined
       // a discovery: { shared, startedAt (the discovery's own start), joinedAfterMs }. joinedAfterMs is 0 for the starter;
       // for a joiner it is a CEILING in whole milliseconds on the monotonic clock from the discovery's start, at least 1.
-      details: { notRead, ...(incomplete ? { incomplete } : {}), discovery },
+      // `unicast` and `multicastHeardTarget` (G96, VERDICT-v509 P5) on the same runs: the unicast search's record
+      // { attempted, reason (why not attempted, a fixed text), sent, answered (datagrams from the target), usnBases,
+      // ignored (datagrams from any other address), error (a code) }, and whether the multicast searches heard the target.
+      details: { notRead, ...(incomplete ? { incomplete } : {}), discovery, unicast, multicastHeardTarget },
       ...(notRead.length > 0 ? { findings: { coverage: [upnpCoverageGap(notRead)] } } : {})
     };
   }

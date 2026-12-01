@@ -746,6 +746,15 @@ const NET_IMPORTERS = {
     tokens: { lookup: 0, agent: 0, createConnection: 0, Agent: 0, globalAgent: 0, keepAlive: 0 }, dgram: { createSocket: 1, send: 1 }, why: 'portmapper queries to the target over UDP and TCP' },
   'plugins/tls_scanner.mjs': { modules: ['tls'], agent: RAW_SOCKET, lookup: RESOLVES, createConnection: 'absent',
     tokens: { lookup: 0, agent: 1, createConnection: 0, Agent: 0, globalAgent: 0, keepAlive: 0 }, why: 'tls.connect (or its test seam\'s connect) for protocol and cipher probes; its one `agent` token is prose' },
+  // G96 (EE VERDICT-v509 P4): 028's multicast discovery runs inside node-upnp-utils (a package, outside this census); the
+  // unicast search is 028's own socket. It speaks SSDP — HTTP/1.1 over UDP — so it is a hand-written HTTP/1.1 request line
+  // too (HAND_WRITTEN_HTTP below), not on the waist: the waist is TCP. It sends to the pinned ADDRESS only, never a name.
+  'plugins/upnp_scanner.mjs': { modules: ['dgram', 'net'], agent: RAW_SOCKET,
+    lookup: 'absent — the unicast search is sent to the pinned IPv4 address (net.isIPv4 gates it), an address: nothing resolves',
+    createConnection: 'absent',
+    tokens: { lookup: 0, agent: 1, createConnection: 0, Agent: 0, globalAgent: 0, keepAlive: 0 }, dgram: { createSocket: 1, send: 1 },
+    witness: [[NET_BEYOND_ISIP, 0]],
+    why: 'the unicast SSDP search of the target (G96): one M-SEARCH * HTTP/1.1 datagram, three times, from an ephemeral udp4 socket, an answer taken only from the pinned address; a scanned-host reader not on the waist; net only for isIP (isIPv4); its one `agent` token is the description request\'s user-agent header' },
   'plugins/wsd_scanner.mjs': { modules: ['dgram'], agent: RAW_SOCKET,
     lookup: 'absent — it sends to the WS-Discovery multicast group 239.255.255.250, an address: nothing resolves', createConnection: 'absent',
     tokens: { lookup: 0, agent: 0, createConnection: 0, Agent: 0, globalAgent: 0, keepAlive: 0 }, dgram: { createSocket: 1, send: 1 }, why: 'WS-Discovery multicast on the local link' },
@@ -870,6 +879,7 @@ test('(w1-e) the shipped walk reads package.json `files` RECURSIVELY, files and 
 const RAW_HTTP_LINE = /HTTP\/1\.[01]/;
 const HAND_WRITTEN_HTTP = {
   'plugins/mdns_scanner.mjs': 'probeTr069 — GET / HTTP/1.1 to port 7547 over net.createConnection; a scanned-host HTTP reader NOT on the waist (G-22)',
+  'plugins/upnp_scanner.mjs': 'the unicast SSDP search (G96) — M-SEARCH * HTTP/1.1 over udp4 to the pinned address; it reads the answering datagrams (an answer only from that address), NOT on the waist',
 };
 test('(w1-h) the shipped files that write an HTTP/1.x request line by hand are DECLARED, by equality — v387 G-22', () => {
   // FOURTH QUADRANT FIRST — what the line test reads, and what it does not.

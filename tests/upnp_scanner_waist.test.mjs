@@ -200,7 +200,7 @@ test('(U2, fourth quadrant first) a 2xx XML reply is read into the banner: no no
     assert.equal(banner.descriptionRefused, undefined);
     assert.equal(banner.descriptionNotRead, undefined);
     assert.ok(!/description (refused|not read)/.test(row.probe_info), row.probe_info);
-    assert.deepEqual(dropSoloDiscovery(r, t0, t1).details, { notRead: [] });
+    assert.deepEqual(dropSoloDiscovery(r, t0, t1, { heard: true }).details, { notRead: [] });   // G96: the library listed the target
     assert.equal(Object.hasOwn(r, 'findings'), false, 'no findings key when nothing was left unread');
     assert.equal(L.seen.length, 1);
     const q = L.seen[0];
@@ -269,7 +269,7 @@ test('(gap) a gzip-coded 2xx is not read: ONE gap row at port 1900, the entry na
     const { r } = await run028([dev('127.0.0.1', `http://127.0.0.1:${L.port}/desc.xml`)], route(L.port));
     const t1 = Date.now();
     const entry = { address: '127.0.0.1', port: L.port, path: 'device-description', method: 'GET', reason: 'encoded-body', encoding: ['gzip'] };
-    assert.deepEqual(dropSoloDiscovery(r, t0, t1).details, { notRead: [entry] });
+    assert.deepEqual(dropSoloDiscovery(r, t0, t1, { heard: true }).details, { notRead: [entry] });   // G96: the library listed the target
     assert.deepEqual(r.findings, { coverage: [{ severity: 'info', check: 'upnp_description_not_read', title: GAP_TITLE, detail: GAP_DETAIL,
       port: 1900, details: { evidenceGap: true, gapOnly: true, notRead: [entry] } }] });
     const { row, banner } = oneRow(r);

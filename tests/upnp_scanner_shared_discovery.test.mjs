@@ -29,7 +29,8 @@ after(() => {
 const TARGETS = ['ssdp:all', 'upnp:rootdevice', 'urn:schemas-upnp-org:device:MediaRenderer:1', 'urn:schemas-upnp-org:device:MediaServer:1',
   'urn:schemas-upnp-org:service:ContentDirectory:1', 'urn:schemas-upnp-org:service:ConnectionManager:1', 'urn:schemas-wifialliance-org:device:WFADevice:1'];
 const NOT_MEASURED_INFO = 'UPnP/SSDP discovery did not complete: not measured, never a reading of no devices';
-const NO_DEVICE_INFO = 'No UPnP/SSDP devices relevant to target IP discovered within timeout window';
+const NO_DEVICE_INFO_PRE_G96 = 'No UPnP/SSDP devices relevant to target IP discovered within timeout window';
+const NO_DEVICE_INFO = 'No UPnP/SSDP answer from the target address within the window (multicast search of the segment; no unicast search was sent); a device that is present can go unheard';
 const errorText = ({ targets = [], rows = 0, loop = false, classes, codes = ['EOTHER'] }) =>
   `UPnP/SSDP discovery did not complete (search targets failed: ${targets.length ? targets.join(', ') : 'none'}; ` +
   `device rows not built: ${rows}; device loop failed: ${loop ? 'yes' : 'no'}; ${classes.join(', ')}; ${codes.join(', ')})`;
@@ -37,6 +38,17 @@ const errorText = ({ targets = [], rows = 0, loop = false, classes, codes = ['EO
 // S0's two captures, taken on CE 2c18f27 BEFORE any G91 edit and sealed: EE Z/v404/s0 (s0-capture.mjs, s0.out; SHA256SUMS
 // bfa85469…80b0). Fake library, run() at 127.0.0.1, timeoutMs 200. The no-device one equals G89's NO_DEVICE_RESULT_CC2C3E3.
 const NO_DEVICE_RESULT_2C18F27 = "{\"up\":false,\"program\":\"UPnP/SSDP\",\"version\":\"1.1-Enhanced\",\"os\":null,\"osVersion\":null,\"type\":\"upnp\",\"deviceCount\":0,\"searchTargets\":[\"ssdp:all\",\"upnp:rootdevice\",\"urn:schemas-upnp-org:device:MediaRenderer:1\",\"urn:schemas-upnp-org:device:MediaServer:1\",\"urn:schemas-upnp-org:service:ContentDirectory:1\",\"urn:schemas-upnp-org:service:ConnectionManager:1\",\"urn:schemas-wifialliance-org:device:WFADevice:1\"],\"waitPerTargetSec\":1,\"upnpLibraryErrors\":0,\"upnpLibraryErrorsByName\":{},\"upnpRefusedAnnouncements\":0,\"data\":[{\"probe_protocol\":\"upnp\",\"probe_port\":1900,\"probe_info\":\"No UPnP/SSDP devices relevant to target IP discovered within timeout window\",\"response_banner\":\"{\\\"searchTargets\\\":[\\\"ssdp:all\\\",\\\"upnp:rootdevice\\\",\\\"urn:schemas-upnp-org:device:MediaRenderer:1\\\",\\\"urn:schemas-upnp-org:device:MediaServer:1\\\",\\\"urn:schemas-upnp-org:service:ContentDirectory:1\\\",\\\"urn:schemas-upnp-org:service:ConnectionManager:1\\\",\\\"urn:schemas-wifialliance-org:device:WFADevice:1\\\"],\\\"timeout\\\":200,\\\"waitPerTargetSec\\\":1,\\\"reason\\\":\\\"No responses received\\\"}\"}],\"details\":{\"notRead\":[]}}";
+
+// G96 (EE VERDICT-v509 P6): the no-device row MOVED, deliberately. Its sentence speaks of the TARGET ADDRESS and says which
+// searches were sent (sentence two here: the test library without the unicast seam sends none), and the banner's reason is
+// the constant 'No answer from the target address'. Two substitutions, each found exactly once in the capture; nothing
+// else in it moves. details.unicast and details.multicastHeardTarget are asserted and dropped by dropSoloDiscovery.
+const NO_DEVICE_REASON = 'No answer from the target address';
+const g96Moved = (capture) => {
+  for (const old of [NO_DEVICE_INFO_PRE_G96, 'No responses received']) assert.equal(capture.split(old).length, 2, `once: ${old}`);
+  return capture.replace(NO_DEVICE_INFO_PRE_G96, NO_DEVICE_INFO).replace('No responses received', NO_DEVICE_REASON);
+};
+const NO_DEVICE_RESULT_G96 = g96Moved(NO_DEVICE_RESULT_2C18F27);
 const BENIGN_RESULT_2C18F27 = "{\"up\":true,\"program\":\"UPnP/SSDP\",\"version\":\"1.1-Enhanced\",\"os\":\"Linux\",\"osVersion\":\"5.10\",\"type\":\"upnp\",\"deviceCount\":1,\"searchTargets\":[\"ssdp:all\",\"upnp:rootdevice\",\"urn:schemas-upnp-org:device:MediaRenderer:1\",\"urn:schemas-upnp-org:device:MediaServer:1\",\"urn:schemas-upnp-org:service:ContentDirectory:1\",\"urn:schemas-upnp-org:service:ConnectionManager:1\",\"urn:schemas-wifialliance-org:device:WFADevice:1\"],\"waitPerTargetSec\":1,\"upnpLibraryErrors\":0,\"upnpLibraryErrorsByName\":{},\"upnpRefusedAnnouncements\":0,\"data\":[{\"probe_protocol\":\"upnp\",\"probe_port\":1900,\"probe_info\":\"Host 127.0.0.1 confirmed via UPnP/SSDP - 1 device(s) found: upnp:rootdevice\",\"response_banner\":\"{\\\"summary\\\":true,\\\"matchedDevices\\\":1,\\\"deviceTypes\\\":[\\\"upnp:rootdevice\\\"],\\\"discoveredAt\\\":\\\"2026-12-01T04:56:40.378Z\\\"}\"},{\"probe_protocol\":\"upnp\",\"probe_port\":1900,\"probe_info\":\"Matched host — type=upnp:rootdevice name=\\\"Bench\\\" manufacturer=\\\"Acme\\\" os=\\\"Linux 5.10\\\" maxAge=600s address=127.0.0.1\",\"response_banner\":\"{\\\"address\\\":\\\"127.0.0.1\\\",\\\"headers\\\":{\\\"USN\\\":\\\"uuid:g91-s0::upnp:rootdevice\\\",\\\"SERVER\\\":\\\"Linux/5.10 UPnP/1.0 G91/1.0\\\",\\\"ST\\\":\\\"upnp:rootdevice\\\",\\\"LOCATION\\\":\\\"\\\",\\\"CACHE-CONTROL\\\":\\\"max-age=600\\\"},\\\"ssdpAnalysis\\\":{\\\"timestamp\\\":\\\"2026-12-01T04:56:40.378Z\\\",\\\"sourceIP\\\":\\\"127.0.0.1\\\",\\\"sourcePort\\\":1900,\\\"searchTarget\\\":\\\"upnp:rootdevice\\\",\\\"uniqueServiceName\\\":\\\"uuid:g91-s0::upnp:rootdevice\\\",\\\"server\\\":\\\"Linux/5.10 UPnP/1.0 G91/1.0\\\",\\\"location\\\":\\\"\\\",\\\"cacheControl\\\":\\\"max-age=600\\\",\\\"maxAge\\\":600},\\\"deviceInfo\\\":{\\\"friendlyName\\\":\\\"Bench\\\",\\\"manufacturer\\\":\\\"Acme\\\",\\\"manufacturerURL\\\":null,\\\"modelName\\\":null,\\\"modelNumber\\\":null,\\\"modelDescription\\\":null,\\\"serialNumber\\\":null,\\\"UDN\\\":null,\\\"deviceType\\\":null,\\\"services\\\":[]},\\\"descriptionXML\\\":null,\\\"xmlTruncated\\\":null}\",\"os\":\"Linux\",\"osVersion\":\"5.10\",\"ssdpHeaders\":{\"timestamp\":\"2026-12-01T04:56:40.378Z\",\"sourceIP\":\"127.0.0.1\",\"sourcePort\":1900,\"searchTarget\":\"upnp:rootdevice\",\"uniqueServiceName\":\"uuid:g91-s0::upnp:rootdevice\",\"server\":\"Linux/5.10 UPnP/1.0 G91/1.0\",\"location\":\"\",\"cacheControl\":\"max-age=600\",\"maxAge\":600},\"deviceDetails\":{\"friendlyName\":\"Bench\",\"manufacturer\":\"Acme\",\"manufacturerURL\":null,\"modelName\":null,\"modelNumber\":null,\"modelDescription\":null,\"serialNumber\":null,\"UDN\":null,\"deviceType\":null,\"services\":[]}}],\"details\":{\"notRead\":[]}}";
 
 // THE THREE ROW-BUILD-TIME PATHS (RULINGS-v504 6), declared once and replaced by PATH, never by pattern: a built device
@@ -68,7 +80,7 @@ function normaliseRows(data) {
 const normalise = (result) => ({ ...result, data: normaliseRows(result.data) });
 
 /** Asserts details.discovery (D4: three fields, nothing else) and returns the result without that one key. */
-function takeDiscovery(r, { shared, joined, t0, t1 }) {
+function takeDiscovery(r, { shared, joined, t0, t1, heard }) {
   const d = r?.details?.discovery;
   assert.ok(d, 'details.discovery is present');
   assert.deepEqual(Object.keys(d).sort(), ['joinedAfterMs', 'shared', 'startedAt'], 'three fields only');
@@ -77,8 +89,15 @@ function takeDiscovery(r, { shared, joined, t0, t1 }) {
   if (t0 !== undefined) assert.ok(Date.parse(d.startedAt) >= t0 && Date.parse(d.startedAt) <= t1, 'startedAt inside the call');
   if (joined) assert.ok(Number.isInteger(d.joinedAfterMs) && d.joinedAfterMs > 0, `a joiner's joinedAfterMs > 0 (${d.joinedAfterMs})`);
   else assert.equal(d.joinedAfterMs, 0, 'the starter\'s joinedAfterMs is 0');
+  // G96 (VERDICT-v509 P5): every caller runs under the test library without the unicast seam, so the unicast search is not
+  // attempted; multicastHeardTarget is the caller's declared `heard` when given, else asserted boolean. Both are dropped.
+  assert.deepEqual(r.details.unicast, { attempted: false, reason: 'test library without a unicast port', sent: 0, answered: 0, usnBases: 0, ignored: 0, error: null });
+  if (heard !== undefined) assert.equal(r.details.multicastHeardTarget, heard, `multicastHeardTarget ${heard}`);
+  else assert.equal(typeof r.details.multicastHeardTarget, 'boolean');
   const c = structuredClone(r);
   delete c.details.discovery;
+  delete c.details.unicast;
+  delete c.details.multicastHeardTarget;
   return c;
 }
 
@@ -131,13 +150,13 @@ const quiet = async (fn) => { const o = console.log; console.log = () => {}; try
 
 // ── S0, the fourth quadrant: a solo run is the 2c18f27 result plus details.discovery, nothing else ─────────────────────
 test('(S0) a solo run equals the 2c18f27 capture except details.discovery {shared:false, startedAt, joinedAfterMs:0}: no device byte for byte; a benign device under the three declared paths', async () => {
-  for (const [arm, devices, capture, norm] of [['none', [], NO_DEVICE_RESULT_2C18F27, false], ['benign', [{ address: '127.0.0.1', headers: H('g91-s0'), description: { device: { friendlyName: 'Bench', manufacturer: 'Acme' } } }], BENIGN_RESULT_2C18F27, true]]) {
+  for (const [arm, devices, capture, norm] of [['none', [], NO_DEVICE_RESULT_G96, false], ['benign', [{ address: '127.0.0.1', headers: H('g91-s0'), description: { device: { friendlyName: 'Bench', manufacturer: 'Acme' } } }], BENIGN_RESULT_2C18F27, true]]) {
     const restore = useFake({ discover: async ({ st }) => (st === TARGETS[0] ? devices : []) });
     const t0 = Date.now();
     let r;
     try { r = await upnp.default.run('127.0.0.1', 1900, { timeoutMs: 200 }); } finally { restore(); }
     const t1 = Date.now();
-    const rest = takeDiscovery(r, { shared: false, joined: false, t0, t1 });
+    const rest = takeDiscovery(r, { shared: false, joined: false, t0, t1, heard: arm === 'benign' });
     if (norm) assert.equal(JSON.stringify(normalise(rest)), JSON.stringify(normalise(JSON.parse(capture))), `${arm}: equal under the three paths`);
     else assert.equal(JSON.stringify(rest), capture, `${arm}: byte for byte`);
   }
@@ -241,7 +260,7 @@ test('(S3) a search throws during a shared discovery: EVERY sharer carries `erro
       assert.equal(r.error, errorText({ targets: ['upnp:rootdevice'], classes: ['Error'] }));
       assert.deepEqual(r.details.incomplete.searchTargetsFailed, ['upnp:rootdevice']);
       assert.ok(has(r, NOT_MEASURED_INFO));
-      assert.ok(!has(r, NO_DEVICE_INFO) && !JSON.stringify(r).includes('No responses received'));
+      assert.ok(!has(r, NO_DEVICE_INFO) && !JSON.stringify(r).includes(NO_DEVICE_REASON));
       assert.ok(!JSON.stringify(r).includes('g91-marker-S3'));
     }
     assert.equal(rs.filter((r) => r.details.discovery.joinedAfterMs > 0).length, 2, 'two of the three joined');
