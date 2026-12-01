@@ -5,7 +5,8 @@
 // undeclared dependency), following redirects, checked against nothing — then stored the first 2000
 // characters of the answer in the result banner. The UPnP library itself also fetched the LOCATION of any
 // ssdp:alive NOTIFY it heard, with no host check at all. Now: a description is fetched only from the
-// answering device's own address (http or https), with global fetch and `redirect: 'manual'`; and a
+// answering device's own address (http or https) — since EE Z-1 item 5 through utils/target_http.mjs, which never follows
+// a redirect (tests/upnp_scanner_waist.test.mjs) — and a
 // NOTIFY whose LOCATION names a host other than its sender is dropped — and counted — before the library
 // can fetch it. The library's M-SEARCH-answer path already checks the host and is left as it is.
 //
@@ -122,6 +123,27 @@ test('(fourth quadrant) a NOTIFY whose LOCATION names its own sender passes thro
   assert.equal(E.hits.length, 1);
   assert.equal(added.length, 1);
   assert.equal((plugin.refusedAnnouncements?.(upnp) ?? 0) - before, 0);
+});
+
+// EE RULINGS-v495 2: the announcement guard decides on the HOST alone (descriptionHostAllowed). A same-host LOCATION that
+// carries credentials is a shape 028's OWN request refuses (descriptionUrlAllowed), but the guard lets it through and the
+// library fetches it itself (G-20). Fourth quadrant first; the mutant is the guard pointed at descriptionUrlAllowed.
+test('(fourth quadrant, RULINGS-v495 2b) a NOTIFY whose LOCATION names its own sender WITH credentials is NOT refused — the library fetches it, nothing is counted', async (t) => {
+  const E = await server(t);
+  const before = plugin.refusedAnnouncements(upnp);
+  const added = await receiveNotify(t, 'uuid:self-cred::upnp:rootdevice', `http://u:p@127.0.0.1:${E.port}/desc.xml`);
+  assert.equal(plugin.refusedAnnouncements(upnp) - before, 0, 'not refused');
+  assert.equal(E.hits.length, 1, 'the library fetched it (G-20)');
+  assert.equal(added.length, 1);
+});
+
+test('(RULINGS-v495 2b) a NOTIFY whose credentialed LOCATION names ANOTHER host is still refused and counted', async (t) => {
+  const F = await server(t);
+  const before = plugin.refusedAnnouncements(upnp);
+  const added = await receiveNotify(t, 'uuid:other-cred::upnp:rootdevice', `http://u:p@127.0.0.1:${F.port}/desc.xml`, { address: '127.0.0.2', port: 1900 });
+  assert.equal(F.hits.length, 0);
+  assert.equal(added.length, 0);
+  assert.equal(plugin.refusedAnnouncements(upnp) - before, 1);
 });
 
 test('a NOTIFY whose LOCATION names ANOTHER host is dropped before the library fetches it, and counted', async (t) => {

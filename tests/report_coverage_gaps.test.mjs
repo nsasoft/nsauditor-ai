@@ -55,6 +55,7 @@ const { default: p050 } = await import('../plugins/050_tribe_health.mjs');
 await serveTable(answer);
 const { default: p060 } = await import('../plugins/060_dns_sec_auditor.mjs');
 const { default: p010 } = await import('../plugins/webapp_detector.mjs');
+const { default: p028 } = await import('../plugins/upnp_scanner.mjs');
 const { installDestinationDouble, closedPort } = await import('./helpers/destination_double.mjs');
 const { countHostFindings } = await import('../utils/report_inputs.mjs');
 const { default: concluder } = await import('../plugins/result_concluder.mjs');
@@ -138,6 +139,28 @@ async function run010cred() {
   assert.ok(sent.length >= 1 && sent.every((h) => h.includes(CRED)), 'positive control: the Location the listener sent carries the canary');
   return r;
 }
+// 028 over the suite's fake UPnP library (one device at 127.0.0.1) whose LOCATION names a listener answering a gzip-coded
+// 200, under the ONE destination double (EE Z-1 item 5): its description request is not read, so 028 writes one gap row.
+async function run028() {
+  const srv = http.createServer((req, res) => { req.resume(); res.writeHead(200, { 'content-encoding': 'gzip', 'content-type': 'text/xml' }); res.end(Buffer.from([0x1f, 0x8b, 0x08, 0x00, 0xde, 0xad, 0xbe, 0xef])); });
+  const port = await listen(srv);
+  const routes = { [`127.0.0.1:${port}`]: port };
+  const prev = { fake: process.env.UPNP_TEST_FAKE, factory: globalThis.__upnpFakeFactory };
+  process.env.UPNP_TEST_FAKE = '1';
+  globalThis.__upnpFakeFactory = () => ({ discover: async () => [{ address: '127.0.0.1', headers: { '$': 'HTTP/1.1 200 OK',
+    'CACHE-CONTROL': 'max-age=600', LOCATION: `http://127.0.0.1:${port}/desc.xml`, SERVER: 'Linux/5.10 UPnP/1.0 Gap/1.0', ST: 'upnp:rootdevice', USN: 'uuid:gap-0001::upnp:rootdevice' } }] });
+  const d = installDestinationDouble({ routes });
+  try {
+    const r = await p028.run('127.0.0.1', 1900, { timeoutMs: 200 });
+    assert.deepEqual(d.asked.map((a) => `${a.host}:${a.port}`), [`127.0.0.1:${port}`], '028 asked for its description port alone');
+    assert.equal(r.findings?.coverage?.length, 1, 'the premise: one 028 gap row');
+    return r;
+  } finally {
+    d.restore(); srv.close(); srv.closeAllConnections?.();
+    if (prev.fake === undefined) delete process.env.UPNP_TEST_FAKE; else process.env.UPNP_TEST_FAKE = prev.fake;
+    globalThis.__upnpFakeFactory = prev.factory;
+  }
+}
 // v394 M2: a gap at MEDIUM, its shape copied from the Gate-2 aws run (plugin 1120, result.findings[], a replication
 // destination whose region could not be read). Names are examples, not the account's. A graded MEDIUM sits beside it.
 const p1120 = { id: '1120', name: 'AWS S3 Lifecycle + Cross-Region Replication Auditor', priority: 100, requirements: {}, runStrategy: 'single' };
@@ -161,13 +184,13 @@ const QUEUE_GAP = { id: 'F-g72-input-gap', category: 'CRYPTO', status: 'UNVERIFI
 /** The same result with its gap rows removed — the paired control, stripped where each source path writes the gap. */
 function strip(id, r) {
   const y = structuredClone(r);
-  if (id === '050' || id === '010') { delete y.findings.coverage; y.details.notRead = []; } else if (id === '060') y.details.notMeasured = [];
+  if (id === '050' || id === '010' || id === '028') { delete y.findings.coverage; y.details.notRead = []; } else if (id === '060') y.details.notMeasured = [];
   else y.findings = y.findings.filter((f) => f?.details?.evidenceGap !== true);
   return y;
 }
 
-const R = { '040': await run040(), '050': await run050(), '060': await run060(), 1120: r1120(), '010': await run010(), '010-cred': await run010cred() };
-const PLUGIN = { '040': p040, '050': p050, '060': p060, 1120: p1120, '010': p010, ...MIXED_PLUGINS };
+const R = { '040': await run040(), '050': await run050(), '060': await run060(), 1120: r1120(), '010': await run010(), '010-cred': await run010cred(), '028': await run028() };
+const PLUGIN = { '040': p040, '050': p050, '060': p060, 1120: p1120, '010': p010, '028': p028, ...MIXED_PLUGINS };
 
 // ── the real writers ──────────────────────────────────────────────────────────────────────────────────────────────────
 const conclusionFiles = (root) => fs.readdirSync(root, { recursive: true }).map(String).filter((f) => f.endsWith('scan_conclusion_raw.json'));
@@ -497,6 +520,45 @@ test('(w-4) C4-R3 010, report --since: the page prints the evidence-gaps limit, 
   assert.equal(severityRows(withGap.html).length, severityRows(noGap.html).length, 'no findings row counts a gap');
 });
 
+// ── C4-R3: 028's gap through the four readers (conclusion file + the concluder's record, md — the m-2 loop —, executive
+// html, report --since). EE RULINGS-v495 4: one gap row per result at port 1900. ───────────────────────────────────────
+test('(u-1) C4-R3 028: the conclusion file carries the gap row, declared; the history count leaves it out; the concluder writes the SAME upnp/1900 record with the gap as without it', async () => {
+  const outRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nsa-c4r3-028-'));
+  const { file } = await realRun(outRoot, '028', R['028']);
+  assert.equal(file.results.find((x) => String(x.id) === '028')?.result?.findings?.coverage?.length, 1, 'the conclusion file carries the gap row');
+  const gaps = shapeHostFindings(HOST, file).filter(isGap);
+  assert.equal(gaps.length, 1); assert.equal(gaps.filter(isDeclared).length, 1, 'declared gap-only by its producer');
+  const unmarked = structuredClone(file);
+  unmarked.results.find((x) => String(x.id) === '028').result.findings.coverage[0].details.evidenceGap = false;
+  assert.equal(countHostFindings(HOST, unmarked), countHostFindings(HOST, file) + 1, 'positive control: without the gap marker the same row is counted');
+  // What the concluder writes for 028 (no adapter: the fallback record, B285) does not read findings: the gap moves nothing.
+  const withGap = (await concluder.run([{ id: '028', name: p028.name, result: R['028'] }])).services.filter((x) => x.port === 1900);
+  const noGap = (await concluder.run([{ id: '028', name: p028.name, result: strip('028', R['028']) }])).services.filter((x) => x.port === 1900);
+  assert.equal(withGap.length, 1, `one upnp/1900 record: ${JSON.stringify(withGap)}`);
+  assert.deepEqual(withGap, noGap, 'the concluder\'s 1900 record is the same with and without the gap');
+  assert.equal(withGap[0].service, 'enhanced', 'the fallback record names the service "enhanced" (B285), as before this commit');
+});
+
+test('(u-3) C4-R3 028: the executive html lists the gap row outside the chart and counts nothing for it', async () => {
+  const g = await executive('028', R['028']); const g0 = await executive('028', strip('028', R['028']));
+  assert.equal(g.gaps.length, 1); assert.equal(g.gaps.filter(isDeclared).length, 1);
+  const rows = gapRows(g.html);
+  assert.equal(rows.length, 1, 'the gap row is listed');
+  assert.equal(cells(rows[0])[3], 'No', 'its "counted in the chart" cell reads No');
+  assert.deepEqual(bars(g.html), bars(g0.html), 'no bar counts it');
+  assert.equal(severityRows(g.html).length, severityRows(g0.html).length, 'no findings row counts it');
+});
+
+test('(u-4) C4-R3 028, report --since: the page prints the evidence-gaps limit, lists the gap there, and counts none', async () => {
+  const withGap = await executive('028', R['028'], { since: strip('028', R['028']) });
+  const noGap = await executive('028', strip('028', R['028']), { since: strip('028', R['028']) });
+  assert.ok(withGap.html.includes(escapeHtml(EVIDENCE_GAPS_RECORDED)), 'the page prints the limit');
+  assert.ok(!noGap.html.includes(escapeHtml(EVIDENCE_GAPS_RECORDED)), 'the control does not');
+  assert.equal(gapRows(withGap.html).length, 1);
+  assert.deepEqual(bars(withGap.html), bars(noGap.html), 'no bar counts a gap');
+  assert.equal(severityRows(withGap.html).length, severityRows(noGap.html).length, 'no findings row counts a gap');
+});
+
 test('(g-7) a declared row beside an undeclared one: the cover lists both, and each sentence names its own count, taken by a filter', async () => {
   const g = await executive('040', R['040'], { queue: [QUEUE_GAP] });
   assert.equal(g.gaps.length, 2); assert.equal(g.gaps.filter(isDeclared).length, 1, 'the premise: one declared (040), one not (the queue)');
@@ -563,7 +625,7 @@ test('(m-1) ABSENT is not EMPTY: an md built without plugin results says coverag
   assert.equal(gapSection(m), null);
 });
 
-for (const id of ['040', '050', '060', '010']) {
+for (const id of ['040', '050', '060', '010', '028']) {
   test(`(m-2) ${id}: the md lists each gap under "Coverage gaps" marked gap only, counts it beside the headline, and the headline does not move`, async () => {
     const m = await md(id, R[id]); const m0 = await md(id, strip(id, R[id]));
     const gaps = shapeHostFindings(HOST, { results: [{ id, name: PLUGIN[id].name, result: R[id] }] }).filter(isGap);

@@ -404,10 +404,12 @@ for (const [label, loc] of [['absolute', `http://${USER}:${PASS}@localhost:1/${P
   });
 }
 
-// 028's DEBUG lines go to stdout. A LOCATION on the answering device itself passes the host check, and fetch() refuses a
-// URL with credentials in an error whose MESSAGE quotes the PARSED URL — `http:\\u:p@…` and `HTTP://u:p@…` come back as
-// `http://u:p@…`, so swapping the bytes the device sent would miss them. DEBUG is read at load: a child process.
-test('028 with UPNP_DEBUG on: no debug line writes the userinfo (fetch()\'s own error message quotes the URL)', async () => {
+// 028's DEBUG lines go to stdout. A LOCATION on the answering device itself passes the host check; under fetch() a URL with
+// credentials was refused in an error whose MESSAGE quoted the PARSED URL — `http:\\u:p@…` and `HTTP://u:p@…` came back as
+// `http://u:p@…`, so swapping the bytes the device sent would have missed them. Since 028 sends through the waist
+// (EE Z-1 item 5, RULINGS-v472 U1) such a LOCATION is refused BEFORE any request, in a debug line of 028's own that writes
+// the shown form. DEBUG is read at load: a child process.
+test('028 with UPNP_DEBUG on: no debug line writes the userinfo (each credentialed LOCATION is refused before a request, in the shown form)', async () => {
   const { spawnSync } = await import('node:child_process');
   const script = `
     const device = (n, loc) => ({ address: '127.0.0.1', headers: { 'CACHE-CONTROL': 'max-age=600', LOCATION: loc,
@@ -422,10 +424,12 @@ test('028 with UPNP_DEBUG on: no debug line writes the userinfo (fetch()\'s own 
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
     env: withNoDotenv({ ...process.env, UPNP_DEBUG: '1', UPNP_TEST_FAKE: '1' }), encoding: 'utf8', timeout: 20000 });
   const out = `${r.stdout}${r.stderr}`;
-  assert.equal(out.split('Failed to fetch device description').length - 1, 3, `positive control — 028 tried all three fetches and logged each failure: ${out.slice(0, 900)}`);
+  // Devices 2-4: on the answering device, carrying credentials — the shape cause, no request. Device 5's LOCATION no parse
+  // with no base can read, so the host check refuses it (VERDICT-v481 C1).
+  assert.equal(out.split('Refused device description URL').length - 1, 4, `positive control — 028 refused all four in a debug line each: ${out.slice(0, 900)}`);
+  assert.equal(out.split(': not an http or https URL without credentials').length - 1, 3, `positive control — devices 2-4 name the shape cause: ${out.slice(0, 900)}`);
+  assert.equal(out.split('Failed to fetch device description').length - 1, 0, 'no request was made, so no request failed');
   assert.ok(out.includes(PATHC), `positive control — the debug lines name the LOCATION's path: ${out.slice(0, 600)}`);
-  // Device 5's LOCATION no parse with no base can read, so 028 refuses it in a debug line of its own (VERDICT-v481 C1).
-  assert.equal(out.split('Refused device description URL').length - 1, 1, `positive control — 028 refused device 5 in a debug line: ${out.slice(0, 900)}`);
   assert.ok(out.includes('Refused device description URL <unreadable location>'), `device 5's refusal writes the fixed text: ${out.split('\n').filter((l) => l.includes('Refused')).join('\n')}`);
   assert.ok(!SECRET(out), `a debug line wrote the userinfo: ${out.split('\n').filter(SECRET).join('\n')}`);
 });

@@ -8,6 +8,7 @@ import upnp from 'node-upnp-utils';
 import { isPrivateLike, canonicalIp } from '../utils/net_validation.mjs';
 import { targetAddressFor, notLocalReason } from '../utils/scan_pin.mjs';
 import { redactLocation } from '../utils/cookie_redaction.mjs';
+import { requestTarget, safeCode } from '../utils/target_http.mjs';
 
 const DEBUG = /^(1|true|yes|on)$/i.test(String(process.env.DEBUG_MODE || process.env.UPNP_DEBUG || ""));
 function dlog(...a) { if (DEBUG) console.log("[upnp-scanner]", ...a); }
@@ -102,7 +103,9 @@ function refuseAnnouncement(upnp, buffer, rinfo) {
   try { headers = upnp._parseSdpResponseHeader(text); } catch { return /^NOTIFY/.test(text); }
   if (!headers || !headers.USN || !/^NOTIFY/.test(String(headers['$']))) return false;
   const loc = headers.LOCATION;
-  return loc !== undefined && !descriptionUrlAllowed(loc, rinfo?.address);
+  // The HOST-ONLY predicate (EE RULINGS-v495 2): what the library fetches is decided on the host alone, so a same-host
+  // announcement whose LOCATION carries credentials still passes here, and the library fetches it itself (G-20).
+  return loc !== undefined && !descriptionHostAllowed(loc, rinfo?.address);
 }
 
 /** Library errors caught so far on this instance, by error name. */
@@ -114,22 +117,45 @@ export function refusedAnnouncements(upnp) {
   return upnp?.[REFUSED] ?? 0;
 }
 
+/** The answering address in the form descriptionHostAllowed compares: canonical, an IPv4-mapped address dotted. */
+function canonicalAnswering(answeringAddress) {
+  const from = canonicalIp(answeringAddress);
+  return from ? from.replace(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i, '$1') : null;
+}
+
 /**
- * Whether a description URL a UPnP device advertised may be fetched: http or https, on the address of the
- * device that answered — never another host, a name, or another scheme. The device chooses this URL, not the
- * operator, so a LOCATION aimed at loopback, cloud metadata or a third host is not followed (1.3.0 lane 2, R2).
+ * Whether a description URL a UPnP device advertised names the device that answered: http or https, on the address of
+ * the device that answered — never another host, a name, or another scheme. The device chooses this URL, not the
+ * operator, so a LOCATION aimed at loopback, cloud metadata or a third host is not followed (1.3.0 lane 2, R2). This is
+ * the HOST-ONLY check; the announcement guard uses it as it is (EE RULINGS-v495 2).
  * @param {string} location the advertised LOCATION
  * @param {string} answeringAddress the source address of the SSDP answer
  */
-export function descriptionUrlAllowed(location, answeringAddress) {
+export function descriptionHostAllowed(location, answeringAddress) {
   let url;
   try { url = new URL(String(location ?? '')); } catch { return false; }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
   const host = canonicalIp(url.hostname);
-  let from = canonicalIp(answeringAddress);
+  const from = canonicalAnswering(answeringAddress);
   if (!host || !from) return false;
-  from = from.replace(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i, '$1');
   return host.toLowerCase() === from.toLowerCase();
+}
+
+/**
+ * Whether 028 may request a description URL: descriptionHostAllowed, AND none of the shapes the waist's own check throws
+ * on (EE RULINGS-v472 U1). The URL is the DEVICE's text, so a TypeError from requestTarget would let one device end the
+ * run; each such shape is refused here, before the waist. tests/upnp_scanner_waist.test.mjs derives the list by feeding
+ * each shape to both: a scheme other than http or https, an unparsable URL (a port out of range among them), and a URL
+ * carrying credentials. Of those, descriptionHostAllowed admits only the last.
+ */
+export function descriptionUrlAllowed(location, answeringAddress) {
+  return descriptionHostAllowed(location, answeringAddress) && !urlShapeRefused(location);
+}
+function urlShapeRefused(location) {
+  let url;
+  try { url = new URL(String(location ?? '')); } catch { return true; }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return true;
+  return Boolean(url.username || url.password);
 }
 const droppedSince = (upnp, before) => {
   const now = droppedResponses(upnp); const out = {};
@@ -252,46 +278,88 @@ function extractDeviceInfo(device, deviceXml) {
   return info;
 }
 
-// The description is fetched only from the answering device's own address, with the platform fetch and
-// `redirect: 'manual'` — a device that answers with a redirect is not followed elsewhere. (It used
-// node-fetch, which CE never declared, following up to 20 redirects to any host.)
+// 028'S OWN DESCRIPTION REQUEST (EE Z-1 item 5, C-4; RULINGS-v472 U1-U3, RULINGS-v495). It is made only to the
+// answering device's own address (descriptionUrlAllowed), through the target HTTP waist (utils/target_http.mjs):
+// node:http/https, one request on its own connection, a redirect returned and never followed, `accept-encoding:
+// identity` with no reply decoded, a 1 MiB body cap, and ONE deadline of DESCRIPTION_TIMEOUT_MS for the connect, the
+// headers and the body. (Under the platform fetch it replaced, the timer was cleared when the headers arrived, so a body
+// that stalled was waited on until the device closed the connection.) What this request reads is the description XML 028
+// keeps in its banner. The device's friendlyName, manufacturer and model come from node-upnp-utils' OWN description
+// fetch, which is NOT on the waist (G-20): the library fetches the LOCATION of an M-SEARCH answer whose host is the
+// sender, and of every ssdp:alive announcement the guard above lets through.
+//
+// THE OUTCOMES. null: no LOCATION, a non-2xx reply, a failed connection, or no headers within the deadline — never a
+// gap. DESCRIPTION_REFUSED / DESCRIPTION_SHAPE_REFUSED: no request was made (the LOCATION is on another host; or it is a
+// shape the waist refuses). { text }: a 2xx read. { notRead }: a 2xx whose body was not read, the waist's reason —
+// a coverage gap. A TypeError from the waist after the check above is 028's own and is not caught here.
 export const DESCRIPTION_REFUSED = Symbol('description refused');
-async function fetchDeviceDescription(location, answeringAddress, timeout = 5000) {
+export const DESCRIPTION_SHAPE_REFUSED = Symbol('description refused: URL shape');
+const DESCRIPTION_TIMEOUT_MS = 3000;
+const DESCRIPTION_HEADERS = Object.freeze({ 'user-agent': 'UPnP-Scanner/1.0' });
+async function fetchDeviceDescription(location, answeringAddress) {
   if (!location) return null;
-  if (!descriptionUrlAllowed(location, answeringAddress)) {
+  if (!descriptionHostAllowed(location, answeringAddress)) {
     dlog(`Refused device description URL ${shownLocation(location)}: not on the answering device ${answeringAddress}`);
     return DESCRIPTION_REFUSED;
   }
+  if (!descriptionUrlAllowed(location, answeringAddress)) {
+    dlog(`Refused device description URL ${shownLocation(location)}: not an http or https URL without credentials`);
+    return DESCRIPTION_SHAPE_REFUSED;
+  }
 
+  let res;
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeout);
-
-    const response = await fetch(location, {
-      signal: controller.signal,
-      redirect: 'manual',
-      headers: {
-        'User-Agent': 'UPnP-Scanner/1.0'
-      }
-    });
-
-    clearTimeout(timeoutId);
-
-    if (response.ok) {
-      return await response.text();
-    } else {
-      dlog(`HTTP ${response.status} when fetching ${shownLocation(location)}`);
-      return null;
-    }
+    res = await requestTarget(location, { method: 'GET', headers: { ...DESCRIPTION_HEADERS }, timeoutMs: DESCRIPTION_TIMEOUT_MS });
   } catch (e) {
-    if (e.name === 'AbortError') {
-      dlog("Fetch timeout for device description:", shownLocation(location));
-    } else {
-      // fetch() quotes the URL in its own message (a URL with credentials is refused that way): the shown form replaces it.
-      dlog("Failed to fetch device description:", String(e?.message || e).split(location).join(shownLocation(location)));
-    }
+    if (e instanceof TypeError) throw e;
+    // A code or a fixed text, never an error's message (item 4's rule).
+    dlog(e?.name === 'AbortError' ? 'Device description request timed out' : `Device description request failed (${safeCode(e?.code)})`);
     return null;
   }
+  if (res.status < 200 || res.status > 299) {
+    dlog(`HTTP ${res.status} when fetching ${shownLocation(location)}`);
+    return null;
+  }
+  if (res.notRead) {
+    dlog(`Device description reply not read (${res.notRead.reason})`);
+    return { notRead: res.notRead };
+  }
+  return { text: res.text };
+}
+
+// The not-read entry (RULINGS-v472 U2, A6; RULINGS-v495 1, 4b): the device by its answering address in the form
+// descriptionHostAllowed compared (never the LOCATION's host text), the description's port as an integer (80 or 443 when
+// the LOCATION names none), a CONSTANT path label, the method, the waist's reason and its mapped coding tokens.
+function notReadEntry(answeringAddress, location, notRead) {
+  const url = new URL(String(location));
+  return {
+    address: canonicalAnswering(answeringAddress),
+    port: url.port ? Number(url.port) : (url.protocol === 'https:' ? 443 : 80),
+    path: 'device-description',
+    method: 'GET',
+    reason: notRead.reason,
+    ...(Array.isArray(notRead.encoding) ? { encoding: [...notRead.encoding] } : {}),
+  };
+}
+const sameEntry = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// The coverage gap (050's and 010's shape): INFO, `details.evidenceGap`, DECLARED gap-only — it states no posture, so the
+// reports list it and leave it out of their counts. ONE row per result, at 1900: with UPNP_INCLUDE_NON_MATCHED a kept
+// device can be another host, so no description port is attributed to the scanned host here; each entry names its device.
+const GAP_TITLE = '[COVERAGE GAP] UPnP: the body of a device description reply was not read';
+const GAP_DETAIL =
+  'A device answered a description request with a 2xx reply whose body was not read (a coded reply, a body over the 1 MiB ' +
+  'cap, or a body that timed out or failed): its description XML is not in the device row. Devices are still listed from ' +
+  'their SSDP answers. This is not a pass.';
+function upnpCoverageGap(notRead) {
+  return {
+    severity: 'info',
+    check: 'upnp_description_not_read',
+    title: GAP_TITLE,
+    detail: GAP_DETAIL,
+    port: 1900,
+    details: { evidenceGap: true, gapOnly: true, notRead },
+  };
 }
 
 function deduplicateDevices(devices) {
@@ -347,6 +415,7 @@ async function runWithUpnp(targetHost, timeoutMs, opts) {
   const refusedBefore = refusedAnnouncements(upnp);
 
   const allDevices = [];
+  const notRead = [];
   let matched = false;
   const includeNonMatched = /^(1|true|yes|on)$/i.test(String(process.env.UPNP_INCLUDE_NON_MATCHED || ""));
 
@@ -391,10 +460,17 @@ async function runWithUpnp(targetHost, timeoutMs, opts) {
       
       // Fetch and parse device description if available
       let deviceXml = null;
-      let descriptionRefused = false;
+      let refusal = null;          // the fixed text of a refusal: no request was made
+      let descriptionNotRead = null;
       if (location) {
-        deviceXml = await fetchDeviceDescription(location, address, 3000);
-        if (deviceXml === DESCRIPTION_REFUSED) { deviceXml = null; descriptionRefused = true; }
+        const d = await fetchDeviceDescription(location, address);
+        if (d === DESCRIPTION_REFUSED) refusal = 'description refused (LOCATION is not on the answering device)';
+        else if (d === DESCRIPTION_SHAPE_REFUSED) refusal = 'description refused (LOCATION is not an http or https URL without credentials)';
+        else if (d?.notRead) {
+          descriptionNotRead = { reason: d.notRead.reason, ...(Array.isArray(d.notRead.encoding) ? { encoding: [...d.notRead.encoding] } : {}) };
+          const entry = notReadEntry(address, location, d.notRead);
+          if (!notRead.some((e) => sameEntry(e, entry))) notRead.push(entry);
+        } else if (d) deviceXml = d.text;
       }
       
       // Extract detailed device information
@@ -427,9 +503,9 @@ async function runWithUpnp(targetHost, timeoutMs, opts) {
       if (location) {
         infoParts.push(`location=${shownLocation(location)}`);
       }
-      if (descriptionRefused) {
-        infoParts.push('description refused (LOCATION is not on the answering device)');
-      }
+      if (refusal) infoParts.push(refusal);
+      // A 2xx not read must not read like a non-2xx (v388 item 1d): a fixed text naming the waist's reason code.
+      if (descriptionNotRead) infoParts.push(`description not read (${descriptionNotRead.reason})`);
 
       // Enhanced banner with comprehensive data
       const bannerObj = {
@@ -447,7 +523,8 @@ async function runWithUpnp(targetHost, timeoutMs, opts) {
         deviceInfo,
         descriptionXML: deviceXml ? deviceXml.substring(0, 2000) : null, // Limit XML size
         xmlTruncated: deviceXml && deviceXml.length > 2000,
-        ...(descriptionRefused ? { descriptionRefused: true } : {})
+        ...(refusal ? { descriptionRefused: true } : {}),
+        ...(descriptionNotRead ? { descriptionNotRead } : {})
       };
 
       const row = {
@@ -469,11 +546,11 @@ async function runWithUpnp(targetHost, timeoutMs, opts) {
       }
     }
 
-    return { rows, matched, dropped: droppedSince(upnp, droppedBefore), refused: refusedAnnouncements(upnp) - refusedBefore };
+    return { rows, matched, notRead, dropped: droppedSince(upnp, droppedBefore), refused: refusedAnnouncements(upnp) - refusedBefore };
     
   } catch (e) {
     dlog("UPnP discovery error:", e?.message || e);
-    return { rows: [], matched: false, dropped: droppedSince(upnp, droppedBefore), refused: refusedAnnouncements(upnp) - refusedBefore };
+    return { rows: [], matched: false, notRead: [], dropped: droppedSince(upnp, droppedBefore), refused: refusedAnnouncements(upnp) - refusedBefore };
   }
 }
 
@@ -520,11 +597,12 @@ export default {
         version: "Unknown",
         os: null,
         type: "upnp",
-        data
+        data,
+        details: { notRead: [] }
       };
     }
 
-    const { rows, matched, dropped, refused = 0 } = await runWithUpnp(address, timeoutMs, opts);
+    const { rows, matched, notRead = [], dropped, refused = 0 } = await runWithUpnp(address, timeoutMs, opts);
     if (refused > 0) {
       console.warn(`[upnp-scanner] ${refused} ssdp:alive announcement(s) named a description URL on a host other than the announcing device and were dropped before the UPnP library could fetch it`);
     }
@@ -594,7 +672,10 @@ export default {
       upnpLibraryErrors,
       upnpLibraryErrorsByName: dropped,
       upnpRefusedAnnouncements: refused,
-      data
+      data,
+      // Always present; one entry per (device address, description port, reason) whose 2xx reply was not read.
+      details: { notRead },
+      ...(notRead.length > 0 ? { findings: { coverage: [upnpCoverageGap(notRead)] } } : {})
     };
   }
 };

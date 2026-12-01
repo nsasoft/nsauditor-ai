@@ -1,6 +1,8 @@
 // tests/upnp_scanner.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
+import { installDestinationDouble } from './helpers/destination_double.mjs';
 
 function makeUpnpFake() {
   const devices = [
@@ -60,23 +62,30 @@ test('UPnP Scanner: matches target host IP and records rows', async () => {
   process.env.UPNP_INCLUDE_NON_MATCHED = '1';
   globalThis.__upnpFakeFactory = () => makeUpnpFake();
   // The device descriptions are answered HERE: until 1.3.0 the plugin used node-fetch with no seam and
-  // this leg made a real HTTP GET to 192.168.1.24:1990 and 192.168.1.88:5000 on whatever LAN ran it.
-  const realFetch = globalThis.fetch;
-  const asked = [];
-  globalThis.fetch = async (url) => {
-    asked.push(String(url));
-    return new Response('<?xml version="1.0"?><root xmlns="urn:schemas-upnp-org:device-1-0"><device><friendlyName>WFADevice</friendlyName></device></root>', { status: 200 });
-  };
+  // this leg made a real HTTP GET to 192.168.1.24:1990 and 192.168.1.88:5000 on whatever LAN ran it. Since
+  // 028 sends through utils/target_http.mjs (EE Z-1 item 5) a fetch stub no longer reaches it: the suite's ONE
+  // destination double routes each device's address and port to a listener this leg opened, and refuses
+  // anything else before a socket opens.
+  const XML = '<?xml version="1.0"?><root xmlns="urn:schemas-upnp-org:device-1-0"><device><friendlyName>WFADevice</friendlyName></device></root>';
+  const listeners = [];
+  for (let i = 0; i < 2; i++) {
+    const srv = http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'text/xml' }); r.end(XML); });
+    await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
+    listeners.push(srv);
+  }
+  const routes = { '192.168.1.24:1990': listeners[0].address().port, '192.168.1.88:5000': listeners[1].address().port };
+  const d = installDestinationDouble({ routes });
 
   const { default: upnpScanner } = await import('../plugins/upnp_scanner.mjs');
   let out;
   try {
     out = await upnpScanner.run('192.168.1.24', 1900, { timeoutMs: 200 });
   } finally {
-    globalThis.fetch = realFetch;
+    d.restore();
+    for (const srv of listeners) { srv.closeAllConnections?.(); srv.close(); }
   }
-  assert.deepEqual(asked.sort(), ['http://192.168.1.24:1990/WFADevice.xml', 'http://192.168.1.88:5000/Public_UPNP_gatedesc.xml'],
-    'each description is asked for once, from its own device, and only through the stub');
+  assert.deepEqual(d.asked.map((a) => `${a.host}:${a.port}`).sort(), ['192.168.1.24:1990', '192.168.1.88:5000'],
+    'each description is asked for once, from its own device, and only through the double');
 
   // Enhanced debugging output
   console.log('Raw scanner output:', JSON.stringify(out, null, 2));

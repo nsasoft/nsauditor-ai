@@ -22,6 +22,8 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
 import { runPinned } from '../utils/scan_pin.mjs';
+import http from 'node:http';
+import { installDestinationDouble } from './helpers/destination_double.mjs';
 
 const require = createRequire(import.meta.url);
 const dgram = require('node:dgram');
@@ -65,13 +67,25 @@ dgram.createSocket = () => {
 process.env.UPNP_TEST_FAKE = '1';
 process.env.MDNS_TEST_FAKE = '1';
 process.env.MDNS_FORCE_FALLBACK = '1';
-globalThis.fetch = async () => new Response('<?xml version="1.0"?><root/>', { status: 200 });
+// 028 requests the device's description through utils/target_http.mjs (EE Z-1 item 5), which a fetch stub does not reach:
+// each 028 run is under the suite's ONE destination double, the description's address and port routed to a listener this
+// file opened, anything else refused before a socket opens — so no run connects to DEVICE on the LAN that runs the suite.
+async function underDescriptionListener(fn) {
+  const srv = http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'text/xml' }); r.end('<?xml version="1.0"?><root/>'); });
+  await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
+  const routes = { [`${DEVICE}:1990`]: srv.address().port };
+  const d = installDestinationDouble({ routes });
+  try { return await fn(); } finally {
+    d.restore(); srv.closeAllConnections?.(); srv.close();
+    assert.deepEqual(d.asked.map((a) => `${a.host}:${a.port}`).filter((k) => !Object.hasOwn(routes, k)), [], '028 asked for nothing outside its route');
+  }
+}
 
 const [{ default: upnp }, { default: mdns }, { default: wsd }, { default: concluder }] = await Promise.all([
   import('../plugins/upnp_scanner.mjs'), import('../plugins/mdns_scanner.mjs'), import('../plugins/wsd_scanner.mjs'),
   import('../plugins/result_concluder.mjs')]);
 const PROBES = [
-  { id: '028', name: 'Enhanced UPnP Scanner', run: (h) => upnp.run(h, 1900, { timeoutMs: 1000 }) },
+  { id: '028', name: 'Enhanced UPnP Scanner', run: (h) => underDescriptionListener(() => upnp.run(h, 1900, { timeoutMs: 1000 })) },
   // mDNS matches twice — inside its library path, and again over the rows it kept — and the second writes its own row.
   { id: '027', name: 'mDNS Scanner', run: (h) => mdns.run(h, 0, { timeoutMs: 60 }),
     explicit: (out) => out.data.some((r) => r.probe_info === `Matched host IP ${DEVICE} via mDNS`) },
