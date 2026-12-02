@@ -52,6 +52,7 @@ const TABLE = {
   'tests/upnp_location_guard.test.mjs': ['test-library', 'the run is under the key'],
   'tests/upnp_receive_guard.test.mjs': ['link-local-or-non-ipv4', 'the real library with its discovery seams stubbed; target 169.254.1.1'],
   'tests/upnp_scanner.test.mjs': ['test-library', 'the 192.168.1.24 run is under the key, without the seam port'],
+  'tests/upnp_scanner_kept_answer.test.mjs': ['loopback-owned-port', 'N200: the seam port on 127.0.0.1 for the unicast legs; every run under the key'],
   'tests/upnp_scanner_loop_failure.test.mjs': ['test-library', 'every run under the key'],
   'tests/upnp_scanner_real_library.test.mjs': ['link-local-or-non-ipv4', 'the real library, seams stubbed; target 169.254.1.1'],
   'tests/upnp_scanner_shared_discovery.test.mjs': ['test-library', 'every run under the key'],

@@ -378,47 +378,91 @@ function upnpCoverageGap(notRead) {
   };
 }
 
+/** A device's USN base: the part of its USN before `::`. */
+const usnBaseOf = (device) => ((device?.headers || {}).USN || '').split('::')[0];
 /** A device's identity for de-duplication: its USN base (before ::) and the address it answered from. */
 function deviceSignature(device) {
-  const usn = (device?.headers || {}).USN || '';
-  return `${usn.split('::')[0]}|${device?.address || ''}`;
+  return `${usnBaseOf(device)}|${device?.address || ''}`;
 }
 
-function deduplicateDevices(devices) {
-  // Use Map to track unique devices by USN base (before ::)
-  const seen = new Map();
+// N200 — WHICH of a device's answers 028 keeps (EE VERDICT-v529 T1 as ruled by VERDICT-v530 R1-R7; the row order O1 and R8
+// by VERDICT-v532; the three questions of the design notes by VERDICT-v571 Q1-Q3). A device answers one search with several
+// datagrams, one per search target (ST), sharing its USN base. Through CE 1.2.1 the answer that ARRIVED FIRST was kept and
+// rows were listed in arrival order, so two scans of an unchanged device could write different rows (EE Z/v412/diag D2).
+// Every comparison below is CODE-UNIT order (never localeCompare, never a numeric address), and arrival never decides.
+const codeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+/** The ST a row prints and ranks: the answer's own, or upnp:rootdevice when it carries none (as 1.2.1 wrote it). */
+const rowSt = (headers) => headers.ST || 'upnp:rootdevice';
+// The rank of an ST, lower first: a device type, a service type, upnp:rootdevice (this exact text), any other form, then the
+// non-types (an ST starting `uuid:` or equal to `ssdp:all`, any case). A URN component holding whitespace is malformed and
+// ranks as another form, never as a type (VERDICT-v571 Q1). [^:\s] cannot match ':', so each test is linear in the ST's
+// length (K14).
+const DEVICE_TYPE_RE = /^urn:[^:\s]+:device:[^:\s]+:[^:\s]+$/i;
+const SERVICE_TYPE_RE = /^urn:[^:\s]+:service:[^:\s]+:[^:\s]+$/i;
+const NON_TYPE_RANK = 4;
+function stRank(st) {
+  if (DEVICE_TYPE_RE.test(st)) return 0;
+  if (SERVICE_TYPE_RE.test(st)) return 1;
+  if (st === 'upnp:rootdevice') return 2;
+  if (/^uuid:/i.test(st) || st.toLowerCase() === 'ssdp:all') return NON_TYPE_RANK;
+  return 3;
+}
+/** What type= prints: the kept ST, or `unknown` when only non-types were heard (headers.ST and USN keep the answer's text). */
+const typeShown = (st) => (stRank(st) === NON_TYPE_RANK ? 'unknown' : st);
+const isDateKey = (k) => /^date$/i.test(k);
+/** Header lines `K: V`, keys in code-unit order, joined CRLF: the whole text, the block (DATE left out), or DATE alone. */
+const headerLines = (headers, pick) => Object.keys(headers).filter(pick).sort(codeUnit).map((k) => `${k}: ${headers[k]}`).join('\r\n');
+const wholeHeaderText = (headers) => headerLines(headers, () => true);
+const headerBlock = (headers) => headerLines(headers, (k) => !isDateKey(k));
+const dateText = (headers) => headerLines(headers, isDateKey);
+// The keeping order, first kept: the ST's rank; then the ST in code-unit order; then the header block (every header but
+// DATE); then DATE, last (VERDICT-v571 Q2): the lower DATE TEXT in code-unit order, an answer with no DATE before one with
+// a DATE. That is an order, not "the earlier time": HTTP dates do not sort by time as text. The header texts are read only
+// when the STs tie, so a header that cannot be read on a device that sent one answer reaches zone A, as before (K7).
+function compareAnswers(a, b) {
+  const ha = a.headers || {};
+  const hb = b.headers || {};
+  const sa = rowSt(ha);
+  const sb = rowSt(hb);
+  return (stRank(sa) - stRank(sb)) || codeUnit(sa, sb) || codeUnit(headerBlock(ha), headerBlock(hb)) || codeUnit(dateText(ha), dateText(hb));
+}
+// The row order (O1): answers from the target first, then by USN base, then by address, both in code-unit order. The
+// devices are looped in this order, so the description requests, the not-read entries and the rows follow it, never arrival.
+function compareRowOrder(targetHost, a, b) {
+  const ma = ipMatches(targetHost, a.address);
+  const mb = ipMatches(targetHost, b.address);
+  if (ma !== mb) return ma ? -1 : 1;
+  return codeUnit(usnBaseOf(a), usnBaseOf(b)) || codeUnit(String(a.address || ''), String(b.address || ''));
+}
 
+function deduplicateDevices(devices, targetHost) {
+  // The answers of one device: one USN base from one address.
+  const groups = new Map();
   for (const device of devices) {
     const headers = device.headers || {};
     const signature = deviceSignature(device);
-
-    if (!seen.has(signature)) {
-      // Store first occurrence — a COPY: the merge below writes into it, and the device object is the library's, read by
-      // every host sharing the discovery (G91, EE RULINGS-v502 D7, RULINGS-v504 3).
-      seen.set(signature, {
-        device: { ...device },
-        searchTargets: new Set([headers.ST].filter(Boolean))
-      });
-    } else {
-      // Add search target to existing device
-      const existing = seen.get(signature);
-      if (headers.ST) {
-        existing.searchTargets.add(headers.ST);
-      }
-      // Merge any additional device info
-      if (device.description && !existing.device.description) {
-        existing.device.description = device.description;
-      }
+    const group = groups.get(signature);
+    if (group) {
+      group.push(device);
       dlog(`Deduplicated device: ${signature} (ST: ${headers.ST})`);
+    } else {
+      groups.set(signature, [device]);
     }
   }
-
-  // Return deduplicated devices with aggregated search targets
-  return Array.from(seen.values()).map(entry => {
-    const device = {...entry.device};
-    device.searchTargets = Array.from(entry.searchTargets);
-    return device;
-  });
+  const kept = [];
+  for (const group of groups.values()) {
+    const ranked = group.length > 1 ? [...group].sort(compareAnswers) : group;
+    // A COPY of the kept answer: the description below is written into it, and the device object is the library's, read
+    // by every host sharing the discovery (G91, EE RULINGS-v502 D7, RULINGS-v504 3). Its description is its own, else the
+    // first in keeping order that carries one (K8): the device's, whichever of its answers carried it.
+    const device = { ...ranked[0] };
+    if (!device.description) {
+      const described = ranked.find((d) => d.description);
+      if (described) device.description = described.description;
+    }
+    kept.push(device);
+  }
+  return kept.sort((a, b) => compareRowOrder(targetHost, a, b));
 }
 
 // G89 (EE RULINGS-v498): what an incomplete run says. Fixed text and closed-set tokens only — never an error's message or
@@ -585,7 +629,9 @@ export function classifyUnicastDatagram(buffer, rinfo, pinnedAddress) {
 
 async function unicastSearch(address, port, deadline) {
   const rec = { attempted: true, reason: null, sent: 0, answered: 0, usnBases: 0, ignored: 0, error: null };
-  const taken = new Map();   // by USN, the first answer kept, as the library keys its device table (upnp-utils.js :364)
+  // By the WHOLE header text, DATE included (VERDICT-v571 Q2): an identical repeat collapses, and every answer that differs
+  // in any header reaches the keeping function (deduplicateDevices), which decides; never the first to arrive (VERDICT-v530 R4).
+  const taken = new Map();
   let socket = null;
   let ended = false;
   let wake = null;
@@ -604,7 +650,10 @@ async function unicastSearch(address, port, deadline) {
         const c = classifyUnicastDatagram(buf, rinfo, address);
         if (c.from === 'other') { rec.ignored += 1; return; }
         rec.answered += 1;
-        if (c.device && !taken.has(c.device.headers.USN)) taken.set(c.device.headers.USN, c.device);
+        if (c.device) {
+          const key = wholeHeaderText(c.device.headers);
+          if (!taken.has(key)) taken.set(key, c.device);
+        }
       } catch { /* a datagram that cannot be classified is not taken */ }
     });
     const bound = await new Promise((ok) => {
@@ -679,24 +728,26 @@ async function runWithUpnp(targetHost, timeoutMs, opts, deadline = null) {
   const allDevices = [];
   const notRead = [];
   // Declared before the try (G89, RULINGS-v498 S3): what was built is returned on every path.
-  const rows = [];
-  const failedRows = [];
+  // Each device's entry, in the loop's order (O1): its row, whether it answered from the target (a FIELD, never read back
+  // from the row text: VERDICT-v530 R5) and the type it prints. A row not built prints no type: `unknown` in the summary.
+  const built = [];
+  const notBuilt = [];
   const searchTargetsFailed = [];
   const thrown = [];
   let deviceLoopFailed = false;
   let matched = false;
   const includeNonMatched = /^(1|true|yes|on)$/i.test(String(process.env.UPNP_INCLUDE_NON_MATCHED || ""));
   const finish = () => {
-    const incomplete = searchTargetsFailed.length > 0 || failedRows.length > 0 || deviceLoopFailed
+    const incomplete = searchTargetsFailed.length > 0 || notBuilt.length > 0 || deviceLoopFailed
       ? {
           searchTargetsFailed: SEARCH_TARGETS.filter((t) => searchTargetsFailed.includes(t)),
-          deviceRowsNotBuilt: failedRows.length,
+          deviceRowsNotBuilt: notBuilt.length,
           deviceLoopFailed,
           classes: [...new Set(thrown.map(throwClass))].sort(),
           codes: [...new Set(thrown.map((e) => safeCode(e?.code)))].sort()
         }
       : null;
-    return { rows, failedRows, matched, notRead, incomplete, dropped: sharedResult.dropped, refused: sharedResult.refused, discovery,
+    return { rows: built.map((e) => e.row), failedRows: notBuilt.map((e) => e.row), built, notBuilt, matched, notRead, incomplete, dropped: sharedResult.dropped, refused: sharedResult.refused, discovery,
       unicast: unicast.record, multicastHeardTarget };
   };
 
@@ -722,7 +773,7 @@ async function runWithUpnp(targetHost, timeoutMs, opts, deadline = null) {
     allDevices.push(...unicast.devices);
 
     // Deduplicate devices
-    const uniqueDevices = deduplicateDevices(allDevices);
+    const uniqueDevices = deduplicateDevices(allDevices, targetHost);
     dlog(`Total unique devices discovered: ${uniqueDevices.length}`);
 
     // PER-DEVICE CONTAINMENT (G89, RULINGS-v498 S2). Zone A (the headers) and zone B (the row) each run inside the
@@ -731,7 +782,7 @@ async function runWithUpnp(targetHost, timeoutMs, opts, deadline = null) {
     for (const device of uniqueDevices) {
       let address = null;
       let ipHit = false;
-      let headers, usn, location, server, st, os, version, ssdpAnalysis;
+      let headers, usn, location, server, st, shown, os, version, ssdpAnalysis;
       try {   // zone A
         address = device.address;
         ipHit = ipMatches(targetHost, address);
@@ -743,7 +794,8 @@ async function runWithUpnp(targetHost, timeoutMs, opts, deadline = null) {
         usn = headers.USN || 'unknown';
         location = headers.LOCATION || '';
         server = headers.SERVER || '';
-        st = headers.ST || 'upnp:rootdevice';
+        st = rowSt(headers);
+        shown = typeShown(st);
 
         // Enhanced OS detection
         ({ os, version } = extractOsFromServer(server));
@@ -751,7 +803,7 @@ async function runWithUpnp(targetHost, timeoutMs, opts, deadline = null) {
         // Enhanced SSDP analysis
         ssdpAnalysis = analyzeSsdpHeaders(headers, { address, port: 1900 });
       } catch (e) {
-        failedRows.push(rowNotBuilt(address, ipHit, 'headers', e));
+        notBuilt.push({ row: rowNotBuilt(address, ipHit, 'headers', e), matched: ipHit, type: 'unknown' });
         thrown.push(e);
         if (ipHit) matched = true;   // an answer from the target address is never recorded as no device
         continue;
@@ -783,7 +835,7 @@ async function runWithUpnp(targetHost, timeoutMs, opts, deadline = null) {
 
         // Build comprehensive info string
         const infoParts = [];
-        infoParts.push(`type=${st}`);
+        infoParts.push(`type=${shown}`);
 
         if (deviceInfo.friendlyName) {
           infoParts.push(`name="${deviceInfo.friendlyName}"`);
@@ -843,9 +895,9 @@ async function runWithUpnp(targetHost, timeoutMs, opts, deadline = null) {
           deviceDetails: deviceInfo
         };
 
-        rows.push(row);
+        built.push({ row, matched: ipHit, type: shown });
       } catch (e) {
-        failedRows.push(rowNotBuilt(address, ipHit, 'row', e));
+        notBuilt.push({ row: rowNotBuilt(address, ipHit, 'row', e), matched: ipHit, type: 'unknown' });
         thrown.push(e);
       }
 
@@ -924,7 +976,7 @@ export default {
       };
     }
 
-    const { rows, failedRows = [], matched, notRead = [], dropped, refused = 0, incomplete = null, discovery, unicast, multicastHeardTarget } =
+    const { rows, failedRows = [], built = [], notBuilt = [], matched, notRead = [], dropped, refused = 0, incomplete = null, discovery, unicast, multicastHeardTarget } =
       await runWithUpnp(address, timeoutMs, opts, deadline);
     if (refused > 0) {
       console.warn(`[upnp-scanner] ${refused} ssdp:alive announcement(s) named a description URL on a host other than the announcing device and were dropped before the UPnP library could fetch it`);
@@ -954,13 +1006,8 @@ export default {
         })
       });
     } else {
-      // Sort rows by relevance (matched first, then by device type)
-      rows.sort((a, b) => {
-        if (a.probe_info.includes("Matched host") && !b.probe_info.includes("Matched host")) return -1;
-        if (!a.probe_info.includes("Matched host") && b.probe_info.includes("Matched host")) return 1;
-        return 0;
-      });
-      
+      // Already in the row order (O1): the devices were looped in it (deduplicateDevices). Rows not built follow every
+      // built row; the not-measured row is last (K7).
       data.push(...rows, ...failedRows);
     }
 
@@ -981,11 +1028,9 @@ export default {
 
     // Add summary row for matched devices
     if (matched) {
-      const matchedRows = [...rows, ...failedRows].filter(r => r.probe_info.includes("Matched host"));
-      const uniqueDeviceTypes = [...new Set(matchedRows.map(r => {
-        const match = r.probe_info.match(/type=([^\s]+)/);
-        return match ? match[1] : 'unknown';
-      }))];
+      // The matched entries, by their field: the count, and the kept types deduped in code-unit order (never the row text).
+      const matchedRows = [...built, ...notBuilt].filter((e) => e.matched);
+      const uniqueDeviceTypes = [...new Set(matchedRows.map((e) => e.type))].sort(codeUnit);
       
       const summaryRow = {
         probe_protocol: "upnp",
@@ -1003,12 +1048,15 @@ export default {
       dlog(`Added summary row for ${matchedRows.length} matched devices`);
     }
 
+    const osRow = matched ? built.find((e) => e.matched && e.row.os)?.row : undefined;
     return {
       up: matched,
       program: "UPnP/SSDP",
       version: "1.1-Enhanced",
-      os: matched ? rows.find(r => r.os)?.os || null : null,
-      osVersion: matched ? rows.find(r => r.osVersion)?.osVersion || null : null,
+      // ONE row's pair (VERDICT-v532 R8): the first matched built row, in the row order, that carries an OS; never another
+      // address's row, and never one row's OS beside another row's version.
+      os: osRow ? osRow.os : null,
+      osVersion: osRow ? osRow.osVersion || null : null,
       type: "upnp",
       deviceCount: rows.length,
       searchTargets: SEARCH_TARGETS,
