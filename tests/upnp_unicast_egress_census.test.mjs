@@ -41,6 +41,7 @@ const TESTS = join(ROOT, 'tests');
 
 const TABLE = {
   'tests/concluder_reaches_every_adapter.test.mjs': ['no-run', 'imports 028 for its name; the concluder reads a crafted result'],
+  'tests/concluder_upnp_name_target.test.mjs': ['test-library', 'N202: every 028 run under the key, without the seam port; the concluder reads the rows 028 built'],
   'tests/fetch_redirect_policy_census.test.mjs': ['no-run', 'reads 028\'s source text'],
   'tests/helpers/upnp_solo_discovery.mjs': ['no-run', 'a helper; names 028\'s tests in a comment'],
   'tests/lan_discovery_target_address.test.mjs': ['test-library', 'UPNP_TEST_FAKE set at load; the fake factory answers'],

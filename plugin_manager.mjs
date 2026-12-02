@@ -733,7 +733,7 @@ export class PluginManager {
         console.warn("Result Concluder called without a results array; ignoring.");
         return { id: plugin.id, name: plugin.name, error: "Result Concluder requires plugin results array" };
       }
-      return await this.runConcluder(resultsArg);
+      return await this.runConcluder(resultsArg, typeof host === 'string' ? host : undefined);
     }
 
     // BUG2(b): runByName (a public PluginManager entry) honors the same
@@ -785,7 +785,7 @@ export class PluginManager {
     return map;
   }
 
-  async runConcluder(resultsArray) {
+  async runConcluder(resultsArray, host) {
     const concluder =
       this.plugins.find((p) => p.id === "008") ||
       this.plugins.find((p) => /result\s*concluder/i.test(p.name || ""));
@@ -804,10 +804,10 @@ export class PluginManager {
       let conclusion;
       if (concluder.run.length >= 3) {
         vlog("Running Result Concluder with plugin results (opts.results signature):", JSON.stringify(resultsArray, null, 2));
-        conclusion = await concluder.run(null, 0, { results: resultsArray, context: withBaseContext({}), adapters });
+        conclusion = await concluder.run(null, 0, { results: resultsArray, context: withBaseContext({}), adapters, host });
       } else {
         vlog("Running Result Concluder with plugin results (single-arg signature):", JSON.stringify(resultsArray, null, 2));
-        conclusion = await concluder.run(resultsArray, { adapters });
+        conclusion = await concluder.run(resultsArray, { adapters, host });
       }
 
       vlog("Result Concluder raw output:", JSON.stringify(conclusion, null, 2));
@@ -1181,7 +1181,7 @@ export class PluginManager {
       });
     }
 
-    const conclusion = await this.runConcluder(resultsForConcluder);
+    const conclusion = await this.runConcluder(resultsForConcluder, host);
 
     return {
       host,

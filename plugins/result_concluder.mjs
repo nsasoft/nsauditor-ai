@@ -3,6 +3,7 @@ import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { normalizeService, upsertService, attachUnidentified, keyOf } from '../utils/conclusion_utils.mjs';
+import { targetAddressFor } from '../utils/scan_pin.mjs';
 
 function pickResultsFromArgs(args) {
   if (Array.isArray(args[0])) return args[0];
@@ -145,13 +146,27 @@ function fallbackRecord(pluginName, result) {
   }];
 }
 
-function extractHostNameFromUpnp(result) {
+// N202 (EE VERDICT-v574 R2): the UPnP name is the TARGET's. Its target is the address the scan resolved, never the host
+// string: targetAddressFor(opts.host) when opts.host is a string (an IP literal is its own; a NAME, its pinned answer),
+// else none (C2); the positional first argument is not a target. With no target 028 contributes no name (C3). A row
+// counts only when its banner parses to an object whose `address` is a string equal to the target, both trimmed, as 028's
+// ipMatches compares them (C4); among those, the first with a friendlyName, in row order (C5). probe_info is never read
+// (C7). The address is a datagram's source address, unauthenticated: the name is the target address's, not true (G4).
+function upnpNameTarget(opts) {
+  if (typeof opts?.host !== 'string') return null;
+  const target = targetAddressFor(opts.host);
+  return typeof target === 'string' && target.trim() !== '' ? target.trim() : null;
+}
+
+function extractHostNameFromUpnp(result, target) {
+  if (!target) return null;
   const rows = Array.isArray(result?.data) ? result.data : [];
   for (const row of rows) {
     const banner = row?.response_banner;
     if (banner) {
       try {
         const obj = JSON.parse(banner);
+        if (!obj || typeof obj !== 'object' || typeof obj.address !== 'string' || obj.address.trim() !== target) continue;
         const xml = obj?.descriptionXML || '';
         const match = xml.match(/<friendlyName>(.*?)<\/friendlyName>/);
         if (match && match[1]) {
@@ -205,6 +220,7 @@ export default {
   async run(...args) {
     const results = pickResultsFromArgs(args);
     const supplied = toRegistry(pickOptsFromArgs(args).adapters);
+    const nameTarget = upnpNameTarget(pickOptsFromArgs(args));
     const own = await ownDirectoryAdapters();
     const pendingAttach = [];
     // ── 4(b), EE 2.0.0 / Community 1.0.0 — ON TCP, AUTHORITY NEEDS IDENTIFICATION ──────────────────────────────────────
@@ -264,7 +280,7 @@ export default {
       // Host names by plugin ID (they keyed on a name slug, and the UPnP one never matched: the plugin is named
       // "Enhanced UPnP Scanner").
       if (id === '028') {
-        hostName = extractHostNameFromUpnp(r?.result) || hostName;
+        hostName = extractHostNameFromUpnp(r?.result, nameTarget) || hostName;
       }
       if (id === '027') {
         hostName = extractHostNameFromMdns(r?.result) || hostName;

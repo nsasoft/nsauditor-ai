@@ -208,12 +208,25 @@ test('060 when the scan found NO 53/udp service: no service row is invented — 
 });
 
 // ── (a6) ─────────────────────────────────────────────────────────────────────────────────────────
+// N202 (EE VERDICT-v574 R5): the name comes only from a row whose banner `address` is the scan's target, and the target
+// arrives as `host` in the concluder's options. tests/concluder_upnp_name_target.test.mjs holds the rule.
 test('028 (UPnP): the friendlyName becomes the host name and the summary says it', async () => {
+  const { default: p } = await importPlugin('upnp_scanner.mjs');
+  const host = '192.168.1.24';
+  const c = await concluder.run([{ id: '028', name: p.name, result: { up: true, data: [{ probe_port: 1900, probe_protocol: 'udp',
+    response_banner: JSON.stringify({ address: host, descriptionXML: '<root><friendlyName>R1</friendlyName></root>' }) }] } }],
+  { host });
+  assert.equal(c.host.name, 'R1');
+  assert.match(c.summary, /\(R1\)/);
+});
+
+// a6's input before N202, kept: a 028 row with no `address`, and no target. It used to name the host 'R1'.
+test('028 (UPnP): a row with no address, and no target, names nobody (a6\'s old input)', async () => {
   const { default: p } = await importPlugin('upnp_scanner.mjs');
   const c = await concluder.run([{ id: '028', name: p.name, result: { up: true, data: [{ probe_port: 1900, probe_protocol: 'udp',
     response_banner: JSON.stringify({ descriptionXML: '<root><friendlyName>R1</friendlyName></root>' }) }] } }]);
-  assert.equal(c.host.name, 'R1');
-  assert.match(c.summary, /\(R1\)/);
+  assert.equal(c.host.name, null);
+  assert.doesNotMatch(c.summary, /\(R1\)/);
 });
 
 // ── the manager hands the registry down, and a custom plugin cannot capture a built-in id ─────────
