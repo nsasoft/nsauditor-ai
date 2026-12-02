@@ -47,6 +47,10 @@ const T = '192.168.1.24';        // the scan's target
 const N1 = '192.168.1.25';       // a neighbour
 const N2 = '192.168.1.26';       // another neighbour
 const ELSEWHERE = '192.168.1.30';
+const SUPER = '192.168.1.245';   // its text CONTAINS the target's (VERDICT-v577 G1)
+const SUB = '192.168.1.2';       // the target's text CONTAINS it
+const TAIL_OF = '::ffff:192.168.1.24'; // the target's text is its END (the IPv4-mapped form; VERDICT-v578 G1)
+const TAIL = '2.168.1.24';       // it is the END of the target's text, and not empty
 const NAME = 'gate-router.test';
 const UPNP = 'Enhanced UPnP Scanner';
 const xml = (fn) => `<?xml version="1.0"?><root xmlns="urn:schemas-upnp-org:device-1-0"><device><friendlyName>${fn}</friendlyName></device></root>`;
@@ -251,6 +255,9 @@ const PARITY = [
   ['a NAME with no pin', NAME, null, T, false],
   ['an IPv6 pair, equal', 'fd00::a', null, 'fd00::a', true],
   ['an IPv6 pair differing only in case', 'fd00::a', null, 'FD00::A', false],
+  ['an IPv4 whose text contains the target\'s', T, null, SUPER, false],
+  ['an IPv4 the target\'s text contains', T, null, SUB, false],
+  ['an IPv4 the target\'s text ends with', T, null, TAIL, false],
 ];
 for (const [label, host, pin, answering, declared] of PARITY) {
   test(`(parity) ${label}: 028 and the concluder decide ${declared ? 'MATCHED' : 'NOT MATCHED'}, both`, async () => {
@@ -259,7 +266,8 @@ for (const [label, host, pin, answering, declared] of PARITY) {
       const out = await upnp.run(host, 1900, {});
       const rows = deviceRows(out);
       const decided028 = rows.some((r) => String(r.probe_info).startsWith('Matched host — '));
-      if (rows.length > 0) assert.ok(rows.some((r) => String(r.response_banner).includes(friendly)), 'positive control: 028 read the description');
+      // The LOCATION header carries the name too (it is the URL's file name): read the description field, not the whole banner.
+      if (rows.length > 0) assert.ok(rows.some((r) => String(JSON.parse(r.response_banner).descriptionXML).includes(`<friendlyName>${friendly}</friendlyName>`)), 'positive control: 028 read the description');
       const name = await nameOf([{ id: '028', name: UPNP, result: out }], host);
       return { decided028, decidedConcluder: name === friendly, rows: rows.length };
     });
@@ -324,3 +332,15 @@ test('(L3, C2) a host that is not a string — a one-element array holding the t
 test('(L4, C4) the target is trimmed: a NAME pinned to the target padded with a space and a tab, a row at the target', async () => {
   await pinned(` ${T}\t`, async () => assert.equal(await nameOf([r028([upnpRow(T, 'OWN')])], NAME), 'OWN'));
 });
+
+// ── L6 (VERDICT-v577 R2): C4 is EQUALITY. A comparison by containment, either way, passed every leg above (v577 G1) ─────
+for (const [label, address] of [[`${SUPER}, whose text contains the target's`, SUPER], [`${SUB}, which the target's text contains`, SUB],
+  [`${TAIL_OF}, which ends with the target's text`, TAIL_OF], [`${TAIL}, which the target's text ends with`, TAIL],
+  ["''", ''], ["'  '", '  ']]) {
+  test(`(L6, C4) equality, not containment: a named row at ${label}: alone, never; beside the target's own row, the target's own, in both orders`, async () => {
+    assert.equal(await nameOf([r028([upnpRow(address, 'OTHER')])], T), null, 'alone');
+    for (const order of orders([upnpRow(address, 'OTHER'), upnpRow(T, 'OWN')])) {
+      assert.equal(await nameOf([r028(order)], T), 'OWN', `order ${JSON.stringify(order.map((r) => JSON.parse(r.response_banner).address))}`);
+    }
+  });
+}
