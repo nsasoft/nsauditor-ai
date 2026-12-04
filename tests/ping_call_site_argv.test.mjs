@@ -17,6 +17,9 @@
 // compares the value after with the one read before. W2: the fake ignored execFile's options, so the kill timer was unread
 // (001 with a 100 ms kill timer passed every leg); each call's opts.timeout must now be a number greater than the wait the
 // platform's ping is asked for, in ms. Each platform is its own subtest, so a mutant shows red on every platform it breaks.
+// R-X1 (Enterprise Z/v455/architect-w1w2-verdict.txt 99e40d0a...dad): 001 is also driven at opts.timeoutMs 1001, the residue
+// at which Linux's whole-second wait exceeds the request by the most (-W 2 = 2000 ms for 1001 ms asked). At 1500 alone any
+// kill-timer margin from 501 to 999 ms passed on Linux; at 1001 a margin below 1000 ms is red there.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import cp from "node:child_process";
@@ -35,6 +38,7 @@ const WAIT = {
   "005 at 1000 ms": { darwin: ["-W", "1000"], freebsd: ["-W", "1000"], linux: ["-W", "1"], win32: ["-w", "1000"] },
   "001 at its 5000 ms default": { darwin: ["-W", "5000"], freebsd: ["-W", "5000"], linux: ["-W", "5"], win32: ["-w", "5000"] },
   "001 at opts.timeoutMs 1500": { darwin: ["-W", "1500"], freebsd: ["-W", "1500"], linux: ["-W", "2"], win32: ["-w", "1500"] },
+  "001 at opts.timeoutMs 1001": { darwin: ["-W", "1001"], freebsd: ["-W", "1001"], linux: ["-W", "2"], win32: ["-w", "1001"] },
 };
 /** Milliseconds per unit of the wait flag's value, per platform (declared: Linux ping's -W is in seconds, the rest in ms). */
 const UNIT_MS = { darwin: 1, freebsd: 1, linux: 1000, win32: 1 };
@@ -112,14 +116,16 @@ test("Q1 005's call site: on darwin, freebsd, linux and win32 it asks ping to wa
   }
 });
 
-test("M1 001's call site: at its 5000 ms default and at opts.timeoutMs 1500, on every platform, it asks ping to wait that long in the platform's unit, and gives execFile a kill timer that outlasts the wait", { timeout: 60_000 }, async (t) => {
+test("M1 001's call site: at its 5000 ms default and at opts.timeoutMs 1500 and 1001, on every platform, it asks ping to wait that long in the platform's unit, and gives execFile a kill timer that outlasts the wait", { timeout: 60_000 }, async (t) => {
   for (const platform of PLATFORMS) {
     await t.test(platform, async (st) => {
       const d = await capture("ping_checker.mjs", platform, (p) => p.run(TARGET, null, { fallback: false }));
       check("001 at its 5000 ms default", platform, d, 5000);
       const e = await capture("ping_checker.mjs", platform, (p) => p.run(TARGET, null, { fallback: false, timeoutMs: 1500 }));
       check("001 at opts.timeoutMs 1500", platform, e, 1500);
-      st.diagnostic(`001 ${platform}: ping ${d.pings[0].join(" ")} (kill ${d.pingOpts[0].timeout} ms) · ping ${e.pings[0].join(" ")} (kill ${e.pingOpts[0].timeout} ms)`);
+      const r = await capture("ping_checker.mjs", platform, (p) => p.run(TARGET, null, { fallback: false, timeoutMs: 1001 }));
+      check("001 at opts.timeoutMs 1001", platform, r, 1001);
+      st.diagnostic(`001 ${platform}: ping ${d.pings[0].join(" ")} (kill ${d.pingOpts[0].timeout} ms) · ping ${e.pings[0].join(" ")} (kill ${e.pingOpts[0].timeout} ms) · ping ${r.pings[0].join(" ")} (kill ${r.pingOpts[0].timeout} ms)`);
     });
   }
 });

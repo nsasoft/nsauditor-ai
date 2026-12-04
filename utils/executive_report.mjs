@@ -31,7 +31,8 @@ import { isCoverageGap, isGapOnly, coverageGapText } from './report_inputs.mjs';
 import { hostAuditsNotCompleted } from './service_flags.mjs';
 // The two evaluability SENTINELS, imported so the per-row basis is keyed on identity rather
 // than on prose. `scan_delta.mjs` imports nothing from here, so there is no cycle.
-import { SCOPE_NOT_EVALUATED, FRAMEWORK_MOVEMENT_NOT_EVALUATED, RUN_NAMES, NOT_REQUESTED_RECORD_SINCE_EE, cmpVersion } from './scan_delta.mjs';
+import { SCOPE_NOT_EVALUATED, FRAMEWORK_MOVEMENT_NOT_EVALUATED, RUN_NAMES, NOT_REQUESTED_RECORD_SINCE_EE, cmpVersion,
+  isScopeStatement } from './scan_delta.mjs';
 
 /* ------------------------------------------------------------------------------------------
  * egressViolations — deny-by-default. Two levels: every TAG, then EVERY attribute of it
@@ -324,9 +325,67 @@ const plural = (n, one, many) => (n === 1 ? one : many);
 // G-72 (VERDICT-v395 §4 (3), RULINGS-v396 C1): the ONE partition, used by renderExecutiveReport (the flattened list: cover,
 // Top Risks, chart) and by renderAppendix (each host's list). Every gap-flagged row is LISTED; a row leaves the COUNT only
 // when its producer declared it gap-only. An undeclared gap row (an Enterprise cloud row whose marker is additive) is
-// counted and listed. The two lists are each taken by a filter, so no number on the page is a subtraction.
+// counted and listed. The lists are each taken by a filter, so no number on the page is a subtraction.
+// G-73 (C2 of the N247 fix series): a SCOPE STATEMENT is a producer's record of a check it did not run or a surface it
+// does not examine. It is not a finding: it leaves every severity bar and total and is listed apart, at the severity its
+// producer wrote. The test is scan_delta.mjs's own isScopeStatement, imported, so this page and the delta set aside the same
+// rows; a row carrying both flags is a gap and stays where it was counted before. Reconciliation an operator can check on
+// the page: the bars' total + the statements listed + the declared gap-only rows = the rows the report received.
 function partitionRows(rows) {
-  return { counted: rows.filter((f) => !isGapOnly(f)), listed: rows.filter(isCoverageGap) };
+  return {
+    counted: rows.filter((f) => !isGapOnly(f) && !isScopeStatement(f)),
+    listed: rows.filter(isCoverageGap),
+    statements: rows.filter(isScopeStatement),
+  };
+}
+
+// A1 c: the reconciliation an operator can check on the page, printed beside the statements (so a page without one is
+// byte-identical to the page before G-73). Each part is taken by its own filter; the three are disjoint by construction
+// (a gap-only row carries the gap marker, a statement must not), so they add up to the rows received.
+function receivedSentence(model, findings, listed, statements) {
+  const r = (model.findings ?? []).length;
+  const c = findings.length;
+  const k = statements.length;
+  const g = listed.filter(isGapOnly).length;
+  return `The report received ${r} ${plural(r, 'row', 'rows')}: ${c} ${plural(c, 'is', 'are')} drawn in the severity chart, `
+    + `${k} ${plural(k, 'is a scope statement', 'are scope statements')} listed per host, and `
+    + `${g} ${plural(g, 'is a coverage-gap row', 'are coverage-gap rows')} listed per host and not counted.`;
+}
+
+// Verdict R-1 (G-1): a statement its producer rated CRITICAL, HIGH, MEDIUM or LOW is drawn in no bar and is not in Top Risks,
+// so the cover says how many there are and the highest rating, and points at the table where they are listed first. '' when
+// every statement is INFO (or carries a severity outside the four), so that paragraph is byte-equal to the one before R-1.
+// `highest` is the lowest rank over ALL the rated statements, never the first one's. It sits BEFORE the received sentence: after
+// it, "K of them" would read as K of the rows received, findings included.
+// Verdict R-8 (G-5): the loader uppercases a severity and does not trim it, so a statement's severity is TRIMMED for this
+// sentence and for the table's order ("HIGH " is HIGH), and a word outside the six ranks after LOW and before INFO and is
+// counted by a second sentence. A statement is drawn in no bar, so a word the report does not rank would otherwise be named
+// nowhere (before G-73 it was in the OTHER bar). The Severity cell still prints the producer's text as written.
+const statementSev = (f) => (typeof f.severity === 'string' ? f.severity.trim() : f.severity);
+const UNRANKED = SEV_RANK.LOW + 0.5;   // after LOW, before INFO
+const statementRank = (f) => (Object.hasOwn(SEV_RANK, statementSev(f)) ? SEV_RANK[statementSev(f)] : UNRANKED);
+function ratedStatementsSentence(statements) {
+  const rated = statements.filter((f) => statementRank(f) <= SEV_RANK.LOW);
+  const unranked = statements.filter((f) => statementRank(f) === UNRANKED);
+  let out = '';
+  if (rated.length) {
+    const k = rated.length;
+    const highest = SEV_ORDER[Math.min(...rated.map(statementRank))];
+    out += ` ${k} of them ${plural(k, 'is', 'are')} rated above INFO by ${plural(k, 'its', 'their')} producer (highest: ${highest}): `
+      + `read ${plural(k, 'it', 'them')} under Scope statements before relying on the chart.`;
+  }
+  if (unranked.length) {
+    const u = unranked.length;
+    out += ` ${u} of them ${plural(u, 'carries', 'carry')} a severity this report does not rank: read ${plural(u, 'it', 'them')} `
+      + 'under Scope statements before relying on the chart.';
+  }
+  return out;
+}
+
+// "N scope statement(s) … listed <where>". Every number counts ROWS.
+function statementRowsText(statements, where) {
+  const n = statements.length;
+  return `${n} scope ${plural(n, 'statement is', 'statements are')} listed ${where}`;
 }
 
 // "N coverage-gap row(s) … listed <where>: this is not a clean result." Printed only when nothing was counted, and then every
@@ -363,15 +422,23 @@ function hostAuditClause(audits) {
   return audits.length ? `${listJoin(audits.map((a) => `the ${escapeHtml(a.check)}`))} did not complete `
     + `(see ${plural(audits.length, 'its row', 'their rows')} in the plugin table above)` : null;
 }
-/** A zero-findings sentence: `lead`, then the gap rows and/or the audits, and ": this is not a clean result." said ONCE.
- *  With neither, null — the caller prints its bare sentence, byte-equal to before. */
-function notCleanSentence(lead, listed, where, audits) {
-  const clauses = [listed.length ? gapRowsText(listed, where) : null, audits].filter(Boolean);
+/** A zero-findings sentence: `lead`, then the gap rows, the scope statements and/or the audits, and ": this is not a clean
+ *  result." said ONCE. With none, null — the caller prints its bare sentence, byte-equal to before. G-73: a scope statement
+ *  takes its row out of every count, so beside one "no findings" would read as a clean result over a check that did not
+ *  run; it is named here as a gap is. */
+function notCleanSentence(lead, listed, where, audits, statements = []) {
+  const clauses = [listed.length ? gapRowsText(listed, where) : null,
+    statements.length ? statementRowsText(statements, where) : null, audits].filter(Boolean);
   if (!clauses.length) return null;
-  return `${lead}${clauses.length === 1 ? `, and ${clauses[0]}` : `, ${clauses[0]}, and ${clauses[1]}`}: this is not a clean result.`;
+  // One clause: ", and A"; two: ", A, and B" (both as before G-73). Three arise only beside a scope statement, and a gap clause
+  // carries a comma of its own, so they are kept apart by semicolons: ", A; B; and C".
+  const joined = clauses.length === 1 ? `, and ${clauses[0]}`
+    : clauses.length === 2 ? `, ${clauses[0]}, and ${clauses[1]}`
+      : `, ${clauses.slice(0, -1).join('; ')}; and ${clauses[clauses.length - 1]}`;
+  return `${lead}${joined}: this is not a clean result.`;
 }
 
-function renderCoverageSummary(model, findings, listed) {
+function renderCoverageSummary(model, findings, listed, statements = []) {
   const c = model.coverage;
   // CC-3: derived from WRITTEN, never REQUESTED. "Not reachable" is an AFFIRMATIVE negative
   // result — it tells the client a probe actually ran against that host and failed. A host that
@@ -453,15 +520,25 @@ function renderCoverageSummary(model, findings, listed) {
     }
     lines.push(`${p}</p>`);
   }
-  // v394 Q5: beside a gap, "no findings" is never the bare sentence — it would read as a clean result.
+  // G-73: the scope statements are COUNTED here (a count of ROWS, taken by the filter) and LISTED per host in the appendix.
+  // Nothing is printed when there is none, so a page without one is byte-identical to the page before G-73.
+  if (statements.length) {
+    const k = statements.length;
+    lines.push(`<p>${k} scope ${plural(k, 'statement', 'statements')} recorded, listed per host under Scope statements in the `
+      + `appendix at the severity ${plural(k, 'its producer', 'each producer')} wrote. A scope statement records a check its `
+      + 'producer did not run or a surface it does not examine: it is not a finding, and it is not counted in the severity '
+      + `chart or in Top Risks.${ratedStatementsSentence(statements)} ${receivedSentence(model, findings, listed, statements)}</p>`);
+  }
+  // v394 Q5: beside a gap, "no findings" is never the bare sentence — it would read as a clean result. G-73: nor beside a
+  // scope statement.
   if (!findings.length) {
     const lead = `No findings were recorded for the ${c.written} hosts scanned in this run`;
-    lines.push(`<p>${notCleanSentence(lead, listed, 'in the appendix', runAuditClause(model)) ?? `${lead}.`}</p>`);
+    lines.push(`<p>${notCleanSentence(lead, listed, 'in the appendix', runAuditClause(model), statements) ?? `${lead}.`}</p>`);
   }
   return lines.join('\n');
 }
 
-function renderCover(model, brand, renderedAt, findings, listed) {
+function renderCover(model, brand, renderedAt, findings, listed, statements = []) {
   const preparedClause = brand.preparedBy ? `Prepared by ${escapeHtml(brand.preparedBy)} · ` : '';
   const intro = 'This report lists the findings recorded by NSAuditor AI for the hosts and '
     + 'plugins named below. It is a print-ready HTML report.';
@@ -471,12 +548,12 @@ ${renderBrandBlock(brand)}
 <p class="run-dates">${preparedClause}Scan of ${model.coverage.requested} hosts started `
     + `${fmtDate(model.startedAt)} · Report rendered ${fmtDate(renderedAt)}.</p>
 <p>${intro}</p>
-${renderCoverageSummary(model, findings, listed)}
+${renderCoverageSummary(model, findings, listed, statements)}
 ${renderKevEpss(model)}
 </section>`;
 }
 
-function renderTopRisks(findings, listed, runAudits = null) {
+function renderTopRisks(findings, listed, runAudits = null, statements = []) {
   // A passing check is not a risk. PASS only stayed out of this section by ranking below
   // 105 real findings; on a CLEAN scan the section titled "Top Risks" would have listed
   // the passing checks themselves.
@@ -488,7 +565,7 @@ function renderTopRisks(findings, listed, runAudits = null) {
     return `<section id="top-risks">
 <h2>Top Risks</h2>
 <p>${rule}</p>
-<p>${notCleanSentence('No findings were recorded in this run', listed, 'in the appendix', runAudits)
+<p>${notCleanSentence('No findings were recorded in this run', listed, 'in the appendix', runAudits, statements)
     ?? 'No findings were recorded in this run.'}</p>
 </section>`;
   }
@@ -557,9 +634,9 @@ ${rows}
 </table>`;
 }
 
-function renderFindingsTable(findings, listed = [], audits = null) {
+function renderFindingsTable(findings, listed = [], audits = null, statements = []) {
   if (!findings.length) {
-    const s = notCleanSentence('No findings were recorded for this host', listed, 'below', audits);
+    const s = notCleanSentence('No findings were recorded for this host', listed, 'below', audits, statements);
     return s ? `<p>${s}</p>` : '<p>No findings recorded for this host.</p>';
   }
   const rows = findings.slice().sort(comparePresentation).map((f) => `<tr data-row-severity="${chartSev(f.severity)}">
@@ -631,6 +708,40 @@ ${rows}
 // table but the final one's. The fix uses `h.findings` directly (already correctly scoped per
 // directory, never re-derived) and keys the plugin-status lookup by `dir`, which is unique per
 // scan attempt by construction (`path.basename(outDir)`, timestamped — cli.mjs).
+// G-73 (C2 of the N247 fix series): a host's scope statements, in their own table. Each row is countable by its own
+// attribute and carries NO data-row-severity and no sev- class (the chart/table invariant counts data-row-severity rows, and
+// a statement is in neither). The severity is the producer's, as written, in plain text: a statement rated above INFO is
+// listed with that rating and drawn in no bar. '' when the host has none, so a host without one renders byte-identical to
+// the page before G-73.
+// Verdict R-1: the rows are ordered by SEVERITY ONLY, so a rated statement leads its table; within one severity they keep the
+// order they were given (Array.prototype.sort is stable). Not comparePresentation: its port key would reorder an all-INFO
+// table (tcp/22 before tcp/111), and an all-INFO table stays byte-equal to the one before R-1. R-8: the rank is the trimmed
+// severity's, and a word outside the six sorts after LOW and before INFO (statementRank).
+function renderScopeStatements(statements) {
+  if (!statements.length) return '';
+  const k = statements.length;
+  const rows = statements.slice().sort((a, b) => statementRank(a) - statementRank(b)).map((f) => `<tr data-scope-statement="true">
+<td>${escapeHtml(f.host)}</td>
+<td>${f.port != null ? escapeHtml(String(f.port)) : ''}</td>
+<td>${escapeHtml(f.severity)}</td>
+<td>${escapeHtml(f.title ?? untitledLabel(f))}</td>
+<td>${escapeHtml(f.detail ?? '')}</td>
+</tr>`).join('\n');
+  const intro = `${k} ${plural(k, 'row', 'rows')} on this host ${plural(k, 'is a scope statement', 'are scope statements')}: `
+    + `${plural(k, 'it records', 'each records')} a check its producer did not run or a surface it does not examine. `
+    + `${plural(k, 'It is', 'They are')} not ${plural(k, 'a finding', 'findings')}, ${plural(k, 'is', 'are')} not counted in the `
+    + `severity chart or in Top Risks, and ${plural(k, 'is', 'are')} listed at the severity ${plural(k, 'its producer', 'each producer')} wrote.`;
+  return `
+<h4>Scope statements</h4>
+<p>${intro}</p>
+<table class="scope-statements">
+<thead><tr><th>Host</th><th>Port</th><th>Severity</th><th>Statement</th><th>Detail</th></tr></thead>
+<tbody>
+${rows}
+</tbody>
+</table>`;
+}
+
 function renderAppendix(model) {
   const pluginByDir = new Map((model.plugins?.byHost ?? []).map((h) => [h.dir, h.status]));
   // B34: each host's own set, keyed by DIRECTORY as its plugin table is (CC-2) — never the run's.
@@ -639,13 +750,13 @@ function renderAppendix(model) {
   const sections = (model.hosts ?? []).map((h) => {
     // G-72 (v394 Q4 b): the SECOND array. The cover, Top Risks and the chart read the flattened model.findings; this section
     // reads each host's own list, so it goes through the same partitionRows.
-    const { counted: findings, listed: gaps } = partitionRows(h.findings ?? []);
+    const { counted: findings, listed: gaps, statements } = partitionRows(h.findings ?? []);
     const reach = h.up ? 'reachable' : 'not reachable';
     return `<section class="host">
 <h3>${escapeHtml(h.host)} — ${reach}</h3>
 <p class="dir">Evidence directory: ${escapeHtml(h.dir ?? '')}</p>
 ${renderPluginStatus(pluginByDir.get(h.dir))}
-${renderFindingsTable(findings, gaps, hostAuditClause(auditsByDir.get(h.dir) ?? []))}${renderCoverageGaps(gaps)}
+${renderFindingsTable(findings, gaps, hostAuditClause(auditsByDir.get(h.dir) ?? []), statements)}${renderCoverageGaps(gaps)}${renderScopeStatements(statements)}
 </section>`;
   }).join('\n');
 
@@ -822,6 +933,32 @@ function deltaRow(bucket, f, basis) {
     + `<td>${escapeHtml(basis)}</td></tr>`;
 }
 
+// C2 of the N247 fix series: the os-family-read statements of the two runs, as two labelled lists. Each line opens with the
+// row's host and port (verdict R-2: on a multi-host --since two hosts' statements were otherwise the same line), then the
+// row's own title and description: `<host> · port <N> — <title> — <description>`, or `· no port recorded` when the decision's
+// port token is 'none', and `host not recorded` for a row with no host. Present only when either run carries one; a static
+// scope marker is not listed here.
+const OS_FAMILY_STATEMENTS_HEADING = 'Checks not run on an operating-system reading (unverified)';
+const OS_FAMILY_STATEMENTS_SENTENCE = 'A producer recorded that it did not run these checks because the scan read the host\'s '
+  + 'operating system as a family the check is not written for. The reading is not verified. A finding such a check writes '
+  + 'is not compared between the two scans.';
+function osFamilyLinePrefix(r) {
+  const host = r.host != null && String(r.host).trim() !== '' ? escapeHtml(String(r.host)) : 'host not recorded';
+  const port = typeof r.portToken === 'string' && /^[0-9]+$/.test(r.portToken) ? `port ${r.portToken}` : 'no port recorded';
+  return `${host} · ${port}`;
+}
+function renderOsFamilyStatements(delta) {
+  const b = delta.coverage?.osFamilyStatementsInBaseline ?? [];
+  const c = delta.coverage?.osFamilyStatementsInCurrent ?? [];
+  if (b.length + c.length === 0) return '';
+  const list = (label, rows) => `<p class="delta-os-list"><strong>${escapeHtml(`${label} (${rows.length})`)}</strong></p>\n`
+    + (rows.length === 0 ? '<p>none</p>\n'
+      : `<ul>\n${rows.map((r) => `<li>${osFamilyLinePrefix(r)} — ${escapeHtml(r.title)}`
+        + `${r.detail ? ` — ${escapeHtml(r.detail)}` : ''}</li>`).join('\n')}\n</ul>\n`);
+  return `<h3>${escapeHtml(OS_FAMILY_STATEMENTS_HEADING)}</h3>\n<p>${escapeHtml(OS_FAMILY_STATEMENTS_SENTENCE)}</p>\n`
+    + list('In the baseline run', b) + list('In this run', c);
+}
+
 function renderDelta(delta) {
   if (!delta) return '';   // no `--since` was asked for: no section, never an empty or invented one.
 
@@ -867,7 +1004,7 @@ ${delta.notComparable.length ? `<p class="delta-nc-note">${escapeHtml(String(del
 <tbody>
 ${rows}
 </tbody></table>
-<div class="delta-limits">
+${renderOsFamilyStatements(delta)}<div class="delta-limits">
 ${delta.limits.map((l) => `<p class="limit">${escapeHtml(l)}</p>`).join('\n')}
 </div>
 </section>`;
@@ -886,7 +1023,7 @@ export function renderExecutiveReport(model, brand, { renderedAt = new Date(), d
   // keeps every row — the delta view (scan_delta_view.mjs) needs the gap rows and the Jira export keeps them on purpose — so
   // the partition is here, in the one renderer, over BOTH arrays: the flattened list below (cover, Top Risks, chart) and each
   // host's list (renderAppendix).
-  const { counted: findings, listed } = partitionRows(model.findings ?? []);
+  const { counted: findings, listed, statements } = partitionRows(model.findings ?? []);
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -897,8 +1034,8 @@ export function renderExecutiveReport(model, brand, { renderedAt = new Date(), d
 <style>${CSS}</style>
 </head>
 <body>
-${renderCover(model, brand, renderedAt, findings, listed)}
-${renderTopRisks(findings, listed, runAuditClause(model))}
+${renderCover(model, brand, renderedAt, findings, listed, statements)}
+${renderTopRisks(findings, listed, runAuditClause(model), statements)}
 ${renderDelta(delta)}
 <section id="chart">
 <h2>Severity Distribution</h2>

@@ -25,7 +25,7 @@ import {
 } from './run_record.mjs';
 import { CE_RETENTION_MS } from './scan_history.mjs';
 import { canonicalHost } from './cloud_providers.mjs';
-import { isUdpTransport, TRANSPORT_OF_LABEL } from './scan_delta.mjs';
+import { isUdpTransport, TRANSPORT_OF_LABEL, isScopeStatement } from './scan_delta.mjs';
 
 const refuse = (reason, message) => ({ ok: false, reason, message });
 
@@ -242,6 +242,11 @@ export function shapeFinding(host, f, plugin = null, pluginName = null) {
     // a correction to its WORDING read as one finding resolved and another appearing. Carried on the
     // finding for the same reason as `evidenceGap`: that is where the producer already writes it.
     deferredScope: f?.details?.deferredScope === true,
+    // C2 of the N247 fix series: a PER-SCAN statement's basis, and the titles of the findings it stands in for
+    // (scan_delta.mjs osFamilyScopeHolds). Read off the envelope as shape parity with the queue, where the producer writes
+    // them; strings only, never coerced.
+    scopeBasis: typeof f?.details?.scopeBasis === 'string' ? f.details.scopeBasis : null,
+    scopeTitles: Array.isArray(f?.details?.scopeTitles) ? f.details.scopeTitles.filter((t) => typeof t === 'string') : [],
     // ⚠️ IDENTITY MUST NEVER BE COMPUTED OVER A TRUNCATED STRING, and these two exist because it
     // was. Plugin 1170 emits no `title`, so one is synthesised from `issues` and CUT AT 160 CHARS
     // — and on a live estate three ingress rules on ONE security group (PostgreSQL 5432, SSH 22,
@@ -360,6 +365,11 @@ function shapeQueueEntry(host, q) {
     // envelope path, so a queue producer that starts declaring a boundary is set aside on the day it
     // does, rather than paired. Exactly `true`, as above; pinned in both directions by test.
     deferredScope: q?.evidence?.raw?.deferredScope === true,
+    // C2 of the N247 fix series: Enterprise's config_agent writes a PER-SCAN statement on the queue,
+    // `scopeBasis: 'os-family-read'`, naming in `scopeTitles` the findings its check would have written. The delta and
+    // Enterprise's MTTR hold a prior row by them (scan_delta.mjs osFamilyScopeHolds). Strings only, never coerced.
+    scopeBasis: typeof q?.evidence?.raw?.scopeBasis === 'string' ? q.evidence.raw.scopeBasis : null,
+    scopeTitles: Array.isArray(q?.evidence?.raw?.scopeTitles) ? q.evidence.raw.scopeTitles.filter((t) => typeof t === 'string') : [],
     id: q?.id ?? null,
   };
 }
@@ -419,11 +429,12 @@ export function isGapOnly(f) {
   return isCoverageGap(f) && f?.gapOnly === true;
 }
 
-// Every row the history count leaves out: the coverage gaps, and the declared scope statements. ⚠️ G-73: the executive html
-// counts the scope statements in its bars; partitionRows in utils/executive_report.mjs is the one place to change that (the
-// rows then need a listing of their own, not "Coverage gaps").
+// Every row the history count leaves out: the coverage gaps, and the declared scope statements (scan_delta.mjs's
+// isScopeStatement, imported, so the history, the delta and the executive html set aside the same rows). G-73 (C2 of the
+// N247 fix series): the executive html no longer counts the scope statements in its severity bars or totals;
+// partitionRows in utils/executive_report.mjs lists them apart under "Scope statements", at the severity each producer wrote.
 export function isNotCounted(f) {
-  return isCoverageGap(f) || f?.deferredScope === true;
+  return isCoverageGap(f) || isScopeStatement(f);
 }
 
 // G-72 (v394 Q1): the text a report shows for a coverage-gap row. TITLE ONLY: no field is added to the shaped row, which

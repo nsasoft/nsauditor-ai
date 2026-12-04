@@ -314,7 +314,7 @@ export const NOT_COMPARABLE_REASONS = Object.freeze([
   PLUGIN_NOT_MEASURED_REASON,      // the plugin was attempted on the host and errored / timed out / was skipped
   'framework-enumeration-changed', // the control left or joined the enumeration between the runs
   IDENTITY_BASIS_CHANGED_REASON,   // the producer changed WHAT IT NAMES between the two releases
-  SCOPE_NOT_SCANNED_REASON,        // the finding's coverage unit was outside the OTHER run's recorded scope
+  SCOPE_NOT_SCANNED_REASON,        // the finding's coverage unit was outside the OTHER run's recorded scope, or the OTHER run's producer recorded that the check writing it did not run on that run's operating-system reading
   PROBE_NOT_MEASURED_REASON,       // a probe ran on the finding's port, open per the port scanner, and did not complete there
   PORT_NOT_MEASURED_REASON,        // the finding's port was open in its run and neither open nor closed in the other (filtered / unprobed)
   VULNERABILITY_DATA_CHANGED_REASON, // a CVE row in one run only, the same program AND version identified on its port in both
@@ -561,7 +561,7 @@ export const VIEW_REFUSAL_REASONS = Object.freeze([
 // the input. `tests/delta_boundary_contract.test.mjs` asserts CONSUMED ⊆ EMITTED ∪ DECLARED_ABSENT
 // against the REAL loader, so the fourth instance fails by name instead of shipping.
 export const CONSUMED_FINDING_FIELDS = ['host', 'plugin', 'pluginName', 'producerKind', 'evidenceGap', 'gapClass', 'deferredScope',
-  'contentDigest', 'identityQualifier', 'resource', 'region', 'port', 'protocol', 'title', 'severity', 'control'];
+  'scopeBasis', 'scopeTitles', 'contentDigest', 'identityQualifier', 'resource', 'region', 'port', 'protocol', 'title', 'severity', 'control'];
 
 // Fields this module WRITES onto its output records; they are never read from a loaded finding,
 // so they must not be demanded of the loader. Declared so the derivation can subtract them.
@@ -693,6 +693,65 @@ export const cmpVersion = (a, b) => {
 // The host is compared by `hostKey` (census G6): one host is one host whatever case it was typed in.
 const keyOf = (f) => [hostKey(f.host), f.plugin, f.resource ?? '-', f.port ?? '-',
   f.region ?? '-', f.identityQualifier ?? '-', f.title, f.contentDigest ?? '-'].join('|');
+
+// ⚠️ A PER-SCAN APPLICABILITY STATEMENT (C2 of the N247 fix series). A producer that did not run a check because
+// THIS scan read the host's operating system as a family the check is not written for writes one INFO row per matching
+// service and check: `deferredScope` with `scopeBasis: 'os-family-read'`, naming in `scopeTitles` the titles of the
+// findings that check writes (Enterprise's config_agent today). Community holds none of those titles; the decision is
+// generic. A row of THAT producer on THAT host and port whose title the statement lists is not comparable between the
+// two scans, in either direction: the check did not run on the statement's side, so the row's absence there is not a
+// fix and its presence on the other side is not new. EXPORTED because Enterprise's MTTR makes the same decision for
+// the same pair (a prior row held, never closed) and must not restate it.
+// The PORT: a whole number from 1 to 65535, as a number or as text that is digits once trimmed ("0x16" and "2e1" are
+// not ports, though Number() reads them as 22 and 20: verdict G-3); anything else is "no port", which matches only
+// another no-port row (stated limit: a statement with no port holds every prior no-port row of its titles from that
+// producer on that host). A row carrying BOTH flags is a GAP and holds nothing here, as everywhere in this module.
+export const OS_FAMILY_READ_SCOPE_BASIS = 'os-family-read';
+
+// THE ONE SPELLING of "this shaped row is a scope statement": its producer declared a boundary (`deferredScope`, exactly
+// true) and did not also flag the row as a gap. A row carrying BOTH flags is a GAP everywhere: "could not read" outranks
+// "does not examine". EXPORTED because three readers must agree on the same rows (C2 of the N247 fix series, D7b / G-73):
+// this delta sets them aside before pairing, the history count leaves them out (report_inputs.mjs isNotCounted), and the
+// executive html draws them in no severity bar and lists them apart (executive_report.mjs partitionRows). Each imports it.
+// Spelled `f.<field>` behind a null guard, never `f?.`: tests/delta_boundary_contract.test.mjs derives the fields this
+// module reads from `f.<field>` in its source, and an optional chain here hid `deferredScope` from that census.
+export function isScopeStatement(f) {
+  return f != null && f.deferredScope === true && f.evidenceGap !== true;
+}
+const scopePortToken = (port) => {
+  const n = typeof port === 'string' ? (/^[0-9]+$/.test(port.trim()) ? Number(port.trim()) : null) : port;
+  return Number.isInteger(n) && n > 0 && n <= 65535 ? String(n) : 'none';
+};
+const osScopeKey = (host, plugin, port) => `${hostKey(host)}|${plugin}|${scopePortToken(port)}`;
+
+/** One side's holds: `host|producer|port` → the set of titles its os-family-read statements stand in for. */
+export function osFamilyScopeHolds(findings) {
+  const holds = new Map();
+  for (const f of Array.isArray(findings) ? findings : []) {
+    if (!isScopeStatement(f) || f.scopeBasis !== OS_FAMILY_READ_SCOPE_BASIS
+      || f.plugin == null || !Array.isArray(f.scopeTitles)) continue;
+    const listed = f.scopeTitles.filter((t) => typeof t === 'string' && t !== '');
+    if (listed.length === 0) continue;
+    const k = osScopeKey(f.host, f.plugin, f.port);
+    holds.set(k, new Set([...(holds.get(k) ?? []), ...listed]));
+  }
+  return holds;
+}
+
+/** One side's os-family-read statements as the delta page lists them: the row's host, its port token (the decision's own:
+ *  digits, or 'none'), its title and description. */
+function osFamilyStatementsOf(findings) {
+  return (Array.isArray(findings) ? findings : [])
+    .filter((f) => isScopeStatement(f) && f.scopeBasis === OS_FAMILY_READ_SCOPE_BASIS)
+    .map((f) => ({ host: f.host ?? null, plugin: f.plugin ?? null, port: f.port ?? null, portToken: scopePortToken(f.port),
+      title: f.title ?? '', detail: f.detail ?? null }));
+}
+
+/** Is the row (its host, producer, port and title) held by `holds` (osFamilyScopeHolds of the OTHER scan)? */
+export function heldByOsFamilyScope(holds, f) {
+  if (!(holds instanceof Map) || holds.size === 0 || !f || f.plugin == null || typeof f.title !== 'string') return false;
+  return holds.get(osScopeKey(f.host, f.plugin, f.port))?.has(f.title) === true;
+}
 
 // A plugin status that means THE SURFACE WAS NOT READ. `ran` is the only status that licenses a
 // comparison; the rest are the machine saying so itself.
@@ -906,10 +965,10 @@ const scopeOf = (side) => {
   // ⚠️ SCOPE STATEMENTS — a producer's own declaration of what it does NOT examine
   // (`details.deferredScope`). Not an exposure and not a gap: set aside here, beside the gaps, so the
   // pairing below never sees them and a reworded boundary cannot read as a fix plus a new finding.
-  // A row carrying BOTH flags is a GAP: "could not read" outranks "does not examine".
+  // A row carrying BOTH flags is a GAP: "could not read" outranks "does not examine" (isScopeStatement).
   const statements = new Map();
   for (const fi of side?.findings ?? []) {
-    if (fi?.deferredScope === true && fi?.evidenceGap !== true && fi.plugin != null) {
+    if (isScopeStatement(fi) && fi.plugin != null) {
       const k = `${keyHost(fi.host)}|${fi.plugin}`;
       statements.set(k, [...(statements.get(k) ?? []), fi.title ?? '']);
     }
@@ -931,6 +990,9 @@ const scopeOf = (side) => {
   }
   return {
     hosts, hostNames, plugins, gaps, statements,
+    // C2: this side's os-family-read statements, by host, producer and port.
+    osScope: osFamilyScopeHolds(side?.findings),
+    osStatements: osFamilyStatementsOf(side?.findings),
     // The ports this side could not measure, keyed `hostKey|port` (EE 1.1.0 build 9).
     portGaps: portsNotMeasured(side?.findings),
     // What this side's PORT SCANNER recorded, per host (EE 1.1.0 build 12): present only where 003 RAN and wrote
@@ -1118,6 +1180,25 @@ function incomparabilityReason(f, mine, theirs, names) {
   // operator action and nothing in the record could tell it from remediation.
   const scopeMiss = scopeNotScanned(f, mine, theirs, names);
   if (scopeMiss) return { reason: SCOPE_NOT_SCANNED_REASON, detail: scopeMiss };
+  // ⚠️ THE CHECK DID NOT RUN THERE ON THAT SCAN'S OPERATING-SYSTEM READING (C2) — the same reason, because it is
+  // the same fact one level down: the surface was not looked at. Its own sentence, keyed on the FRAME: disappeared, the
+  // statement is this run's; appeared, it is the baseline's and the finding is open now. The producer is the row's own
+  // field, so it prints on one line (a line break in it becomes a space); the page escapes it as every other cell.
+  if (heldByOsFamilyScope(theirs.osScope, f)) {
+    const portToken = scopePortToken(f.port);
+    const where = portToken === 'none' ? ' for this service (no port recorded)' : ` on port ${portToken}`;
+    const producer = `${producerNoun(f)} ${producerLabel(f)}`.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ');
+    const detail = names === FRAME_APPEARED
+      ? `${producer} recorded in the baseline run that the check writing this finding did not run${where}, because that `
+        + 'run read the host\'s operating system as a family the check is not written for (a reading the scanner does not '
+        + 'verify). The finding is open in this run. It is not reported as new: whether it was present at the baseline is '
+        + 'not known from these two runs.'
+      : `${producer} recorded in this run that the check writing this finding did not run${where}, because this run read `
+        + 'the host\'s operating system as a family the check is not written for (a reading the scanner does not verify). '
+        + 'It is not reported as fixed; a scan that reads the host as the family the check is written for, or that finds '
+        + 'the service closed, decides it.';
+    return { reason: SCOPE_NOT_SCANNED_REASON, detail };
+  }
 
   // ⚠️ `theirs` ONLY, AND THE `?? mine.gaps` THAT USED TO SIT HERE WAS WRONG IN BOTH HALVES.
   // A gap says "this run could not read that surface", so it explains what a run is MISSING —
@@ -1565,8 +1646,7 @@ export function buildScanDelta({ baseline, current }) {
   // `gap-leg` scenario read `1 new · 1 resolved` where the honest answer is `0 new · 0 resolved`.
   const isGap = (f) => f.evidenceGap === true;
   // A declared scope boundary is set aside the same way (read into `scopeOf` as a statement); a row
-  // flagged as both is a gap, which the line above already removes.
-  const isScopeStatement = (f) => f.deferredScope === true;
+  // flagged as both is a gap, which the line above already removes (and which isScopeStatement refuses as well).
   // (The CVE mapper's lookup-gap rows stay PAIRED — unchanged when both runs carry one, which the mapper-gap corpus
   // leg pins — and one present on ONE side only is refused in `incomparabilityReason`, never NEW or RESOLVED.)
   const bFind = (baseline?.findings ?? []).filter((f) => !isGap(f) && !isScopeStatement(f));
@@ -1664,6 +1744,10 @@ export function buildScanDelta({ baseline, current }) {
       // examine is a fact about its scope, not a finding that can be fixed or appear.
       scopeStatementsInBaseline: statementList(bScope),
       scopeStatementsInCurrent: statementList(cScope),
+      // C2: the os-family-read statements, with their own text, for the page's own section. Present only when
+      // either run carries one, so every other delta is what it was.
+      ...(bScope.osStatements.length + cScope.osStatements.length > 0
+        ? { osFamilyStatementsInBaseline: bScope.osStatements, osFamilyStatementsInCurrent: cScope.osStatements } : {}),
     },
   };
 }

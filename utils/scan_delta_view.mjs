@@ -215,6 +215,12 @@ export async function buildSinceView({ outRoot, model, since, allowPartial, tier
   for (const f of delta.notComparable) {
     out.push(`[report]   NOT COMPARABLE (${f.direction})  ${f.title}${f.resource ? ` (${f.resource})` : ''} — ${f.reason}: ${f.detail}`);
   }
+  // C2: ONE count line for the os-family-read statements, no rows (the page lists them).
+  const osB = delta.coverage?.osFamilyStatementsInBaseline ?? [];
+  const osC = delta.coverage?.osFamilyStatementsInCurrent ?? [];
+  if (osB.length + osC.length > 0) {
+    out.push(`[report]   CHECKS NOT RUN on an operating-system reading (unverified): ${osB.length} in the baseline run · ${osC.length} in this run`);
+  }
   for (const l of delta.limits) out.push(`[report]   LIMIT: ${l}`);
   return { code: 0, out, err, delta };
 }
