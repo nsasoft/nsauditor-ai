@@ -8,6 +8,9 @@ import { execFile } from "node:child_process";
 import net from "node:net";
 import { isPrivateLike } from '../utils/net_validation.mjs';
 import { pinnedAddressFor } from '../utils/scan_pin.mjs';
+// N247(a): the ONE builder of ping arguments lives in utils/ping_args.mjs (shared with plugin 005); re-exported here.
+import { pingArgs } from '../utils/ping_args.mjs';
+export { pingArgs };
 
 const execFileP = promisify(execFile);
 const isWin = process.platform === "win32";
@@ -138,19 +141,6 @@ function osFromTtl(initial) {
   if (initial >= 254 && initial <= 255) return "Cisco/Solaris or RTOS/IoT";
   if (initial >= 30 && initial <= 32) return "Older system or custom embedded";
   return `Custom/Proprietary (TTL=${initial})`;
-}
-
-/**
- * The `ping` arguments for ONE Echo Request to `target` on `platform`, waiting `timeoutMs` for the reply.
- * The wait flag's unit differs by platform: darwin and freebsd take `-W` in MILLISECONDS (macOS `man ping`: "Time in
- * milliseconds to wait for a reply for each packet sent"); linux (iputils) and every other non-win32 platform keep
- * `-W` in seconds (openbsd, netbsd, sunos, aix and android unchanged, not measured); win32 takes `-w` in milliseconds.
- * Until N247(a) every non-win32 platform got seconds, so at the 5000 ms default a Mac waited 5 ms.
- */
-export function pingArgs(platform, timeoutMs, target) {
-  if (platform === "win32") return ["-n", "1", "-w", String(timeoutMs), target];
-  if (platform === "darwin" || platform === "freebsd") return ["-c", "1", "-W", String(timeoutMs), target];
-  return ["-c", "1", "-W", String(Math.ceil(timeoutMs / 1000)), target];
 }
 
 export default {
