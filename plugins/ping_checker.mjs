@@ -140,6 +140,19 @@ function osFromTtl(initial) {
   return `Custom/Proprietary (TTL=${initial})`;
 }
 
+/**
+ * The `ping` arguments for ONE Echo Request to `target` on `platform`, waiting `timeoutMs` for the reply.
+ * The wait flag's unit differs by platform: darwin and freebsd take `-W` in MILLISECONDS (macOS `man ping`: "Time in
+ * milliseconds to wait for a reply for each packet sent"); linux (iputils) and every other non-win32 platform keep
+ * `-W` in seconds (openbsd, netbsd, sunos, aix and android unchanged, not measured); win32 takes `-w` in milliseconds.
+ * Until N247(a) every non-win32 platform got seconds, so at the 5000 ms default a Mac waited 5 ms.
+ */
+export function pingArgs(platform, timeoutMs, target) {
+  if (platform === "win32") return ["-n", "1", "-w", String(timeoutMs), target];
+  if (platform === "darwin" || platform === "freebsd") return ["-c", "1", "-W", String(timeoutMs), target];
+  return ["-c", "1", "-W", String(Math.ceil(timeoutMs / 1000)), target];
+}
+
 export default {
   id: "001",
   name: "Ping Checker",
@@ -160,9 +173,7 @@ export default {
     const cmd = "ping";
     // R1b (EE 2.0.0): ping resolves through the OS, so it is handed the pinned address (utils/scan_pin.mjs), or the name.
     const pingTarget = pinnedAddressFor(host, { prefer: 4 }) ?? host;
-    const args = isWin
-      ? ["-n", "1", "-w", String(timeoutMs), pingTarget]
-      : ["-c", "1", "-W", String(Math.ceil(timeoutMs / 1000)), pingTarget];
+    const args = pingArgs(process.platform, timeoutMs, pingTarget);
 
     const data = [];
     let up = false;

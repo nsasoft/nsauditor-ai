@@ -3,7 +3,8 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import net from "node:net";
-import ping from "../plugins/ping_checker.mjs";
+import { execFile, execFileSync } from "node:child_process";
+import ping, * as pingModule from "../plugins/ping_checker.mjs";
 
 /**
  * Helper: stub net.Socket.prototype.connect so every new socket immediately
@@ -271,4 +272,73 @@ test("Ping Checker: context.tcpOpen handles missing/non-Set gracefully", async (
     fallback: true
   });
   assert.ok(typeof res3.up === "boolean", "Should not crash without context");
+});
+
+// ── N247(a): the wait flag's unit by platform (PREREG C1, architect verdict 6a266b8e…2558 C1) ──────────────
+// macOS `man ping` (Darwin 27.2.0): "-W waittime  Time in milliseconds to wait for a reply for each packet sent".
+// The plugin passed ceil(timeoutMs / 1000) there on every platform but win32, so at the 5000 ms default a Mac waited
+// 5 ms, the echo failed, and 001 fell to the TCP-ACK probe and then to the ARP vendor hint for its OS label.
+
+const DOC_TARGET = "192.0.2.10";
+const seconds = (ms) => ["-c", "1", "-W", String(Math.ceil(ms / 1000)), DOC_TARGET];
+const millis = (ms) => ["-c", "1", "-W", String(ms), DOC_TARGET];
+/** Every platform, with how its row is known. Fourth quadrant first: the rows the defect does not touch. */
+const PING_TABLE = [
+  { platform: "linux", basis: "unchanged (iputils: -W in seconds)", want: seconds },
+  { platform: "win32", basis: "unchanged (-w in milliseconds)", want: (ms) => ["-n", "1", "-w", String(ms), DOC_TARGET] },
+  ...["openbsd", "netbsd", "sunos", "aix", "android"].map((platform) => ({ platform, basis: "unchanged, not measured", want: seconds })),
+  { platform: "darwin", basis: "FIXED, MEASURED: man ping on Darwin 27.2.0 (-W in milliseconds) and leg (ii)", want: millis },
+  { platform: "freebsd", basis: "FIXED, REASONED: FreeBSD ping(8) documents -W in milliseconds; not measured here", want: millis },
+];
+
+test("N247(a) (i) pingArgs: darwin and freebsd wait in milliseconds; linux and the rest keep seconds; win32 unchanged — at the 5000 ms default and at 1500 ms", (t) => {
+  assert.equal(typeof pingModule.pingArgs, "function", "the platform argument builder is exported as pingArgs");
+  for (const { platform, basis, want } of PING_TABLE) {
+    for (const ms of [5000, 1500]) {
+      assert.deepEqual(pingModule.pingArgs(platform, ms, DOC_TARGET), want(ms), `${platform} at ${ms} ms (${basis})`);
+    }
+    t.diagnostic(`${platform.padEnd(8)} ping ${pingModule.pingArgs(platform, 5000, DOC_TARGET).join(" ")} — ${basis}`);
+  }
+  assert.deepEqual(pingModule.pingArgs("haiku", 5000, DOC_TARGET), seconds(5000), "a platform outside the table keeps seconds");
+});
+
+const TIMEOUT_MS = 3000;
+const LOWER_BOUND_MS = 2000;
+const SILENT = "127.0.0.2";
+/** One run of the real binary, timed; it never throws. */
+function timedPing(args, timeout) {
+  return new Promise((resolve) => {
+    const t0 = performance.now();
+    execFile("ping", args, { windowsHide: true, timeout }, (err, stdout) =>
+      resolve({ ms: Math.round(performance.now() - t0), reply: /ttl=/i.test(String(stdout ?? "")), error: err?.code ?? null }));
+  });
+}
+
+test(`N247(a) (ii) the real ping on this machine waits the timeout: against ${SILENT} (no reply, routed on loopback) run() takes at least ${LOWER_BOUND_MS} ms of a ${TIMEOUT_MS} ms timeout, and so do the built arguments`, async (t) => {
+  t.diagnostic(`timeout ${TIMEOUT_MS} ms; lower bound ${LOWER_BOUND_MS} ms; address ${SILENT}`);
+  // Measured on Darwin 27.2.0 before this fix: the OLD `-W 3` returns in about 1,011 ms (ping waits about 1 s anyway),
+  // the fixed `-W 3000` in about 4,013 ms, so a bound under about 1.2 s cannot tell the two apart (trap 261).
+  if (!["darwin", "freebsd"].includes(process.platform)) {
+    t.skip(`NOT MEASURABLE on ${process.platform}: ${SILENT} answers on Linux (the whole 127/8 is local) and the other platforms are not measured; leg (i) stands alone`);
+    return;
+  }
+  let route = "";
+  try { route = execFileSync("route", ["-n", "get", SILENT], { encoding: "utf8", timeout: 5000 }); } catch { route = ""; }
+  if (!/interface:\s*lo0\b/.test(route)) { t.skip(`NOT MEASURABLE: ${SILENT} is not routed on lo0 here; leg (i) stands alone`); return; }
+  const control = await timedPing(["-c", "1", "127.0.0.1"], 5000);
+  if (!control.reply) { t.skip("NOT MEASURABLE: the control ping to 127.0.0.1 got no reply; leg (i) stands alone"); return; }
+
+  const t0 = performance.now();
+  const res = await ping.run(SILENT, null, { timeoutMs: TIMEOUT_MS, fallback: false });
+  const runMs = Math.round(performance.now() - t0);
+  t.diagnostic(`run("${SILENT}", { timeoutMs: ${TIMEOUT_MS}, fallback: false }): ${runMs} ms, up ${res.up}`);
+  assert.equal(res.up, false, `${SILENT} gave no reply (premise)`);
+  assert.ok(runMs >= LOWER_BOUND_MS, `run() returned in ${runMs} ms, under ${LOWER_BOUND_MS} ms of a ${TIMEOUT_MS} ms timeout: the echo did not wait the timeout (the wait flag is in the wrong unit)`);
+
+  assert.equal(typeof pingModule.pingArgs, "function", "the platform argument builder is exported as pingArgs");
+  const args = pingModule.pingArgs(process.platform, TIMEOUT_MS, SILENT);
+  const raw = await timedPing(args, TIMEOUT_MS + 1000);
+  t.diagnostic(`ping ${args.join(" ")}: ${raw.ms} ms, reply ${raw.reply}`);
+  assert.equal(raw.reply, false, `${SILENT} gave no reply (premise)`);
+  assert.ok(raw.ms >= LOWER_BOUND_MS, `the built arguments returned in ${raw.ms} ms, under ${LOWER_BOUND_MS} ms`);
 });
