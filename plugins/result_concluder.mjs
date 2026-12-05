@@ -116,6 +116,8 @@ function pickOs(currentOs, currentVersion, candidateOs, candidateVersion, source
   }
   return { os: currentOs, osVersion: currentVersion, source: curSource };
 }
+// Exported (N248) so plugin_manager and syn_scanner write ctx.os through this same choice; there is no second copy.
+export { pickOs };
 
 // Generic fallback when a plugin provides no adapter
 function fallbackRecord(pluginName, result) {

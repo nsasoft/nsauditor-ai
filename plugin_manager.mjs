@@ -27,6 +27,7 @@ import { mapLimit } from './utils/concurrency.mjs';
 // from a plugin's result is written downstream. A plugin's own console output and its writes into the shared context
 // do not pass here. See utils/plugin_output_scrub.mjs for what is walked and the stated limits.
 import { scrubPluginOutput, scrubThrown } from './utils/plugin_output_scrub.mjs';
+import { pickOs } from './plugins/result_concluder.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 
@@ -331,7 +332,8 @@ function udpRowAnswered(d, info) {
 }
 
 // Heuristics to update context from any plugin's result
-function updateContextFromResult(mod, result, ctx) {
+// `source` is the wrapped result's `String(id || name)`, the string the concluder passes to pickOs for the same result.
+function updateContextFromResult(mod, result, ctx, source) {
   try {
     const id = String(mod?.id || "");
     const name = safeLower(mod?.name);
@@ -343,7 +345,12 @@ function updateContextFromResult(mod, result, ctx) {
     if (result?.os) {
       const label = String(result.os || "").trim();
       if (label && label.toLowerCase() !== "unknown") {
-        ctx.os = ctx.os || label;
+        // N248: ctx.os is the label the concluder would keep from the labels returned so far (its own pickOs, given the
+        // raw value and the source it reads), not the first one. The filter above is unchanged, so every reader that
+        // tests ctx.os for truthiness decides as before.
+        const picked = pickOs(ctx.os, null, result.os, null, source, ctx.osSource);
+        ctx.os = picked.os;
+        ctx.osSource = picked.source;
         if (/ping/i.test(name)) ctx.pingOs = label;
         if (/arp/i.test(name)) ctx.arpOs = label;
         ctx.guessedOs = ctx.guessedOs || label;
@@ -996,7 +1003,7 @@ export class PluginManager {
         vlog(`${mod.name} Result:`, JSON.stringify(wrapped, null, 2));
         outputs.push(wrapped);
         try {
-          updateContextFromResult(mod, wrapped.result, ctx);
+          updateContextFromResult(mod, wrapped.result, ctx, String(wrapped?.id || wrapped?.name));
         } catch (e) {
           vlog(`Context update failed for ${mod.name}:`, e?.message || e);
         }

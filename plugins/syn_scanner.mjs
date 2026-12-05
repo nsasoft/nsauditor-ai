@@ -6,6 +6,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { pinnedAddressFor } from "../utils/scan_pin.mjs";
+import { pickOs } from "./result_concluder.mjs";
 
 const execFileP = promisify(execFile);
 
@@ -260,9 +261,13 @@ export default {
       if (ctx.tcpOpen && typeof ctx.tcpOpen.add === "function") {
         for (const p of tcpOpen) ctx.tcpOpen.add(p);
       }
-      if (detectedOs && !ctx.os) {
-        ctx.os = detectedOs;
-        ctx.guessedOs = detectedOs;
+      // N248: through the concluder's own choice, as plugin_manager writes ctx.os. The manager hands this plugin a copy
+      // of its context, so no reader sees this write; the os returned below is what reaches ctx, through the manager.
+      if (detectedOs) {
+        if (!ctx.os) ctx.guessedOs = detectedOs;
+        const picked = pickOs(ctx.os, null, detectedOs, null, "024", ctx.osSource);
+        ctx.os = picked.os;
+        ctx.osSource = picked.source;
       }
     }
 
