@@ -21,6 +21,10 @@
 // dns.resolve(host, "DNSKEY") of 1.1.0–1.2.0), copied unchanged except that each run's scan_history.jsonl is left out
 // (tests/public_repo_hygiene.test.mjs refuses a tracked .jsonl, and the report does not read it); the generator and its
 // transcript are sealed in the EE evidence tree (z1/g75-f-l8-baseline-v357).
+// L8's AFTER-scan runs at the baseline's own startedAt + 1 h under a child-only clock pin (tests/helpers/clock_pin_preload.mjs,
+// loaded first), because the Community prune (cli.mjs:3729) deletes a run record 7 days after it started: on the real clock
+// the scan L8 compares against the baseline deleted it, from 2026-12-05T00:25:19Z on (board N285). Every other scan here,
+// and the in-process runReport, stays on the real clock.
 import { withNoDotenv } from './helpers/no_operator_dotenv.mjs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -34,19 +38,24 @@ import { startDnssecZones } from './helpers/dnssec_cli_zone.mjs';
 const CLI = fileURLToPath(new URL('../cli.mjs', import.meta.url));
 const PRELOAD = fileURLToPath(new URL('./helpers/dns_fixture_preload.mjs', import.meta.url));
 const EE_ABSENT = fileURLToPath(new URL('./helpers/ee_absent_preload.mjs', import.meta.url));
+const CLOCK_PIN = fileURLToPath(new URL('./helpers/clock_pin_preload.mjs', import.meta.url));
 const BASELINE = fileURLToPath(new URL('./fixtures/g75_dnssec_upgrade_baseline/', import.meta.url));
 const WORK = fs.mkdtempSync(path.join(os.tmpdir(), 'nsa-dnssec-cli-'));
 const zones = await startDnssecZones();
 after(async () => { await zones.close(); fs.rmSync(WORK, { recursive: true, force: true }); });
 
 let seq = 0;
-/** One real-CLI scan of `host` into `out` (a fresh directory unless given). Reads back what it wrote. */
-function scanCli(host, out = path.join(WORK, `out${++seq}`)) {
+/** One real-CLI scan of `host` into `out` (a fresh directory unless given). Reads back what it wrote. `pinAt` (ms), used by
+ * L8 only, starts the child's clock at that instant: tests/helpers/clock_pin_preload.mjs, loaded before every other preload. */
+function scanCli(host, out = path.join(WORK, `out${++seq}`), { pinAt = null } = {}) {
   const env = { ...process.env, AI_ENABLED: 'false', NSAUDITOR_LICENSE_KEY: 'not-a-licence', NSA_DNS_FIXTURE: zones.entry,
     NSAUDITOR_LICENSE_STATE_FILE: path.join(WORK, 'licence-state.json') };
   delete env.NODE_TEST_CONTEXT;
+  delete env.NSA_TEST_CLOCK_AT;
+  if (pinAt !== null) env.NSA_TEST_CLOCK_AT = new Date(pinAt).toISOString();
+  const pin = pinAt !== null ? ['--import', CLOCK_PIN] : [];
   return new Promise((resolve) => {
-    const child = cp.spawn(process.execPath, ['--import', EE_ABSENT, '--import', PRELOAD, CLI, 'scan', '--host', host, '--plugins', '060',
+    const child = cp.spawn(process.execPath, [...pin, '--import', EE_ABSENT, '--import', PRELOAD, CLI, 'scan', '--host', host, '--plugins', '060',
       '--output-format', 'md', '--out', out], { cwd: WORK, env: withNoDotenv(env) });
     let stderr = '';
     child.stderr.on('data', (d) => { stderr += d; });
@@ -146,10 +155,13 @@ test('L7 (written): a target below the apex names the zone that holds it, and an
 });
 
 // ── report --since over real-CLI runs ───────────────────────────────────────────────────────────────────────────────────
-async function since(out, base, cur) {
+async function reportSince(out, base, cur) {
   const { runReport } = await import('../cli.mjs');
   const { resolveCapabilities } = await import('../utils/capabilities.mjs');
-  const rep = await runReport({ from: out, format: 'executive', run: cur, since: base, out: path.join(out, 'exec.html') }, resolveCapabilities('pro'));
+  return runReport({ from: out, format: 'executive', run: cur, since: base, out: path.join(out, 'exec.html') }, resolveCapabilities('pro'));
+}
+async function since(out, base, cur) {
+  const rep = await reportSince(out, base, cur);
   assert.equal(rep.code, 0, rep.stderr);
   const m = rep.stdout.match(/(\d+) new · (\d+) resolved · (\d+) changed · (\d+) not-comparable · (\d+) unchanged/);
   assert.ok(m, `the delta line: ${rep.stdout.slice(0, 300)}`);
@@ -188,33 +200,77 @@ test('L5: report --since over two real-CLI runs of a fully measured zone — the
 });
 
 // ── L8: the upgrade delta, the baseline written by 7864383's own code ─────────────────────────────────────────────────
+// The published Community retention window (7 days), declared HERE as a literal and never imported from
+// utils/scan_history.mjs: imported, a change to the product's window would move this oracle along with the code it checks.
+const CE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const PIN_AFTER_BASE_MS = 60 * 60 * 1000; // L8's after-scan: the baseline's own startedAt + 1 h
+/** L8's committed baseline for `arm`, copied into a fresh out root, with the premises every L8 leg needs of it. */
+function baselineCopy(arm, host, label = arm) {
+  const out = path.join(WORK, `l8-${label}`);
+  fs.cpSync(path.join(BASELINE, arm), out, { recursive: true });
+  const [baseId] = runIdsOf(out);
+  const recordFile = path.join(out, `scan_run_${baseId}.json`);
+  const rec = JSON.parse(fs.readFileSync(recordFile, 'utf8'));
+  const base = JSON.parse(fs.readFileSync(path.join(out, rec.hostsWritten[0].dir, 'scan_conclusion_raw.json'), 'utf8')).results.find((x) => String(x.id) === '060').result;
+  assert.deepEqual(base.findings.dnssec, [], 'premise: the baseline wrote no DNSSEC row');
+  assert.deepEqual(base.details.notMeasured.filter((e) => e.check === 'dnssec').map((e) => `${e.rrtype}:${e.name}:${e.code}`),
+    [`DNSKEY:${host}:ERR_INVALID_ARG_VALUE`], 'premise: the baseline recorded DNSSEC not measured, as 7864383 did');
+  const seal = fs.readFileSync(path.join(out, `scan_run_${baseId}.sha256`), 'utf8').trim();
+  return { out, baseId, recordFile, baseAt: Date.parse(rec.startedAt), seal };
+}
+/** The after-scan under the child-only clock pin, and the two premises that make what it wrote mean anything. */
+async function pinnedAfterScan(host, b, pinAt) {
+  const r = await scanCli(host, b.out, { pinAt });
+  premise(r, host);
+  const at = Date.parse(r.record.startedAt);
+  assert.ok(at >= pinAt && at <= pinAt + 5 * 60 * 1000,
+    `premise: the after-run started in [pin, pin + 5 min], so the pin loaded in the child: ${r.record.startedAt}, pin ${new Date(pinAt).toISOString()}`);
+  // The baseline is a first run (its prevDigest is null); the after-run links to the baseline's seal. Typed and non-empty
+  // first, so no equality that null === null satisfies can pass this premise.
+  assert.equal(typeof r.record.prevDigest, 'string', `premise: the after-run carries a prevDigest: ${JSON.stringify(r.record.prevDigest)}`);
+  assert.ok(r.record.prevDigest.length > 0, 'premise: the prevDigest is not empty');
+  assert.equal(r.record.prevDigest, b.seal, "premise: the after-run's prevDigest is the baseline's seal");
+  return r;
+}
+/** L8's verdict: the after-run's row, and report --since holding it as not comparable, citing the baseline's gap. */
+async function l8Delta(r, b, host, row, zone) {
+  assert.deepEqual(r.result.findings.dnssec.map((i) => i.check), [row]);
+  assert.deepEqual(r.result.details.notMeasured, [], 'the after-run measured every check');
+  assert.equal(r.result.details.dnssec.zone, zone);
+  const detail = r.result.findings.dnssec[0].detail;
+  // v412 G12: a target below the apex — the row names the zone measured AND the target it holds.
+  if (host !== zone) assert.ok(detail.includes(`for the zone ${zone}, which holds ${host},`), detail);
+  const d = await since(b.out, b.baseId, r.runId);
+  assert.equal(d.n.new, 0, d.stdout);
+  assert.deepEqual(d.change(detail), ['not-comparable'], d.stdout);
+  const held = d.held(detail);
+  assert.equal(held.length, 1, d.stdout);
+  assert.match(held[0], new RegExp(`NOT COMPARABLE \\(appeared\\) .* — evidence-gap: the baseline run recorded an evidence gap on .*: Evidence gap: the DNSSEC check was not measured — the DNSKEY lookup for ${host.replace(/\./g, '\\.')} failed \\(ERR_INVALID_ARG_VALUE\\)`), held[0]);
+}
 for (const [arm, host, row, zone] of [
   ['unsigned', 'unsigned.test', 'no_dnssec', 'unsigned.test'],
   ['signed', 'signed.test', 'dnssec_active', 'signed.test'],
   ['nonapex', 'www.signed.test', 'dnssec_active', 'signed.test'],
 ]) {
   test(`L8 (${arm}): baseline 7864383 (DNSSEC not measured, ERR_INVALID_ARG_VALUE) → after ${row} on ${host} — never NEW: held, citing the baseline's gap`, async () => {
-    const out = path.join(WORK, `l8-${arm}`);
-    fs.cpSync(path.join(BASELINE, arm), out, { recursive: true });
-    const [baseId] = runIdsOf(out);
-    const baseDir = JSON.parse(fs.readFileSync(path.join(out, `scan_run_${baseId}.json`), 'utf8')).hostsWritten[0].dir;
-    const base = JSON.parse(fs.readFileSync(path.join(out, baseDir, 'scan_conclusion_raw.json'), 'utf8')).results.find((x) => String(x.id) === '060').result;
-    assert.deepEqual(base.findings.dnssec, [], 'premise: the baseline wrote no DNSSEC row');
-    assert.deepEqual(base.details.notMeasured.filter((e) => e.check === 'dnssec').map((e) => `${e.rrtype}:${e.name}:${e.code}`),
-      [`DNSKEY:${host}:ERR_INVALID_ARG_VALUE`], 'premise: the baseline recorded DNSSEC not measured, as 7864383 did');
-    const r = await scanCli(host, out);
-    premise(r, host);
-    assert.deepEqual(r.result.findings.dnssec.map((i) => i.check), [row]);
-    assert.deepEqual(r.result.details.notMeasured, [], 'the after-run measured every check');
-    assert.equal(r.result.details.dnssec.zone, zone);
-    const detail = r.result.findings.dnssec[0].detail;
-    // v412 G12: a target below the apex — the row names the zone measured AND the target it holds.
-    if (host !== zone) assert.ok(detail.includes(`for the zone ${zone}, which holds ${host},`), detail);
-    const d = await since(out, baseId, r.runId);
-    assert.equal(d.n.new, 0, d.stdout);
-    assert.deepEqual(d.change(detail), ['not-comparable'], d.stdout);
-    const held = d.held(detail);
-    assert.equal(held.length, 1, d.stdout);
-    assert.match(held[0], new RegExp(`NOT COMPARABLE \\(appeared\\) .* — evidence-gap: the baseline run recorded an evidence gap on .*: Evidence gap: the DNSSEC check was not measured — the DNSKEY lookup for ${host.replace(/\./g, '\\.')} failed \\(ERR_INVALID_ARG_VALUE\\)`), held[0]);
+    const b = baselineCopy(arm, host);
+    const r = await pinnedAfterScan(host, b, b.baseAt + PIN_AFTER_BASE_MS);
+    await l8Delta(r, b, host, row, zone);
   });
 }
+
+// ── L8's boundary: the Community prune, measured from both sides of the window on the unsigned arm ─────────────────────
+test('L8 boundary (unsigned): an after-scan 60 s INSIDE the 7-day window leaves the baseline in place, and the L8 delta holds', async () => {
+  const b = baselineCopy('unsigned', 'unsigned.test', 'edge-inside');
+  const r = await pinnedAfterScan('unsigned.test', b, b.baseAt + CE_WINDOW_MS - 60_000);
+  assert.ok(fs.existsSync(b.recordFile), 'the baseline record is still present after the scan');
+  await l8Delta(r, b, 'unsigned.test', 'no_dnssec', 'unsigned.test');
+});
+test('L8 boundary (unsigned): an after-scan 1 s PAST the 7-day window deletes the baseline, and report --since refuses by name', async () => {
+  const b = baselineCopy('unsigned', 'unsigned.test', 'edge-past');
+  const r = await pinnedAfterScan('unsigned.test', b, b.baseAt + CE_WINDOW_MS + 1000);
+  assert.equal(fs.existsSync(b.recordFile), false, 'the Community prune deleted the baseline record');
+  const rep = await reportSince(b.out, b.baseId, r.runId);
+  assert.equal(rep.code, 2, rep.stderr);
+  assert.match(rep.stderr, new RegExp(`--since ${b.baseId}: no such run record in .*Refusing rather than comparing against an arbitrary run\\.`));
+});
