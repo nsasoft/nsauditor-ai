@@ -8,22 +8,30 @@ import plugin from '../plugins/sunrpc_scanner.mjs';
 describe('SUN RPC Scanner Plugin', () => {
   let server;
   let udpServer;
-  const TEST_PORT = 51111; // Use high port for testing
-  const TEST_UDP_PORT = 51112;
+  // Board N292: the fixture servers take a port the OS hands out (listen(0) / bind(0)) and the tests read it back from
+  // address(). Fixed ports 51111/51112 sat inside the OS ephemeral range (macOS 49152-65535), so another process could hold
+  // one, and a listen callback that never fires hung the file for 3 h 28 m under `npm test` (Z/v473/f8-887b8b0, C1). A bind
+  // that fails now rejects with its error code instead of hanging.
+  let TEST_PORT;
+  let TEST_UDP_PORT;
   const TEST_HOST = '127.0.0.1';
 
   beforeEach(async () => {
     // Create mock TCP RPC server
     server = net.createServer();
-    await new Promise((resolve) => {
-      server.listen(TEST_PORT, TEST_HOST, resolve);
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, TEST_HOST, resolve);
     });
+    TEST_PORT = server.address().port;
     
     // Create mock UDP RPC server
     udpServer = dgram.createSocket('udp4');
-    await new Promise((resolve) => {
-      udpServer.bind(TEST_UDP_PORT, TEST_HOST, resolve);
+    await new Promise((resolve, reject) => {
+      udpServer.once('error', reject);
+      udpServer.bind(0, TEST_HOST, resolve);
     });
+    TEST_UDP_PORT = udpServer.address().port;
   });
 
   afterEach(async () => {
