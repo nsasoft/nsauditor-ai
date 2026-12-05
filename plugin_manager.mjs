@@ -390,7 +390,7 @@ function updateContextFromResult(mod, result, ctx, source) {
 
       // TCP open/closed hints
       if (proto === "tcp" && Number.isFinite(port)) {
-        if (/connect success|connection successful|banner received|http\/1|ssh-2\.0|^220 /.test(safeLower(d?.probe_info || "") + " " + safeLower(d?.response_banner || ""))) {
+        if (/connect success|connection successful|banner received|http\/1|ssh-2\.0|^220 |smb2 negotiate successful/.test(safeLower(d?.probe_info || "") + " " + safeLower(d?.response_banner || ""))) {
           ctx.tcpOpen.add(port);
         } else if (/refused/.test(info)) {
           // explicitly closed; don't add to open set
