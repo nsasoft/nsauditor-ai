@@ -159,6 +159,22 @@ const LATEST = (() => {
 const ABSOLUTE = /\bnever\s+(?:be\s+)?(?:called|reported|read|filed|counted)\s+(?:as\s+)?(?:resolved|fixed)/i;
 const PLUGIN_SET_LIMIT = (text) => /different\s+`?--plugins`?/i.test(text) && /keep\s+`?--plugins`?\s+identical/i.test(text);
 
+// EE architect verdict v480 (2e718a1f…7352, G1): below Enterprise's floor a SCAN prints TWO stderr lines carrying
+// EE_CE_BELOW_FLOOR (Enterprise's guard line and this package's "[EE] Enterprise is installed but FAILED TO LOAD … Fix: …"),
+// and only the guard line names the Community copy's DIRECTORY, once per process (EE R-6). So every "stderr line" sentence in
+// the headline that names the code counts it per process and says it names the directory of the copy found.
+test('README headline — a below-floor stderr line is counted per process and names the directory of the Community copy found', () => {
+  const s = LATEST.replace(/\s+/g, ' ');
+  const sentences = s.split(/(?<=[.!?])\s+/).filter((x) => /stderr line/.test(x) && /EE_CE_BELOW_FLOOR/.test(x));
+  // positive control for the 1.3.0 headline, which states the Enterprise 2.3.0 floor; re-point when the headline moves on
+  assert.ok(sentences.length > 0, 'the **Latest:** paragraph names no below-floor stderr line — re-point this leg');
+  for (const x of sentences) {
+    assert.match(x, /one stderr line per process\b/, `counted per process (a scan prints two lines carrying the code): ${x}`);
+    assert.match(x, /names the directory of the Community copy found/, `names the directory, as the guard line does: ${x}`);
+    assert.doesNotMatch(x, /line (?:ending|ends) `\(EE_CE_BELOW_FLOOR\)`/, `the line continues ". Fix: …" after the code: ${x}`);
+  }
+});
+
 test('README headline — the --plugins limit is stated for the pair it holds of, and no unscoped "never called resolved"', () => {
   assert.equal(PLUGIN_SET_LIMIT(LATEST), F2_HOLDS_130, F2_HOLDS_130
     ? 'a 1.3.0 pair still resolves a narrowed-plugins agent row — the **Latest:** paragraph must say so, unscoped'
