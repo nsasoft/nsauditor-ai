@@ -293,8 +293,10 @@ function docLinesNaming(word) {
     if (fs.statSync(p).isDirectory()) walk(p); else if (n.endsWith('.md')) take(path.relative(ROOT, p), fs.readFileSync(p, 'utf8').split('\n')); } };
   walk(path.join(ROOT, 'docs'));
   const cl = fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8').split('\n');
-  const start = cl.indexOf('## Unreleased');
-  assert.ok(start >= 0, 'CHANGELOG.md has an Unreleased section');
+  // The newest section: `## Unreleased` between releases, the release's own heading once it is cut (Community 1.3.0 at
+  // cc7d17c turned Unreleased into `## 1.3.0 (…)`, and this leg then read no CHANGELOG line at all).
+  const start = cl.findIndex((l) => l === '## Unreleased' || /^## \d+\.\d+\.\d+ /.test(l));
+  assert.ok(start >= 0, 'CHANGELOG.md has an Unreleased or release section');
   const end = cl.findIndex((l, i) => i > start && l.startsWith('## '));
   take('CHANGELOG.md', cl.slice(start, end < 0 ? cl.length : end), start);
   return out;

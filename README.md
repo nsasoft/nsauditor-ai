@@ -17,7 +17,25 @@ NSAuditor AI is the open-source core of a privacy-first security intelligence pl
 
 ## What's New
 
-**Latest: CE 1.2.1 + Enterprise 2.2.0 — *security fix: 006 HTTP Probe, 028 UPnP and 010 Webapp Detector's header line replace the user name and password in a `Location` a scanned host sent*.**
+**Latest: CE 1.3.0 + Enterprise 2.3.0 — *the four names Enterprise 2.3.0 reads; plugins read the OS label the report keeps; DNSSEC measured; a check not run on the host's OS family is reported neither as fixed nor as new*.**
+⚠️ **Enterprise 2.3.0 requires Community 1.3.0** (`nsauditor-ai >= 1.3.0`): Community's `utils/scan_delta.mjs` now exports
+four names Enterprise 2.3.0 reads, and no earlier Community release exports them. npm does not enforce that floor, and
+below it Enterprise refuses to load, with one stderr line ending `(EE_CE_BELOW_FLOOR)` (measured for Enterprise 2.3.0
+beside Community 1.2.1 and 1.2.0). Upgrade both in one command: `npm install -g nsauditor-ai @nsasoft/nsauditor-ai-ee`.
+Plugins that read the scan's operating-system label while the scan runs now read the label the report keeps, not the
+first one returned. The DNS security audit (060) now measures DNSSEC. Reports list every coverage gap without counting a
+gap-only row as a finding, and the executive report lists scope statements per host instead of counting them, so after
+upgrading a lower INFO count is not a remediation: subtract those rows from the earlier report's INFO count before
+comparing. `report --since` reports a check a plugin did not run, because the scan read the host's operating system as a
+family the check is not written for, neither as fixed nor as new. Plugin count UNCHANGED at 27 Community + 29 Enterprise;
+every coverage matrix UNCHANGED. What else changed, and what each change does not cover, is in the [CHANGELOG](./CHANGELOG.md).
+Two limits from Enterprise 1.3.0 still hold in the Pro delta and Enterprise MTTR: a scan made before Enterprise 1.3.0
+could not record a plugin left out of it, so in a comparison with one an agent's row that scan lacks is not refused;
+and a scan that discovered ports with the Nmap plugin (024) alone records no port oracle, so an analysis agent's or the
+CVE mapper's row on a port it did not measure can read RESOLVED and count as closed in MTTR, and the control it failed
+can read PASS — include the port scanner (003).
+
+**Prior: CE 1.2.1 + Enterprise 2.2.0 — *security fix: 006 HTTP Probe, 028 UPnP and 010 Webapp Detector's header line replace the user name and password in a `Location` a scanned host sent*.**
 ⚠️ **Every Community release from 0.1.0 through 1.2.0 is affected. Upgrade to 1.2.1.** A scanned web server's redirect
 can carry a user name and password in its `Location` header (`http://user:pass@host/…`). 006 HTTP Probe copied that
 header into its banner, and it reached stdout, the saved scan outputs the CHANGELOG lists, the request sent to your AI
@@ -34,19 +52,6 @@ could not record a plugin left out of it, so in a comparison with one an agent's
 and a scan that discovered ports with the Nmap plugin (024) alone records no port oracle, so an analysis agent's or the
 CVE mapper's row on a port it did not measure can read RESOLVED and count as closed in MTTR, and the control it failed
 can read PASS — include the port scanner (003).
-
-**Prior: CE 1.2.0 + Enterprise 2.2.0 — *Node.js 24.22.3; a helper-printed proxy password removed from plugin results; a scan target is one address; the NVD lookup refuses a redirect and an answer with no vulnerabilities list*.**
-⚠️ **The supported runtime floor rises to Node.js 24.22.3**, the November 2026 Node.js security release for the 24 line
-(`engines.node >=24.22.3`); npm only warns on an older runtime, so check `node --version`. Enterprise 2.2.0 pairs with
-this release and declares it as its peer floor (`nsauditor-ai >= 1.2.0`); it refuses to load beside an older Community.
-The 1.1.2 security fix is in this release. With a proxy variable carrying a password, the plugin manager removes that
-password, when a customer-configured credential helper prints it, from a plugin's result and its throw before any output
-reads them: as written, percent-decoded, re-encoded and JSON-escaped, each form when it is at least 8 characters long. A
-numeric host with a leading-zero part (`192.168.001.001`), or a host name a URL parser reads as an IP address, is refused
-before any lookup, and every plugin receives the address the host check classified. No environment variable chooses
-the module the TLS scanner imports. The NVD lookup refuses a redirect, and an NVD answer without a vulnerabilities list is a failed
-lookup, never "no CVEs", and is not cached. What each change does not cover is in the [CHANGELOG](./CHANGELOG.md).
-Plugin count UNCHANGED at 27 Community + 29 Enterprise; every coverage matrix UNCHANGED.
 
 For the full per-release history — every prior cycle, in detail — see [CHANGELOG.md](./CHANGELOG.md). This README keeps only the current release headline.
 

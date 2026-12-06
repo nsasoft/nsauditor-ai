@@ -6,7 +6,7 @@ For Enterprise Edition release notes, see [`@nsasoft/nsauditor-ai-ee`](https://w
 
 ---
 
-## 1.3.0 (⏳ PRE-PUBLISH — opened 2026-12-06, NOT YET ON npm)
+## 1.3.0 (⏳ PRE-PUBLISH — opened 2026-12-06, NOT YET ON npm) — the four names Enterprise 2.3.0 reads; plugins read the OS label the report keeps; DNSSEC measured; a check not run on the host's OS family is reported neither as fixed nor as new; paired with Enterprise 2.3.0
 
 - **`utils/scan_delta.mjs` exports `OS_FAMILY_READ_SCOPE_BASIS`, `isScopeStatement`, `osFamilyScopeHolds` and `heldByOsFamilyScope`, which Enterprise 2.3.0 reads; Enterprise 2.3.0 declares Community 1.3.0 as its floor (MINOR: new exported names).** No release before 1.3.0 exports them.
 - **Plugins that read the scan's operating-system label while the scan runs (`ctx.os`) now read the label the report keeps, not the first one returned.** Until now the plugin manager kept the first OS label any plugin returned, while the report's `host.os` keeps the highest-ranked one (the concluder's choice), so a plugin running later could act on a label the report then overruled: for example a network-card vendor guess of "Windows" returned before "Ubuntu …". The manager now writes `ctx.os` with the concluder's own choice among the labels returned so far (`pickOs`, now exported from `plugins/result_concluder.mjs`), and `ctx.osSource` names the plugin that returned it. Whether an operating system counts as known, which decides whether the ARP scanner runs, is unchanged. Limits, in plain words: a plugin that runs before a later OS label still reads the best label so far, and the later label can change the report's answer; when the only label returned is a lower-case "unknown", `host.os` reads "unknown" while `ctx.os` stays empty.
