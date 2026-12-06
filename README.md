@@ -20,8 +20,8 @@ NSAuditor AI is the open-source core of a privacy-first security intelligence pl
 **Latest: CE 1.3.0 + Enterprise 2.3.0 — *the four names Enterprise 2.3.0 reads; plugins read the OS label the report keeps; DNSSEC measured; a check not run on the host's OS family is reported neither as fixed nor as new*.**
 ⚠️ **Enterprise 2.3.0 requires Community 1.3.0** (`nsauditor-ai >= 1.3.0`): Community's `utils/scan_delta.mjs` now exports
 four names Enterprise 2.3.0 reads, and no earlier Community release exports them. npm does not enforce that floor, and
-below it Enterprise refuses to load, with one stderr line ending `(EE_CE_BELOW_FLOOR)` (measured for Enterprise 2.3.0
-beside Community 1.2.1 and 1.2.0). Upgrade both in one command: `npm install -g nsauditor-ai @nsasoft/nsauditor-ai-ee`.
+below it Enterprise refuses to load, with one stderr line that carries `EE_CE_BELOW_FLOOR` and names the Community copy
+found and the fix (measured for Enterprise 2.3.0 beside Community 1.2.1 and 1.2.0). Upgrade both in one command: `npm install -g nsauditor-ai @nsasoft/nsauditor-ai-ee`.
 Plugins that read the scan's operating-system label while the scan runs now read the label the report keeps, not the
 first one returned. The DNS security audit (060) now measures DNSSEC. Reports list every coverage gap without counting a
 gap-only row as a finding, and the executive report lists scope statements per host instead of counting them, so after
