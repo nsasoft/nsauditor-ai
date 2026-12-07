@@ -715,7 +715,8 @@ export async function conclude({ host, result }){
   const port = Number(pick?.probe_port ?? 445);
   const info = pick?.probe_info || (result?.up ? 'NetBIOS/SMB detected' : 'No response');
   const banner = pick?.response_banner || null;
-  const status = result?.up ? 'open' : statusFrom({ info, banner });
+  // G2 nit (c), v495: down, no banner reaches statusFrom — a udp/137 `open` is a measurement (udpPortMeasurement).
+  const status = result?.up ? 'open' : statusFrom({ info, banner: null });
 
   const item = {
     port, protocol: pick?.probe_protocol || 'tcp', service: 'netbios/smb',

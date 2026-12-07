@@ -161,3 +161,31 @@ test('(universe) every caller of statusFrom in plugins/ and utils/ is declared',
   assert.ok(found.has('plugins/ftp_banner_check.mjs'), 'positive control: the census reads 004\'s call');
   assert.deepEqual([...found].sort(), Object.keys(DECLARED_CALLERS).sort(), 'a new or removed caller of statusFrom: read it and declare it here');
 });
+
+// ── NIT (c), architect verdicts v494/v495: THE DOWN PATHS NEVER READ A BANNER, AND THE SINK DOES NOT LOAD THE DELTA ────
+// db and netbios call statusFrom only when their plugin is down; their down rows carry null banners today (census v495),
+// so a banner there would be the plugin's text, not bytes the port sent — netbios writes a udp/137 record, where `open` is
+// a measurement (deviation 3's direction). They pass no banner, as dns does.
+test('nit (c): db and netbios, down, never read `open` from a banner; up still reads open', async () => {
+  const { conclude: db } = await import('../plugins/db_scanner.mjs');
+  const dbRes = (up) => ({ up, data: [{ probe_protocol: 'tcp', probe_port: 3306, probe_info: 'TCP error: timeout', response_banner: 'TDS (no response)' }] });
+  assert.notEqual((await db({ host: 'h', result: dbRes(false) }))[0].status, 'open');
+  assert.equal((await db({ host: 'h', result: dbRes(true) }))[0].status, 'open', 'fourth quadrant');
+  const { conclude: nb } = await import('../plugins/netbios_scanner.mjs');
+  const nbRes = (up) => ({ up, data: [{ probe_protocol: 'udp', probe_port: 137, probe_info: 'No NBSTAT response', response_banner: 'MAC 00:11:22:33:44:55' }] });
+  const down = await nb({ host: 'h', result: nbRes(false) });
+  assert.equal(down[0].banner, 'MAC 00:11:22:33:44:55', 'positive control: the record keeps its banner for display');
+  assert.notEqual(down[0].status, 'open');
+  assert.equal((await nb({ host: 'h', result: nbRes(true) }))[0].status, 'open', 'fourth quadrant');
+});
+test('nit (c): the sink (conclusion_utils) reads the ONE transport table without loading the delta module', async () => {
+  const src = fs.readFileSync(path.join(ROOT, 'utils', 'conclusion_utils.mjs'), 'utf8');
+  assert.doesNotMatch(src, /from\s+['"]\.\/scan_delta\.mjs['"]/, 'a scan-time module must not load the delta module');
+  assert.match(src, /from\s+['"]\.\/transport_labels\.mjs['"]/);
+  const TL = await import('../utils/transport_labels.mjs');
+  const SD = await import('../utils/scan_delta.mjs');
+  // ONE table: the delta's exported names are the same objects, so the two cannot drift.
+  assert.equal(SD.isUdpTransport, TL.isUdpTransport);
+  assert.equal(SD.TRANSPORT_OF_LABEL, TL.TRANSPORT_OF_LABEL);
+  assert.equal(SD.UDP_TRANSPORT_LABELS, TL.UDP_TRANSPORT_LABELS);
+});

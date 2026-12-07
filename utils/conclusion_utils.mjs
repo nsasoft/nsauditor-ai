@@ -2,7 +2,7 @@
 // Shared helpers for normalizing plugin findings into service records.
 
 import { generateCpe } from './cpe.mjs';
-import { isUdpTransport } from './scan_delta.mjs'; // G1: the ONE transport table udpServicesOf reads
+import { isUdpTransport } from './transport_labels.mjs'; // G1: the ONE transport table (scan_delta and udpServicesOf read the same)
 
 export const keyOf = (svc) => `${(svc.protocol || 'tcp').toLowerCase()}:${Number(svc.port)}`;
 

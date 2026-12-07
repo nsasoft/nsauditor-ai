@@ -240,7 +240,8 @@ export async function conclude({ host, result }) {
     items.push({
       port, protocol: proto, service,
       program: result?.program || 'Unknown', version: result?.version || 'Unknown',
-      status: result?.up ? 'open' : statusFrom({ info, banner }),
+      // G2 nit (c), v495: down, no banner reaches statusFrom (down rows carry none; one there would be this plugin's text).
+      status: result?.up ? 'open' : statusFrom({ info, banner: null }),
       info, banner, source: 'db-scanner', evidence: rows, authoritative: true
     });
   }
