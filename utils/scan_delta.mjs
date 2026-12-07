@@ -561,7 +561,8 @@ export const VIEW_REFUSAL_REASONS = Object.freeze([
 // the input. `tests/delta_boundary_contract.test.mjs` asserts CONSUMED ⊆ EMITTED ∪ DECLARED_ABSENT
 // against the REAL loader, so the fourth instance fails by name instead of shipping.
 export const CONSUMED_FINDING_FIELDS = ['host', 'plugin', 'pluginName', 'producerKind', 'evidenceGap', 'gapClass', 'deferredScope',
-  'scopeBasis', 'scopeTitles', 'contentDigest', 'identityQualifier', 'resource', 'region', 'port', 'protocol', 'title', 'severity', 'control'];
+  'scopeBasis', 'scopeTitles', 'contentDigest', 'identityQualifier', 'resource', 'region', 'port', 'protocol', 'title', 'severity', 'control',
+  'portBasis'];
 
 // Fields this module WRITES onto its output records; they are never read from a loaded finding,
 // so they must not be demanded of the loader. Declared so the derivation can subtract them.
@@ -608,6 +609,14 @@ export const DECLARED_ABSENT_FINDING_FIELDS = {
     reason: 'A cloud noun — the object a cloud producer names. A queue finding is scoped to a '
       + 'HOST and a PORT, which the path does emit; inventing a resource for it would put a '
       + 'fabricated object identity into the delta key.',
+    disclosedBy: 'AGENT_SCOPE_FROM_TIER',
+  },
+  portBasis: {
+    paths: ['queue'],
+    reason: 'The ports a producer judged open, published by a producer whose rows are derived from the open-port list '
+      + '(N342: Enterprise\'s Zero Trust Assessment, a PLUGIN). Analysis agents on the queue judge no port list and carry '
+      + 'no `details` at all; a queue row without a basis is read by the port-basis leg only when the run it is compared '
+      + 'with holds a basis from the same producer, and no agent writes one.',
     disclosedBy: 'AGENT_SCOPE_FROM_TIER',
   },
   region: {
@@ -858,6 +867,120 @@ function portStateOf(byHost) {
   return out;
 }
 
+// ── A ROW DERIVED FROM THE OPEN-PORT LIST (N342) ─────────────────────────────────────────────────────────────────────
+// Measured on a real pair: with tcp/22 filtered in the later scan (sshd up), every 22/tcp CVE row read NOT COMPARABLE
+// while the SAME page read RESOLVED "Management ports open (22) — restrict to management VLAN" and NEW "Good segmentation —
+// minimal port exposure". Those rows are host-wide and carry no `port`, so the port leg could not see them. The producer
+// (Enterprise's Zero Trust Assessment, 1023) judges ONE run's port list; only the delta sees both. So the producer
+// publishes what it judged, and this leg asks whether a port that decides the row was open in one run and not measured
+// in the other.
+//   portBasis.judged          the ports the producer judged open in that run, by transport
+//   portBasis.dependsOn       the port numbers whose presence OR absence decides the row
+//   portBasis.countThreshold  where the NUMBER of judged ports decides the row (it turns on "more than T")
+// NOT MEASURED in a run: tcp — neither judged open there nor recorded closed by that run's port scanner (filtered, not
+// probed, or no port-scanner record at all); udp — not judged open there. UDP silence is never a measurement, so a port
+// known only from a service's own listing (the portmapper's) leaves the list unmeasured when that service stops.
+// A count row is held when, on either side S, S's judged count is at or under T and S's count plus the other side's
+// open ports unmeasured on S is above it: the row could have stood on S. At or under the threshold the verdict stands.
+
+/** The producer's `portBasis`, validated; null when absent or malformed (a malformed basis is no basis). */
+export function portBasisOf(f) {
+  if (f == null) return null;
+  const b = f.portBasis; // `f.` and not `f?.`: the boundary contract derives CONSUMED from this spelling
+  if (b == null || typeof b !== 'object' || Array.isArray(b)) return null;
+  const ports = (a) => (Array.isArray(a) && a.every((p) => Number.isInteger(p) && p > 0)
+    ? [...new Set(a)].sort((x, y) => x - y) : null);
+  const tcp = ports(b.judged?.tcp);
+  const udp = ports(b.judged?.udp);
+  const dependsOn = ports(b.dependsOn);
+  if (!tcp || !udp || !dependsOn) return null;
+  const t = b.countThreshold;
+  if (t != null && !(Number.isInteger(t) && t >= 0)) return null;
+  return { judged: { tcp, udp }, dependsOn, ...(t != null ? { countThreshold: t } : {}) };
+}
+
+/**
+ * Per `hostKey|producer`, the ports the producer judged in this run: { judged: { tcp: Set, udp: Set } | null }. An entry
+ * with `judged: null` means the producer wrote rows on the host and none carried a basis — a release before it.
+ * Evidence-gap rows are not port-derived and are skipped (the gap legs own them).
+ */
+function portBasesOf(findings) {
+  const out = new Map();
+  for (const f of Array.isArray(findings) ? findings : []) {
+    if (f?.evidenceGap === true || f?.plugin == null) continue;
+    const k = `${hostKey(f.host)}|${f.plugin}`;
+    const e = out.get(k) ?? { judged: null };
+    const b = portBasisOf(f);
+    if (b) {
+      e.judged ??= { tcp: new Set(), udp: new Set() };
+      for (const p of b.judged.tcp) e.judged.tcp.add(p);
+      for (const p of b.judged.udp) e.judged.udp.add(p);
+    }
+    out.set(k, e);
+  }
+  return out;
+}
+
+function portBasisReason(f, mine, theirs, names) {
+  if (f.evidenceGap === true || f.plugin == null) return null;
+  const k = `${hostKey(f.host)}|${f.plugin}`;
+  const own = portBasisOf(f);
+  const other = theirs.portBases?.get(k);
+  const label = `${producerNoun(f)} ${producerLabel(f)}`;
+  const unrecorded = (which) => ({ reason: PORT_NOT_MEASURED_REASON,
+    detail: `${which} records no set of ports judged by ${label} on ${f.host} (it was written by a release before the `
+      + 'producer recorded one), so whether a port deciding this row was measured in both runs cannot be established. It '
+      + 'is NOT reported as fixed or as new — rescan; a pair of runs that both record the ports judged compares.' });
+  if (!own) {
+    // ⚠️ STATED LIMIT: neither run records a basis → silent, the delta reads the row as it always did. A row with no
+    // basis is known to be port-derived only when the OTHER run's same producer on the same host publishes one.
+    return other?.judged ? unrecorded(names.mine) : null;
+  }
+  if (own.dependsOn.length === 0 && own.countThreshold === undefined) return null; // no port decides this row
+  if (!other?.judged) return unrecorded(names.theirs);
+  const host = hostKey(f.host);
+  const mineJ = mine.portBases?.get(k)?.judged ?? { tcp: new Set(own.judged.tcp), udp: new Set(own.judged.udp) };
+  const theirsJ = other.judged;
+  // Ports open in `from` (judged there) and not measured in the run `inJ`/`inState` describes.
+  const unmeasured = (from, inJ, inState) => [
+    ...[...from.tcp].filter((p) => !inJ.tcp.has(p) && !inState?.closed?.has(p)).map((p) => ({ p, t: 'tcp' })),
+    ...[...from.udp].filter((p) => !inJ.udp.has(p)).map((p) => ({ p, t: 'udp' })),
+  ].sort((a, b) => a.p - b.p || a.t.localeCompare(b.t));
+  const mineToTheirs = unmeasured(mineJ, theirsJ, theirs.portState?.get(host));
+  const theirsToMine = unmeasured(theirsJ, mineJ, mine.portState?.get(host));
+  const what = names.mine === RUN_NAMES.baseline ? 'its absence from this run' : 'its appearance in this run';
+  const dep = new Set(own.dependsOn);
+  const hits = [
+    ...mineToTheirs.filter((u) => dep.has(u.p)).map((u) => `${u.p}/${u.t} (open in ${names.mine}, not measured in ${names.theirs})`),
+    ...theirsToMine.filter((u) => dep.has(u.p)).map((u) => `${u.p}/${u.t} (open in ${names.theirs}, not measured in ${names.mine})`),
+  ];
+  if (hits.length > 0) {
+    return { reason: PORT_NOT_MEASURED_REASON,
+      detail: `this row is decided by whether certain ports are open on ${f.host}, and ${hits.length === 1 ? 'one of them was' : 'some of them were'} `
+        + `open in one run and not measured in the other: ${hits.join('; ')}. Not measured: for tcp, neither judged open by `
+        + `${label} nor recorded closed by the port scanner; for udp, not heard (UDP silence is never a measurement). So `
+        + `${what} is not a measurement. It is NOT reported as fixed or as new — rescan to compare.` };
+  }
+  const T = own.countThreshold;
+  if (T !== undefined) {
+    const sides = [
+      { name: names.theirs, other: names.mine, count: theirsJ.tcp.size + theirsJ.udp.size, add: mineToTheirs },
+      { name: names.mine, other: names.theirs, count: mineJ.tcp.size + mineJ.udp.size, add: theirsToMine },
+    ];
+    for (const s of sides) {
+      const ceiling = s.count + s.add.length;
+      if (s.count <= T && ceiling > T) {
+        return { reason: PORT_NOT_MEASURED_REASON,
+          detail: `this row turns on whether the number of open ports ${label} judged on ${f.host} is above ${T}: ${s.name} `
+            + `judged ${s.count} open, and ${s.add.length} port${s.add.length === 1 ? '' : 's'} open in ${s.other} ${s.add.length === 1 ? 'was' : 'were'} not `
+            + `measured there (${s.add.map((u) => `${u.p}/${u.t}`).join(', ')}), so its count could have been as high as ${ceiling}, `
+            + `above ${T}. So ${what} is not a measurement. It is NOT reported as fixed or as new — rescan to compare.` };
+      }
+    }
+  }
+  return null;
+}
+
 function scopeNotScanned(f, mine, theirs, names) {
   const provider = hostKey(f?.host);
   const mineEntry = mine?.scopeScanned?.[provider] ?? null;
@@ -998,6 +1121,8 @@ const scopeOf = (side) => {
     // What this side's PORT SCANNER recorded, per host (EE 1.1.0 build 12): present only where 003 RAN and wrote
     // both lists (the loader's `portScan`), so an absent entry means "no oracle", never "nothing open".
     portState: portStateOf(side?.pluginStatus),
+    // The ports each producer JUDGED on each host (N342): `hostKey|producer` → { judged } from the rows' `portBasis`.
+    portBases: portBasesOf(side?.findings),
     engineLookupGaps: engineLookupGapsOf(side?.findings),
     // Where Enterprise's STAGE did not run on a host (1.1.1): the loader's `eeStage` — a failed LOAD or a failed
     // ENRICHMENT recorded on the host's conclusion — keyed by host.
@@ -1329,6 +1454,10 @@ function incomparabilityReason(f, mine, theirs, names) {
         detail: `${port}/udp on ${f.host} (${f.protocol}) carries a finding in only one of the two runs, and ${m.why}. ${why}` };
     }
   }
+  // ⚠️ A ROW DERIVED FROM THE OPEN-PORT LIST (N342). After the port and UDP legs, so a row carrying its own port keeps
+  // their verdict; before the vulnerability-data rule. `portBasisReason` below.
+  const basisHold = portBasisReason(f, mine, theirs, names);
+  if (basisHold) return basisHold;
   // ⚠️ THE SAME PROGRAM AND VERSION ANSWERED IN BOTH RUNS, AND ONE OF THEM HOLDS A CVE ROW THE OTHER DOES NOT (1.2.0
   // build 2). DISAPPEARED only: a newly attributed CVE is new knowledge about an exposure that is real now, so it stays
   // NEW and carries a basis note instead (`withNewBasis`). After the port and UDP legs, so a port that was not measured

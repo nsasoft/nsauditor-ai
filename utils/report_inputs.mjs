@@ -25,7 +25,7 @@ import {
 } from './run_record.mjs';
 import { CE_RETENTION_MS } from './scan_history.mjs';
 import { canonicalHost } from './cloud_providers.mjs';
-import { isUdpTransport, TRANSPORT_OF_LABEL, isScopeStatement } from './scan_delta.mjs';
+import { isUdpTransport, TRANSPORT_OF_LABEL, isScopeStatement, portBasisOf } from './scan_delta.mjs';
 
 const refuse = (reason, message) => ({ ok: false, reason, message });
 
@@ -265,6 +265,10 @@ export function shapeFinding(host, f, plugin = null, pluginName = null) {
     // key falls back rather than requiring it.
     identityQualifier: [f?.details?.groupId, f?.details?.protocol, f?.details?.fromPort, f?.details?.toPort]
       .filter((v) => v != null).join('/') || null,
+    // The ports the producer JUDGED and the ports that decide this row (N342), carried for comparability and never for
+    // identity: `scan_delta.mjs` holds a host-wide row derived from the open-port list NOT COMPARABLE when a port that
+    // decides it was open in one run and not measured in the other. Validated there; null when absent or malformed.
+    portBasis: portBasisOf(f),
     // WHICH ORACLE adjudicates this producer's scope. A plugin id is answerable from the record's
     // `pluginsRequested`; an EE analysis agent is NOT — it appears in no such list, because
     // `agents/agent_runner.mjs` derives the agent set from CAPABILITIES and the envelope persists
