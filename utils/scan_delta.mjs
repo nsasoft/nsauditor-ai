@@ -967,20 +967,26 @@ function portBasisReason(f, mine, theirs, names) {
     ...[...from.tcp].filter((p) => !inJ.tcp.has(p) && !inState?.closed?.has(p)).map((p) => ({ p, t: 'tcp' })),
     ...[...from.udp].filter((p) => !inJ.udp.has(p)).map((p) => ({ p, t: 'udp' })),
   ].sort((a, b) => a.p - b.p || a.t.localeCompare(b.t));
+  // (b), architect verdict v495: "rescan to compare" cannot come true for a UDP service that stopped, so a hold over a UDP
+  // port says what a rescan can compare (the UDP row leg's precedent below: "confirm the service directly").
+  const udpRescan = (ports) => (ports.some((u) => u.t === 'udp')
+    ? ' For a UDP port a rescan compares only if both runs judge it open: a UDP service that stopped stays not measured, '
+      + 'so confirm the service directly.' : '');
   const mineToTheirs = unmeasured(mineJ, theirsJ, theirs.portState?.get(host));
   const theirsToMine = unmeasured(theirsJ, mineJ, mine.portState?.get(host));
   const what = names.mine === RUN_NAMES.baseline ? 'its absence from this run' : 'its appearance in this run';
   const dep = new Set(own.dependsOn);
-  const hits = [
-    ...mineToTheirs.filter((u) => dep.has(u.p)).map((u) => `${u.p}/${u.t} (open in ${names.mine}, not measured in ${names.theirs})`),
-    ...theirsToMine.filter((u) => dep.has(u.p)).map((u) => `${u.p}/${u.t} (open in ${names.theirs}, not measured in ${names.mine})`),
+  const hitPorts = [
+    ...mineToTheirs.filter((u) => dep.has(u.p)).map((u) => ({ ...u, s: `${u.p}/${u.t} (open in ${names.mine}, not measured in ${names.theirs})` })),
+    ...theirsToMine.filter((u) => dep.has(u.p)).map((u) => ({ ...u, s: `${u.p}/${u.t} (open in ${names.theirs}, not measured in ${names.mine})` })),
   ];
+  const hits = hitPorts.map((h) => h.s);
   if (hits.length > 0) {
     return { reason: PORT_NOT_MEASURED_REASON,
       detail: `this row is decided by whether certain ports are open on ${f.host}, and ${hits.length === 1 ? 'one of them was' : 'some of them were'} `
         + `open in one run and not measured in the other: ${hits.join('; ')}. Not measured: for tcp, neither judged open by `
         + `${label} nor recorded closed by the port scanner; for udp, not heard (UDP silence is never a measurement). So `
-        + `${what} is not a measurement. It is NOT reported as fixed or as new — rescan to compare.` };
+        + `${what} is not a measurement. It is NOT reported as fixed or as new — rescan to compare.${udpRescan(hitPorts)}` };
   }
   const T = own.countThreshold;
   if (T !== undefined) {
@@ -995,7 +1001,7 @@ function portBasisReason(f, mine, theirs, names) {
           detail: `this row turns on whether the number of open ports ${label} judged on ${f.host} is above ${T}: ${s.name} `
             + `judged ${s.count} open, and ${s.add.length} port${s.add.length === 1 ? '' : 's'} open in ${s.other} ${s.add.length === 1 ? 'was' : 'were'} not `
             + `measured there (${s.add.map((u) => `${u.p}/${u.t}`).join(', ')}), so its count could have been as high as ${ceiling}, `
-            + `above ${T}. So ${what} is not a measurement. It is NOT reported as fixed or as new — rescan to compare.` };
+            + `above ${T}. So ${what} is not a measurement. It is NOT reported as fixed or as new — rescan to compare.${udpRescan(s.add)}` };
       }
     }
   }

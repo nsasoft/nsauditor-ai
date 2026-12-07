@@ -313,14 +313,35 @@ test('G1-b count leg: a UDP port recorded CLOSED now does NOT lower the ceiling 
   }
 });
 
+// (b), architect verdict v495: "rescan to compare" cannot come true for a UDP service that stopped, so where a held port
+// is udp the sentence says what a rescan can and cannot compare (the UDP row leg's precedent: "confirm the service
+// directly"). A hold over TCP ports alone keeps the plain closing.
+const UDP_RESCAN = / For a UDP port a rescan compares only if both runs judge it open: a UDP service that stopped stays not measured, so confirm the service directly\.$/;
 test('G1-b wording: the held sentence makes no claim that a closed record measures a UDP port (the pre-N346 sentence)', () => {
   for (const curUdp of [[udp(111, 'no response')], [udp(111, 'closed')]]) {
     const d = deltaU(rpcRows(J2), SCAN2, [udp(111, 'open')], rpcRows(J4).slice(1), SCAN4, curUdp);
     const held = d.notComparable.find((r) => r.title === RPC_ROW);
     assert.match(held.detail, /for udp, not heard \(UDP silence is never a measurement\)\. So /);
     assert.doesNotMatch(held.detail, /recorded closed in that run's UDP service records|hold it closed|records a UDP port closed/);
-    assert.match(held.detail, /rescan to compare\.$/);
+    assert.match(held.detail, /rescan to compare\.(?: |$)/);
   }
+});
+test('(b) a hold over a UDP port says a rescan compares it only if both runs judge it open; a TCP-only hold does not', () => {
+  const d = deltaU(rpcRows(J2), SCAN2, [udp(111, 'open')], rpcRows(J4).slice(1), SCAN4, [udp(111, 'no response')]);
+  const held = d.notComparable.find((r) => r.title === RPC_ROW);
+  assert.match(held.detail, /111\/udp \(open in the baseline run, not measured in this run\)/, 'non-vacuity: a udp port is held');
+  assert.match(held.detail, UDP_RESCAN);
+  // The count leg: its unmeasured ports include udp ones (J2 judged 111/udp and 47348/udp, J4 none).
+  const j2 = { tcp: [...J2.tcp, 2049], udp: J2.udp };
+  const cnt = deltaU(scan2Rows(j2), { ...SCAN2, tcpOpen: [...SCAN2.tcpOpen, 2049] }, [udp(111, 'open')], scan4Rows(), SCAN4, [udp(111, 'no response')])
+    .notComparable.find((r) => r.title === EXPOSURE);
+  assert.ok(cnt, 'non-vacuity: the count row is held');
+  assert.match(cnt.detail, /\/udp/, 'non-vacuity: its unmeasured ports name a udp one');
+  assert.match(cnt.detail, UDP_RESCAN);
+  // Fourth quadrant: a hold whose ports are all tcp keeps the plain closing, with no UDP clause it would not be about.
   const tcpOnly = delta(scan2Rows(), SCAN2, scan4Rows(), SCAN4).notComparable.find((r) => r.title === MGMT_OPEN);
+  assert.ok(tcpOnly, 'non-vacuity: a TCP-only hold');
+  assert.doesNotMatch(tcpOnly.detail, /\d+\/udp/, 'non-vacuity: it names no udp port');
+  assert.doesNotMatch(tcpOnly.detail, /For a UDP port/);
   assert.match(tcpOnly.detail, /rescan to compare\.$/);
 });
