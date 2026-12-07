@@ -226,7 +226,9 @@ export async function conclude({ host, result }) {
   const info = r?.probe_info || null;
   const banner = r?.response_banner || null;
 
-  // Derive status: treat ECONNREFUSED/refused as 'closed'; banner '220' as 'open'
+  // Derive status (G2, architect ruling v495): a banner reads `open` before any text is read — it is the scanned host's
+  // words, and `info` can carry them too ("Detected FTP server: <program> <version>"), but only beside a banner. Only the
+  // plugin's own refusal text in `info` reads `closed`. NOT `result.up`: this plugin sets it on ECONNREFUSED.
   let status = statusFrom({ info, banner });
   if (status === 'unknown' && result?.up === true && banner) status = 'open';
 

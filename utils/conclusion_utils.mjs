@@ -9,11 +9,26 @@ export const keyOf = (svc) => `${(svc.protocol || 'tcp').toLowerCase()}:${Number
 export const firstDataRow = (res) =>
   Array.isArray(res?.data) ? res.data.find(Boolean) : null;
 
+// ⚠️ TEXT THE SCANNED HOST WROTE NEVER DECIDES A NEGATIVE (G2, architect ruling v495). This matched /connection
+// refused|closed/ and /filtered|no route|host unreachable/ over info AND BANNER with no word boundary, so an FTP banner
+// "… Closed to the public." (or "enclosed") made a live, identified service `closed`: the concluder dropped its identity
+// and Enterprise's CVE mapper wrote nothing (driven, Z/v495/dev-g2-drive/; the same code shipped in 1.3.0). Now:
+//  - a non-empty BANNER is bytes the port sent → `open`, before any text is read; it is never an input to `closed` or
+//    `filtered`. A caller whose banner field can hold its own error text passes no banner (dns_scanner's AXFR row);
+//  - `closed` / `filtered` come from `info` only, word-bounded, from the tokens the plugins themselves write for a refusal
+//    ("Connection refused - host up, … port closed": ftp_banner_check, ssh_scanner) or a filter. A bare "closed" is not a
+//    refusal ("connection closed" means the port accepted). `fallbackUp` stays what it was: the last resort.
+//  - There is deliberately NO "the plugin got an answer" flag: 004 sets `up: true` on ECONNREFUSED ("host up, port
+//    closed"), so no caller's `up` means that. The banner is the answer.
+// tests/status_from_banner_is_never_a_negative.test.mjs.
+const REFUSAL_TOKEN = /\bconnection refused\b/i;
+const FILTER_TOKEN = /\bfiltered\b|\bno route\b|\bhost unreachable\b/i;
 export function statusFrom({ info, banner, fallbackUp }) {
-  const s = `${info || ''} ${banner || ''}`.toLowerCase();
-  if (/connection refused|closed/.test(s)) return 'closed';
-  if (/filtered|no route|host unreachable/.test(s)) return 'filtered';
-  if (/\bopen\b|\bready\b|^220(?:-| )/m.test(s)) return 'open';
+  if (banner != null && String(banner).trim() !== '') return 'open';
+  const s = String(info ?? '');
+  if (REFUSAL_TOKEN.test(s)) return 'closed';
+  if (FILTER_TOKEN.test(s)) return 'filtered';
+  if (/\bopen\b|\bready\b|^220(?:-| )/im.test(s)) return 'open';
   if (typeof fallbackUp === 'boolean') return fallbackUp ? 'open' : 'unknown';
   return 'unknown';
 }

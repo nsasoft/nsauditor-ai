@@ -301,6 +301,9 @@ export async function conclude({ host, result }) {
     if (state === "open") status = "open";
     else if (state === "closed") status = "closed";
     else if (state === "filtered") status = "filtered";
+    // G2 (v495): nmap's "unfiltered" (reachable, open or closed unknown) read `filtered` through statusFrom's bare /filtered/;
+    // word-bounded it would fall to fallbackUp, which is host-level here (-Pn), i.e. `open`. Kept `filtered`: not measured.
+    else if (state === "unfiltered") status = "filtered";
     else status = statusFrom({ info: r?.probe_info, banner: r?.response_banner, fallbackUp: result?.up });
 
     items.push({
