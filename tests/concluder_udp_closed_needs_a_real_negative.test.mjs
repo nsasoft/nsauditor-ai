@@ -2,8 +2,9 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // A UDP `closed` RECORD IS NEVER WRITTEN FROM TEXT (G1, architect verdict v494 on N346).
 //
-// A UDP service record's `closed` is read as a MEASUREMENT: `udpPortMeasurement` (the delta and Enterprise's MTTR, since
-// 1.1.1) and the port-basis leg (N346, through the same `udpClosedRecord`) count the port measured in that run. The
+// A UDP service record's `closed` WAS read as a MEASUREMENT: `udpPortMeasurement` (the delta and Enterprise's MTTR, since
+// 1.1.1) and the port-basis leg (N346) counted the port measured in that run. Since G1-b (architect verdict v494 option
+// A) no reader does, so a raw written before G1 cannot either (the last test below); N346 is withdrawn. The
 // concluder's fallback — the record a plugin with no adapter gets — set `closed` whenever its first row's `probe_info`
 // matched /refused|ECONNREFUSED/i, whatever the plugin's `up` said. DRIVEN: a WS-Discovery device whose own scopes read
 // "…/name/refused-cam" (wsd_scanner puts the device's types and scopes into probe_info verbatim) made its 3702/udp read
@@ -107,6 +108,25 @@ test('the sink: normalizeService never returns a UDP-transport record `closed` (
 test('G1: a TCP fallback row whose plugin read itself UP is not relabelled closed by the text it carries', async () => {
   const c = await concluder.run([resultOf({ id: '015', name: 'SUN RPC Scanner', protocol: 'tcp', port: 111 }, true, 'banner: access refused by policy')]);
   assert.deepEqual(recordsAt(c, 111).map((s) => `${s.protocol}/${s.status}`), ['tcp/open']);
+});
+
+// ── G1-b: THE READER ──────────────────────────────────────────────────────────────────────────────────────────────────
+// G1 stops new conclusions carrying a UDP `closed`; a raw written before it still can, and the loader reads the stored
+// raw as written (`udpServicesOf` does not pass `normalizeService`). So the ONE decision reads such a record as NOT
+// measured — its existing not-answered shape, no new kind — for every producer, and says why.
+test('G1-b: a STORED raw carrying a UDP `closed` record (written before G1) is not a measurement, for any producer', () => {
+  const raw = { conclusion: { result: { services: [
+    { port: 3702, protocol: 'udp', service: 'ws-discovery', status: 'closed', program: null, version: null },
+    { port: 53, protocol: 'dns', service: 'dns', status: 'closed', program: 'dnsmasq', version: '2.78' },
+  ] } } };
+  const services = udpServicesOf(raw);
+  assert.deepEqual(services.map((s) => `${s.port}/${s.status}`), ['53/closed', '3702/closed'], 'positive control: the loader keeps the stored status (sorted by port)');
+  for (const [port, producer] of [[3702, '1023'], [3702, 'config_agent'], [53, 'intelligence_engine'], [53, 'service_agent'], [53, null]]) {
+    const m = udpPortMeasurement(port, producer, services, 'the baseline run');
+    assert.equal(m.measured, false, `${port} ${producer}: ${JSON.stringify(m)}`);
+    assert.equal(m.kind, 'not-answered', `${port} ${producer}`);
+    assert.match(m.why, /a UDP `closed` record is not read as a measurement/, `${port} ${producer}`);
+  }
 });
 
 // ── THE CENSUS OF `closed` WRITERS ────────────────────────────────────────────────────────────────────────────────────

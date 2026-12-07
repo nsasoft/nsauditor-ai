@@ -241,12 +241,12 @@ test('G1: the other run holds NO assessed row of the producer (same release, sur
   }
 });
 
-// ── N346 (architect v493 answer c; v494): A UDP PORT A RUN RECORDED CLOSED WAS MEASURED IN THAT RUN ──────────────────
-// The basis leg counted a UDP port judged open in one run as NOT MEASURED in the other unless that run also judged it
-// open, even when that run's UDP service record said `closed` — which the concluder writes only from ECONNREFUSED (an
-// ICMP port-unreachable, a real negative), as `udpPortMeasurement` reads it. Over-hold, conservative. `closed` counts as
-// measured only for the port AND the run that recorded it; `open` in the service record does not stand in for the
-// producer's own judged surface (trap 445: the service oracle is not 1023's input), and silence stays unmeasured.
+// ── N346 WITHDRAWN (G1-b, architect verdict v494 option A): A UDP `closed` RECORD IS NOT A MEASUREMENT ──────────────────
+// N346 counted a UDP port judged open in one run as MEASURED in the other when that run's UDP service record said
+// `closed`, on the premise that the concluder wrote it only from ECONNREFUSED. The premise was false (G1): the writers
+// matched text a scanned host can write, and a stored raw written before G1 can still carry one. So the leg reads a UDP
+// port as measured in a run only when the producer judged it open there; a closed record, like silence, is not a
+// measurement. N346's arms stand, inverted: each closed record that once measured the port now leaves the row held.
 const scannedU = (portScan, udpServices) => [{ host: HOST, dir: 'd', pluginStatusRecorded: true,
   status: [{ id: '003', status: 'ran' }, { id: '1023', status: 'ran' }], portScan, ...(udpServices ? { udpServices } : {}) }];
 const deltaU = (base, baseScan, baseUdp, cur, curScan, curUdp) => buildScanDelta({
@@ -257,13 +257,15 @@ const udp = (port, status, service = 'rpcbind') => ({ port, protocol: 'udp', ser
 const RPC_ROW = 'RPC row decided by port 111'; // a row whose dependsOn names 111 (tcp 111 is recorded CLOSED in scan 4)
 const rpcRows = (j) => [zt(RPC_ROW, basis(j, [111])), zt(SMB, basis(j, SMB_RDP))];
 
-test('N346 dependsOn leg: 111/udp judged open in the baseline and recorded CLOSED in this run was measured → RESOLVED', () => {
+test('G1-b dependsOn leg: 111/udp judged open in the baseline and recorded CLOSED in this run is NOT measured → held, never RESOLVED', () => {
   const d = deltaU(rpcRows(J2), SCAN2, [udp(111, 'open')], rpcRows(J4).slice(1), SCAN4, [udp(111, 'closed')]);
-  assert.ok(d.resolved.some((r) => r.title === RPC_ROW), 'the row 111 decides must resolve');
-  assert.equal(d.notComparable.some((r) => r.title === RPC_ROW), false);
+  assert.equal(d.resolved.some((r) => r.title === RPC_ROW), false, 'a UDP closed record must not resolve the row');
+  const held = d.notComparable.find((r) => r.title === RPC_ROW);
+  assert.ok(held, 'the row 111 decides must stay held');
+  assert.match(held.detail, /111\/udp \(open in the baseline run, not measured in this run\)/);
 });
 
-test('N346 dependsOn leg, fourth quadrant: no response, open-but-not-judged, no record, a closed record on ANOTHER port → still held', () => {
+test('G1-b dependsOn leg, fourth quadrant: every other reading of 111/udp in this run leaves the row held too', () => {
   for (const [why, curUdp] of [
     ['no response', [udp(111, 'no response')]],
     ['open in the service record, not judged by the producer', [udp(111, 'open')]],
@@ -276,43 +278,49 @@ test('N346 dependsOn leg, fourth quadrant: no response, open-but-not-judged, no 
     assert.ok(held, `${why}: the row must stay held`);
     assert.match(held.detail, /111\/udp \(open in the baseline run, not measured in this run\)/, why);
   }
+  // Positive control: the producer judging 111/udp in this run IS a measurement — the row resolves.
+  const judged = { tcp: J4.tcp, udp: [...J4.udp, 111] };
+  const m = deltaU(rpcRows(J2), SCAN2, [udp(111, 'open')], rpcRows(judged).slice(1), SCAN4, [udp(111, 'open')]);
+  assert.ok(m.resolved.some((r) => r.title === RPC_ROW), 'control: judged in both runs, the verdict stands');
 });
 
-test('N346: a closed record in the run that JUDGED the port open does not stand for the other run → still held', () => {
+test('G1-b: a closed record in the run that JUDGED the port open does not stand for the other run → still held', () => {
   // Two directories of one host pool their records: the baseline judged 111/udp open and also holds a closed record.
   const d = deltaU(rpcRows(J2), SCAN2, [udp(111, 'open'), udp(111, 'closed')], rpcRows(J4).slice(1), SCAN4, [udp(111, 'no response')]);
   assert.ok(d.notComparable.some((r) => r.title === RPC_ROW));
 });
 
-test('N346 APPEARED frame: 111/udp judged open now and recorded CLOSED in the baseline was measured there → NEW', () => {
+test('G1-b APPEARED frame: 111/udp judged open now and recorded CLOSED in the baseline is NOT measured there → held, never NEW', () => {
   const jb = { tcp: [139, 445], udp: [] };
   const jc = { tcp: [139, 445], udp: [111] };
-  const d = deltaU([zt(SMB, basis(jb, SMB_RDP))], { tcpOpen: [139, 445], tcpClosed: [22, 111] }, [udp(111, 'closed')],
-    [zt(SMB, basis(jc, SMB_RDP)), zt(RPC_ROW, basis(jc, [111]))], { tcpOpen: [139, 445], tcpClosed: [22, 111] }, [udp(111, 'open')]);
-  assert.ok(d.newFindings.some((r) => r.title === RPC_ROW), 'measured closed in the baseline: the row is new');
-  const control = deltaU([zt(SMB, basis(jb, SMB_RDP))], { tcpOpen: [139, 445], tcpClosed: [22, 111] }, [udp(111, 'no response')],
-    [zt(SMB, basis(jc, SMB_RDP)), zt(RPC_ROW, basis(jc, [111]))], { tcpOpen: [139, 445], tcpClosed: [22, 111] }, [udp(111, 'open')]);
-  assert.ok(control.notComparable.some((r) => r.title === RPC_ROW && r.direction === 'appeared'), 'control: silence in the baseline holds it');
+  for (const baseUdp of [[udp(111, 'closed')], [udp(111, 'no response')]]) {
+    const d = deltaU([zt(SMB, basis(jb, SMB_RDP))], { tcpOpen: [139, 445], tcpClosed: [22, 111] }, baseUdp,
+      [zt(SMB, basis(jc, SMB_RDP)), zt(RPC_ROW, basis(jc, [111]))], { tcpOpen: [139, 445], tcpClosed: [22, 111] }, [udp(111, 'open')]);
+    assert.equal(d.newFindings.some((r) => r.title === RPC_ROW), false, `${baseUdp[0].status} in the baseline: not NEW`);
+    assert.ok(d.notComparable.some((r) => r.title === RPC_ROW && r.direction === 'appeared'), `${baseUdp[0].status}: held as appeared`);
+  }
 });
 
-test('N346 count leg: a UDP port recorded CLOSED now lowers the ceiling — 6 → 5 → RESOLVED; silence keeps it at 6 → held', () => {
+test('G1-b count leg: a UDP port recorded CLOSED now does NOT lower the ceiling — it stays at 6, as for silence → held', () => {
   const j2 = { tcp: [...J2.tcp, 2049], udp: J2.udp };
   const base = scan2Rows(j2); const baseScan = { ...SCAN2, tcpOpen: [...SCAN2.tcpOpen, 2049] };
-  const closed = deltaU(base, baseScan, [udp(111, 'open'), udp(47348, 'open', 'status')], scan4Rows(), SCAN4, [udp(47348, 'closed', 'status')]);
-  assert.ok(closed.resolved.some((r) => r.title === EXPOSURE), 'ceiling 2 + 22/tcp + 2049/tcp + 111/udp = 5: RESOLVED');
-  const silent = deltaU(base, baseScan, [udp(111, 'open'), udp(47348, 'open', 'status')], scan4Rows(), SCAN4, [udp(47348, 'no response', 'status')]);
-  const ex = silent.notComparable.find((r) => r.title === EXPOSURE);
-  assert.ok(ex, 'silence: the ceiling stays at 6');
-  assert.match(ex.detail, /as high as 6/);
+  for (const status of ['closed', 'no response']) {
+    const d = deltaU(base, baseScan, [udp(111, 'open'), udp(47348, 'open', 'status')], scan4Rows(), SCAN4, [udp(47348, status, 'status')]);
+    assert.equal(d.resolved.some((r) => r.title === EXPOSURE), false, `${status}: not RESOLVED`);
+    const ex = d.notComparable.find((r) => r.title === EXPOSURE);
+    assert.ok(ex, `${status}: the ceiling stays at 6`);
+    assert.match(ex.detail, /as high as 6/, status);
+  }
 });
 
-test('N346 wording: the held sentence says what measures a UDP port, that no scan of this release records one closed, and that a rescan cannot compare a stopped one', () => {
-  const d = deltaU(rpcRows(J2), SCAN2, [udp(111, 'open')], rpcRows(J4).slice(1), SCAN4, [udp(111, 'no response')]);
-  const held = d.notComparable.find((r) => r.title === RPC_ROW);
-  assert.match(held.detail, /for udp, neither judged open by plugin Zero Trust Assessment \(1023\) nor recorded closed/);
-  assert.match(held.detail, /no scan written by this release records a UDP port closed: a UDP service that stopped stays not measured/);
-  // A hold over TCP ports alone keeps the plain closing: no UDP clause it would not be about.
+test('G1-b wording: the held sentence makes no claim that a closed record measures a UDP port (the pre-N346 sentence)', () => {
+  for (const curUdp of [[udp(111, 'no response')], [udp(111, 'closed')]]) {
+    const d = deltaU(rpcRows(J2), SCAN2, [udp(111, 'open')], rpcRows(J4).slice(1), SCAN4, curUdp);
+    const held = d.notComparable.find((r) => r.title === RPC_ROW);
+    assert.match(held.detail, /for udp, not heard \(UDP silence is never a measurement\)\. So /);
+    assert.doesNotMatch(held.detail, /recorded closed in that run's UDP service records|hold it closed|records a UDP port closed/);
+    assert.match(held.detail, /rescan to compare\.$/);
+  }
   const tcpOnly = delta(scan2Rows(), SCAN2, scan4Rows(), SCAN4).notComparable.find((r) => r.title === MGMT_OPEN);
-  assert.doesNotMatch(tcpOnly.detail, /port unreachable/);
   assert.match(tcpOnly.detail, /rescan to compare\.$/);
 });

@@ -163,10 +163,21 @@ test('(q7) the version-bump shape: the ENGINE\'s udp/53 rows, dnsmasq answered A
   assert.equal(d.resolved[0].basisNote, '53/udp answered in this run (dns open · dnsmasq 2.79)');
 });
 
-test('(q7) a UDP port CLOSED in the other run WAS measured (the concluder writes `closed` only from ECONNREFUSED) → RESOLVED', () => {
+// (q7) INVERTED by G1-b (architect verdict v494 option A). It read a UDP `closed` record as a measurement on the premise
+// that the concluder wrote it only from ECONNREFUSED; the writers matched text a scanned host can write (G1), and a raw
+// written before G1 can still carry one. A closed record is now read like silence: NOT COMPARABLE, and the detail says why.
+test('(q7, G1-b) a UDP port recorded CLOSED in the other run was NOT measured → NOT COMPARABLE, never RESOLVED', () => {
   const d = delta([udp(161, SNMP)], scanned(TCP_BOTH, HOST, ANSWERED_161), [], scanned(TCP_BOTH, HOST, [us(161, 'snmp', 'closed')]));
-  assert.equal(d.resolved.length, 1);
-  assert.equal(d.resolved[0].basisNote, '161/udp closed in this run (snmp closed)');
+  assert.equal(d.resolved.length, 0);
+  assert.equal(d.notComparable.length, 1);
+  assert.equal(d.notComparable[0].reason, PORT_NOT_MEASURED_REASON);
+  assert.match(d.notComparable[0].detail, /in this run no UDP service answered on that port \(snmp closed\)/);
+  assert.match(d.notComparable[0].detail, /a UDP `closed` record is not read as a measurement/);
+});
+test('(q7, G1-b) the not-a-measurement clause appears only where a closed record is on the port', () => {
+  const d = delta([udp(161, SNMP)], scanned(TCP_BOTH, HOST, ANSWERED_161), [], scanned(TCP_BOTH, HOST, [us(161, 'snmp', 'no response')]));
+  assert.equal(d.notComparable.length, 1);
+  assert.doesNotMatch(d.notComparable[0].detail, /`closed` record/);
 });
 
 test('(a) THE ENGINE CONDITION: 53/udp answered but its program is `Unknown` → NOT COMPARABLE, the detail naming the unidentified program', () => {

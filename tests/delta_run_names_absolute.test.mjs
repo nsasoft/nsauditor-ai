@@ -78,11 +78,12 @@ test('(a) DISAPPEARED UDP row, silent now: the shared oracle\'s sentence names "
 });
 
 test('the basis note on a RESOLVED UDP row names this run; on a NEW one, the baseline run', () => {
-  const closed = [{ port: 161, protocol: 'udp', service: 'snmp', status: 'closed', program: null, version: null }];
-  const r = buildScanDelta({ baseline: side('A', [snmp('SNMP default community public')]), current: side('B', [], { udp: closed }) });
-  assert.match(r.resolved[0]?.basisNote ?? '', /^161\/udp closed in this run/);
-  const n = buildScanDelta({ baseline: side('A', [], { udp: closed }), current: side('B', [snmp('SNMP default community public')]) });
-  assert.match(n.newFindings[0]?.basisNote ?? '', /^161\/udp closed in the baseline run/);
+  // An ANSWERED record (G1-b: a UDP `closed` record is no longer a measurement, so it makes no basis note).
+  const answered = [{ port: 161, protocol: 'udp', service: 'snmp', status: 'open', program: null, version: null }];
+  const r = buildScanDelta({ baseline: side('A', [snmp('SNMP default community public')]), current: side('B', [], { udp: answered }) });
+  assert.match(r.resolved[0]?.basisNote ?? '', /^161\/udp answered in this run/);
+  const n = buildScanDelta({ baseline: side('A', [], { udp: answered }), current: side('B', [snmp('SNMP default community public')]) });
+  assert.match(n.newFindings[0]?.basisNote ?? '', /^161\/udp answered in the baseline run/);
 });
 
 test('CENSUS: no detail literal in utils/scan_delta.mjs names a RELATIVE run — the one exception is the shared oracle\'s default, which Enterprise\'s MTTR rewords', () => {

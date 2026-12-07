@@ -85,8 +85,8 @@ export const PORT_NOT_MEASURED_REASON = 'port-not-measured';
 // judged by TCP/53's state. No shipped UDP producer records a positive negative — SNMP records `no response`, DNS a
 // timeout, and the port scanner's `udpClosed` is empty on every sealed raw measured — so UDP SILENCE IS
 // INDISTINGUISHABLE FROM FILTERED, and a UDP row in one run only is NOT COMPARABLE unless the other run's service set
-// shows the port MEASURED for that producer (`udpPortMeasurement`: closed, or answered — and, for the CVE mapper,
-// identified). Same token, its own detail. What decides "UDP" is the finding's `protocol`, which is an APPLICATION LABEL, not a transport (the
+// shows the port MEASURED for that producer (`udpPortMeasurement`: answered — and, for the CVE mapper, identified; a
+// UDP `closed` record is not a measurement since G1-b). Same token, its own detail. What decides "UDP" is the finding's `protocol`, which is an APPLICATION LABEL, not a transport (the
 // concluder takes it from `probe_protocol || result.protocol || 'tcp'`), so the decision is this table.
 //
 // ⚠️ THE TABLE IS DERIVED, NOT HAND-LISTED: its keys are held in equality with every protocol label the shipped
@@ -129,28 +129,23 @@ export const IDENTIFYING_PRODUCERS = Object.freeze(Object.keys(IDENTIFYING_ROW))
 export const NOT_REQUESTED_RECORD_SINCE_EE = '1.3.0';
 const identified = (program) => typeof program === 'string' && program.trim() !== '' && program.trim().toLowerCase() !== 'unknown';
 
-// A run's `closed` record for a UDP port, or null: the ONE reading of a UDP closed record, used by `udpPortMeasurement`
-// and by the port-basis leg (N346). Not exported: Enterprise reads it through `udpPortMeasurement`. ⚠️ No conclusion
-// written by this release carries one (G1: `normalizeService` reads a UDP `closed` as `unknown`, because the writers
-// matched text a scanned host can write); a raw written before that can (stated limit, boarded G1-b).
-const udpClosedRecord = (services, port) => (Array.isArray(services)
-  ? services.find((s) => Number(s?.port) === Number(port) && s?.status === 'closed') ?? null : null);
-
 /**
  * WAS THIS UDP PORT MEASURED IN A RUN, FOR THIS PRODUCER? (1.1.1) — ONE decision, called by the delta and by
  * Enterprise's MTTR, so the two channels cannot disagree. `services` is that run's UDP service records on the host
  * (the loader's `udpServicesOf`), or null when the run recorded no service set.
  *
- * - `closed` on the port → MEASURED ("a CLOSED port was measured, and closure there stands", as for TCP). ⚠️ G1 (v494):
- *   the concluder wrote it from TEXT (/refused/ in a fallback row, "connection refused"/"closed" in `statusFrom`), not
- *   only from ECONNREFUSED; since then no conclusion carries a UDP `closed` (`normalizeService`), and a raw written
- *   before that still can (stated limit, boarded G1-b).
+ * - `closed` on the port → NOT measured (G1-b, architect verdict v494 option A). From 1.1.1 it read as measured, on the
+ *   premise that the concluder wrote it only from ECONNREFUSED. The premise was false: the writers matched TEXT
+ *   (/refused/ in a fallback row, "connection refused"/"closed" in `statusFrom` over info AND banner), so a scanned host
+ *   could write it (driven, v494). Since G1 no conclusion carries one (`normalizeService`); a raw written before can,
+ *   and the loader keeps it as stored. It takes the not-answered shape, and its `why` says the record was not read.
+ *   N346-full (boarded): a closed returns only from a producer-declared basis field written from a socket code.
  * - `open` → MEASURED for an analysis agent: it reads the fields the probe filled, so it looked and found nothing.
  * - `open` for the CVE MAPPER → MEASURED only when the service was IDENTIFIED (a program that is not `Unknown`, and a
  *   version). The mapper returns nothing and records nothing for an unidentified service (intelligence_engine's
  *   program guard), so an `open` port whose program is `Unknown` would otherwise "resolve" every CVE row on it —
  *   twenty dnsmasq rows on the router corpus — through this exemption's own front door (the audit seat's condition).
- * - anything else (`no response`, `unknown`, the port absent from the set, no set at all) → NOT measured.
+ * - anything else (`closed`, `no response`, `unknown`, the port absent from the set, no set at all) → NOT measured.
  *
  * @returns {{measured: true, basis: string} | {measured: false, kind: 'no-oracle'|'not-answered'|'unidentified', why: string}}
  */
@@ -159,12 +154,15 @@ export function udpPortMeasurement(port, producer, services, runName = 'the othe
     return { measured: false, kind: 'no-oracle', why: `${runName} recorded no service set, so nothing says whether a UDP service answered there` };
   }
   const here = services.filter((s) => Number(s?.port) === Number(port));
-  const closed = udpClosedRecord(services, port);
-  if (closed) return { measured: true, basis: `${port}/udp closed in ${runName} (${closed.service ?? closed.protocol} closed)` };
   const open = here.filter((s) => s?.status === 'open');
   if (open.length === 0) {
+    // G1-b: where a stored `closed` record is on the port the sentence says why it did not count, so a reader who sees
+    // "closed" is not left to read it as a measurement.
+    const closedNote = here.some((s) => s?.status === 'closed')
+      ? '; a UDP `closed` record is not read as a measurement, because earlier releases wrote it by matching text the scanned host can write'
+      : '';
     return { measured: false, kind: 'not-answered', why: here.length
-      ? `in ${runName} no UDP service answered on that port (${here.map((s) => `${s.service ?? s.protocol} ${s.status ?? 'no status'}`).join(', ')})`
+      ? `in ${runName} no UDP service answered on that port (${here.map((s) => `${s.service ?? s.protocol} ${s.status ?? 'no status'}`).join(', ')})${closedNote}`
       : `${runName}'s service set holds no UDP service on that port` };
   }
   if (producer === CVE_MAPPER_PRODUCER) {
@@ -887,10 +885,10 @@ function portStateOf(byHost) {
 //   portBasis.dependsOn       the port numbers whose presence OR absence decides the row
 //   portBasis.countThreshold  where the NUMBER of judged ports decides the row (it turns on "more than T")
 // NOT MEASURED in a run: tcp — neither judged open there nor recorded closed by that run's port scanner (filtered, not
-// probed, or no port-scanner record at all); udp — neither judged open there nor recorded `closed` in that run's UDP
-// service records (N346, read by `udpClosedRecord`; no conclusion written by this release carries one, G1). UDP silence is never a measurement, so a port known only from a service's own listing (the
-// portmapper's) leaves the list unmeasured when that service stops. A closed record counts only for the port and the
-// run that recorded it, and an `open` service record never stands in for the producer's own judged surface.
+// probed, or no port-scanner record at all); udp — not judged open there. UDP silence is never a measurement, and neither
+// is a UDP `closed` record (G1-b: its writers matched text a scanned host can write; N346 withdrawn), so a port known
+// only from a service's own listing (the portmapper's) leaves the list unmeasured when that service stops. An `open`
+// service record never stands in for the producer's own judged surface.
 // A count row is held when, on either side S, S's judged count is at or under T and S's count plus the other side's
 // open ports unmeasured on S is above it: the row could have stood on S. At or under the threshold the verdict stands.
 
@@ -964,29 +962,22 @@ function portBasisReason(f, mine, theirs, names) {
   // Ports open in `from` (judged there) and not measured in the run `inJ`/`inState` describes.
   const unmeasured = (from, inJ, inState) => [
     ...[...from.tcp].filter((p) => !inJ.tcp.has(p) && !inState?.closed?.has(p)).map((p) => ({ p, t: 'tcp' })),
-    ...[...from.udp].filter((p) => !inJ.udp.has(p) && !udpClosedRecord(inState?.udpServices, p)).map((p) => ({ p, t: 'udp' })),
+    ...[...from.udp].filter((p) => !inJ.udp.has(p)).map((p) => ({ p, t: 'udp' })),
   ].sort((a, b) => a.p - b.p || a.t.localeCompare(b.t));
-  // N346: "rescan to compare" cannot come true for a UDP service that stopped, so a hold over a UDP port says so.
-  const udpLimit = (ports) => (ports.some((u) => u.t === 'udp')
-    ? ' A UDP port is measured in a run only when it is judged open there or that run\'s service records hold it closed, '
-      + 'and no scan written by this release records a UDP port closed: a UDP service that stopped stays not measured, so '
-      + 'a rescan cannot compare it against a run that judged it open.' : '');
   const mineToTheirs = unmeasured(mineJ, theirsJ, theirs.portState?.get(host));
   const theirsToMine = unmeasured(theirsJ, mineJ, mine.portState?.get(host));
   const what = names.mine === RUN_NAMES.baseline ? 'its absence from this run' : 'its appearance in this run';
   const dep = new Set(own.dependsOn);
-  const hitPorts = [
-    ...mineToTheirs.filter((u) => dep.has(u.p)).map((u) => ({ ...u, s: `${u.p}/${u.t} (open in ${names.mine}, not measured in ${names.theirs})` })),
-    ...theirsToMine.filter((u) => dep.has(u.p)).map((u) => ({ ...u, s: `${u.p}/${u.t} (open in ${names.theirs}, not measured in ${names.mine})` })),
+  const hits = [
+    ...mineToTheirs.filter((u) => dep.has(u.p)).map((u) => `${u.p}/${u.t} (open in ${names.mine}, not measured in ${names.theirs})`),
+    ...theirsToMine.filter((u) => dep.has(u.p)).map((u) => `${u.p}/${u.t} (open in ${names.theirs}, not measured in ${names.mine})`),
   ];
-  const hits = hitPorts.map((h) => h.s);
   if (hits.length > 0) {
     return { reason: PORT_NOT_MEASURED_REASON,
       detail: `this row is decided by whether certain ports are open on ${f.host}, and ${hits.length === 1 ? 'one of them was' : 'some of them were'} `
         + `open in one run and not measured in the other: ${hits.join('; ')}. Not measured: for tcp, neither judged open by `
-        + `${label} nor recorded closed by the port scanner; for udp, neither judged open by ${label} nor recorded closed in `
-        + `that run's UDP service records (UDP silence is never a measurement). So `
-        + `${what} is not a measurement. It is NOT reported as fixed or as new — rescan to compare.${udpLimit(hitPorts)}` };
+        + `${label} nor recorded closed by the port scanner; for udp, not heard (UDP silence is never a measurement). So `
+        + `${what} is not a measurement. It is NOT reported as fixed or as new — rescan to compare.` };
   }
   const T = own.countThreshold;
   if (T !== undefined) {
@@ -1001,7 +992,7 @@ function portBasisReason(f, mine, theirs, names) {
           detail: `this row turns on whether the number of open ports ${label} judged on ${f.host} is above ${T}: ${s.name} `
             + `judged ${s.count} open, and ${s.add.length} port${s.add.length === 1 ? '' : 's'} open in ${s.other} ${s.add.length === 1 ? 'was' : 'were'} not `
             + `measured there (${s.add.map((u) => `${u.p}/${u.t}`).join(', ')}), so its count could have been as high as ${ceiling}, `
-            + `above ${T}. So ${what} is not a measurement. It is NOT reported as fixed or as new — rescan to compare.${udpLimit(s.add)}` };
+            + `above ${T}. So ${what} is not a measurement. It is NOT reported as fixed or as new — rescan to compare.` };
       }
     }
   }
