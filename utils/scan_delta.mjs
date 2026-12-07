@@ -157,13 +157,16 @@ export function udpPortMeasurement(port, producer, services, runName = 'the othe
   const open = here.filter((s) => s?.status === 'open');
   if (open.length === 0) {
     // G1-b: where a stored `closed` record is on the port the sentence says why it did not count, so a reader who sees
-    // "closed" is not left to read it as a measurement.
-    const closedNote = here.some((s) => s?.status === 'closed')
-      ? '; a UDP `closed` record is not read as a measurement, because earlier releases wrote it by matching text the scanned host can write'
-      : '';
-    return { measured: false, kind: 'not-answered', why: here.length
-      ? `in ${runName} no UDP service answered on that port (${here.map((s) => `${s.service ?? s.protocol} ${s.status ?? 'no status'}`).join(', ')})${closedNote}`
-      : `${runName}'s service set holds no UDP service on that port` };
+    // "closed" is not left to read it as a measurement. C2 (architect verdict v495): and it does NOT say no service
+    // answered — the record cannot show that (in the driven G1 case the device was answering) — only what the set records.
+    const list = here.map((s) => `${s.service ?? s.protocol} ${s.status ?? 'no status'}`).join(', ');
+    return { measured: false, kind: 'not-answered', why: !here.length
+      ? `${runName}'s service set holds no UDP service on that port`
+      : here.some((s) => s?.status === 'closed')
+        ? `${runName}'s service set records no UDP service open on that port (${list}); a UDP \`closed\` record is not read as a `
+          + 'measurement, because earlier releases wrote it by matching text the scanned host can write, so it does not show '
+          + 'whether a service answered'
+        : `in ${runName} no UDP service answered on that port (${list})` };
   }
   if (producer === CVE_MAPPER_PRODUCER) {
     // ⚠️ A VERSION, NOT A PLACEHOLDER: the producers write an absent version as the literal `Unknown`, and the mapper

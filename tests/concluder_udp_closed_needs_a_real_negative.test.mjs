@@ -125,7 +125,9 @@ test('G1-b: a STORED raw carrying a UDP `closed` record (written before G1) is n
     const m = udpPortMeasurement(port, producer, services, 'the baseline run');
     assert.equal(m.measured, false, `${port} ${producer}: ${JSON.stringify(m)}`);
     assert.equal(m.kind, 'not-answered', `${port} ${producer}`);
-    assert.match(m.why, /a UDP `closed` record is not read as a measurement/, `${port} ${producer}`);
+    assert.match(m.why, /^the baseline run's service set records no UDP service open on that port \(/, `${port} ${producer}`);
+    assert.match(m.why, /a UDP `closed` record is not read as a measurement.*so it does not show whether a service answered$/, `${port} ${producer}`);
+    assert.doesNotMatch(m.why, /no UDP service answered/, `${port} ${producer}: C2 — the record cannot show that`);
   }
 });
 

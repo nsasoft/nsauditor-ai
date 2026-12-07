@@ -171,13 +171,17 @@ test('(q7, G1-b) a UDP port recorded CLOSED in the other run was NOT measured �
   assert.equal(d.resolved.length, 0);
   assert.equal(d.notComparable.length, 1);
   assert.equal(d.notComparable[0].reason, PORT_NOT_MEASURED_REASON);
-  assert.match(d.notComparable[0].detail, /in this run no UDP service answered on that port \(snmp closed\)/);
-  assert.match(d.notComparable[0].detail, /a UDP `closed` record is not read as a measurement/);
+  // C2 (architect verdict v495): the detail does not say no service answered — the closed record cannot show that (in the
+  // driven G1 case the device WAS answering); it says what the set records, and that the record does not show it.
+  assert.match(d.notComparable[0].detail, /this run's service set records no UDP service open on that port \(snmp closed\)/);
+  assert.match(d.notComparable[0].detail, /a UDP `closed` record is not read as a measurement, because earlier releases wrote it by matching text the scanned host can write, so it does not show whether a service answered\./);
+  assert.doesNotMatch(d.notComparable[0].detail, /no UDP service answered/);
 });
 test('(q7, G1-b) the not-a-measurement clause appears only where a closed record is on the port', () => {
   const d = delta([udp(161, SNMP)], scanned(TCP_BOTH, HOST, ANSWERED_161), [], scanned(TCP_BOTH, HOST, [us(161, 'snmp', 'no response')]));
   assert.equal(d.notComparable.length, 1);
   assert.doesNotMatch(d.notComparable[0].detail, /`closed` record/);
+  assert.match(d.notComparable[0].detail, /in this run no UDP service answered on that port \(snmp no response\)/, 'silence keeps its own lead clause');
 });
 
 test('(a) THE ENGINE CONDITION: 53/udp answered but its program is `Unknown` → NOT COMPARABLE, the detail naming the unidentified program', () => {
