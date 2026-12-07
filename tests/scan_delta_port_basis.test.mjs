@@ -221,3 +221,22 @@ test('the loader carries a valid portBasis from result.zeroTrust.<dim>.findings,
   assert.equal(byTitle[GOOD_SEG].portBasis, null, 'a malformed basis is no basis');
   assert.doesNotMatch(String(byTitle[NO_CRED].id), /139|445/);
 });
+
+// ── G1 (architect v493 on 823f5da): a run in which the producer ASSESSED NOTHING on the host (003 not requested, so 1023
+// wrote no row at all) is not a run "written by a release before" the basis — same release, no surface read. The hold
+// stays; the sentence says what is true. Both directions; the release clause must be absent.
+test('G1: the other run holds NO assessed row of the producer (same release, surface not read) → held, and the sentence says so, not "a release before"', () => {
+  const dOut = delta(scan2Rows(), SCAN2, [], SCAN4);
+  assert.deepEqual(dOut.resolved, []);
+  assert.equal(dOut.notComparable.length, scan2Rows().filter((r) => r.portBasis.dependsOn.length || r.portBasis.countThreshold != null).length);
+  for (const r of dOut.notComparable) {
+    assert.match(r.detail, /^this run holds no row assessed by plugin Zero Trust Assessment \(1023\) on 192\.0\.2\.49/);
+    assert.doesNotMatch(r.detail, /release before/);
+  }
+  const dIn = delta([], SCAN2, scan4Rows(), SCAN4);
+  assert.deepEqual(dIn.newFindings, []);
+  for (const r of dIn.notComparable) {
+    assert.match(r.detail, /^the baseline run holds no row assessed by plugin Zero Trust Assessment \(1023\)/);
+    assert.doesNotMatch(r.detail, /release before/);
+  }
+});

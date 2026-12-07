@@ -316,7 +316,7 @@ export const NOT_COMPARABLE_REASONS = Object.freeze([
   IDENTITY_BASIS_CHANGED_REASON,   // the producer changed WHAT IT NAMES between the two releases
   SCOPE_NOT_SCANNED_REASON,        // the finding's coverage unit was outside the OTHER run's recorded scope, or the OTHER run's producer recorded that the check writing it did not run on that run's operating-system reading
   PROBE_NOT_MEASURED_REASON,       // a probe ran on the finding's port, open per the port scanner, and did not complete there
-  PORT_NOT_MEASURED_REASON,        // the finding's port was open in its run and neither open nor closed in the other (filtered / unprobed)
+  PORT_NOT_MEASURED_REASON,        // the finding's port was open in its run and neither open nor closed in the other (filtered / unprobed); or a port deciding a row derived from the open-port list (`portBasis`, N342) was open in one run and not measured in the other, or that run records no ports judged
   VULNERABILITY_DATA_CHANGED_REASON, // a CVE row in one run only, the same program AND version identified on its port in both
 ]);
 
@@ -937,7 +937,16 @@ function portBasisReason(f, mine, theirs, names) {
     return other?.judged ? unrecorded(names.mine) : null;
   }
   if (own.dependsOn.length === 0 && own.countThreshold === undefined) return null; // no port decides this row
-  if (!other?.judged) return unrecorded(names.theirs);
+  // ⚠️ TWO ABSENCES, TWO SENTENCES (architect v493, G1). An entry with `judged: null` is a run whose producer wrote rows
+  // with no basis — a release before it. NO entry is a run in which the producer assessed nothing on the host (no port
+  // scan requested, say): the same release can write it, so the release clause would be false there.
+  if (!other) {
+    return { reason: PORT_NOT_MEASURED_REASON,
+      detail: `${names.theirs} holds no row assessed by ${label} on ${f.host} (its port surface was not assessed there), so `
+        + 'whether a port deciding this row was open in that run is not known. It is NOT reported as fixed or as new — '
+        + 'rescan with the port scan in both runs to compare.' };
+  }
+  if (!other.judged) return unrecorded(names.theirs);
   const host = hostKey(f.host);
   const mineJ = mine.portBases?.get(k)?.judged ?? { tcp: new Set(own.judged.tcp), udp: new Set(own.judged.udp) };
   const theirsJ = other.judged;
