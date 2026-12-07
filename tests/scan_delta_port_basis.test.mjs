@@ -306,11 +306,11 @@ test('N346 count leg: a UDP port recorded CLOSED now lowers the ceiling â€” 6 â†
   assert.match(ex.detail, /as high as 6/);
 });
 
-test('N346 wording: the held sentence says what measures a UDP port, and that a rescan compares only if that answer comes', () => {
+test('N346 wording: the held sentence says what measures a UDP port, that no scan of this release records one closed, and that a rescan cannot compare a stopped one', () => {
   const d = deltaU(rpcRows(J2), SCAN2, [udp(111, 'open')], rpcRows(J4).slice(1), SCAN4, [udp(111, 'no response')]);
   const held = d.notComparable.find((r) => r.title === RPC_ROW);
   assert.match(held.detail, /for udp, neither judged open by plugin Zero Trust Assessment \(1023\) nor recorded closed/);
-  assert.match(held.detail, /a UDP service that stopped without answering port unreachable stays not measured/);
+  assert.match(held.detail, /no scan written by this release records a UDP port closed: a UDP service that stopped stays not measured/);
   // A hold over TCP ports alone keeps the plain closing: no UDP clause it would not be about.
   const tcpOnly = delta(scan2Rows(), SCAN2, scan4Rows(), SCAN4).notComparable.find((r) => r.title === MGMT_OPEN);
   assert.doesNotMatch(tcpOnly.detail, /port unreachable/);

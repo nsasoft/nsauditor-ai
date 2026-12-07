@@ -2,6 +2,7 @@
 // Shared helpers for normalizing plugin findings into service records.
 
 import { generateCpe } from './cpe.mjs';
+import { isUdpTransport } from './scan_delta.mjs'; // G1: the ONE transport table udpServicesOf reads
 
 export const keyOf = (svc) => `${(svc.protocol || 'tcp').toLowerCase()}:${Number(svc.port)}`;
 
@@ -35,7 +36,13 @@ export function normalizeService(svc) {
     program: svc.program ?? null,
     version: svc.version ?? null,
     cpe: svc.program ? generateCpe(svc.program, svc.version) : null,
-    status: svc.status || 'unknown',
+    // ⚠️ A UDP RECORD NEVER READS `closed` (G1, architect verdict v494 on N346). The delta and Enterprise's MTTR read a UDP
+    // `closed` as a MEASUREMENT (`udpPortMeasurement`, the port-basis leg). No producer in this release writes one from a
+    // socket code: the concluder's fallback wrote it from /refused/ in a row's text, and `statusFrom` from "connection
+    // refused" or "closed" in a row's info OR BANNER — text a scanned host can write (a WS-Discovery device's own scopes
+    // reached it, driven). Every service record passes here, so a UDP-transport record (Community's ONE table) reads
+    // `unknown`: not measured. tests/concluder_udp_closed_needs_a_real_negative.test.mjs.
+    status: (svc.status === 'closed' && isUdpTransport(svc.protocol)) ? 'unknown' : (svc.status || 'unknown'),
     info: svc.info ?? null,
     banner: svc.banner ?? null,
     source: svc.source || 'unknown',

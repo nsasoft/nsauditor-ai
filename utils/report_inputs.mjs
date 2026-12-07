@@ -623,8 +623,8 @@ export function portScanOf(raw) {
 // row's absence is a measurement depends on what this set says about its port: see `udpPortMeasurement` in
 // scan_delta.mjs, which both the delta and Enterprise's MTTR call. Only UDP-transport labels (a `53/tcp` record never
 // stands in for `53/udp`), port > 0. Measured over 27 real router raws the UDP statuses are `open` / `no response` /
-// `unknown` — never `closed`, which the concluder writes only from ECONNREFUSED (an ICMP port-unreachable, a real
-// negative). Null when the raw carries no service set: no oracle, never "nothing answered".
+// `unknown` — never `closed`; and since G1 (v494) the concluder writes no UDP `closed` at all (`normalizeService`: its
+// writers matched text a scanned host can write). Null when the raw carries no service set: no oracle, never "nothing answered".
 export function udpServicesOf(raw) {
   const services = raw?.conclusion?.result?.services;
   if (!Array.isArray(services)) return null;

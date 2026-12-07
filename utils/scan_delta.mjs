@@ -129,8 +129,10 @@ export const IDENTIFYING_PRODUCERS = Object.freeze(Object.keys(IDENTIFYING_ROW))
 export const NOT_REQUESTED_RECORD_SINCE_EE = '1.3.0';
 const identified = (program) => typeof program === 'string' && program.trim() !== '' && program.trim().toLowerCase() !== 'unknown';
 
-// A run's `closed` record for a UDP port, or null: the ONE reading of "the host answered port unreachable there", used by
-// `udpPortMeasurement` and by the port-basis leg (N346). Not exported: Enterprise reads it through `udpPortMeasurement`.
+// A run's `closed` record for a UDP port, or null: the ONE reading of a UDP closed record, used by `udpPortMeasurement`
+// and by the port-basis leg (N346). Not exported: Enterprise reads it through `udpPortMeasurement`. ⚠️ No conclusion
+// written by this release carries one (G1: `normalizeService` reads a UDP `closed` as `unknown`, because the writers
+// matched text a scanned host can write); a raw written before that can (stated limit, boarded G1-b).
 const udpClosedRecord = (services, port) => (Array.isArray(services)
   ? services.find((s) => Number(s?.port) === Number(port) && s?.status === 'closed') ?? null : null);
 
@@ -139,8 +141,10 @@ const udpClosedRecord = (services, port) => (Array.isArray(services)
  * Enterprise's MTTR, so the two channels cannot disagree. `services` is that run's UDP service records on the host
  * (the loader's `udpServicesOf`), or null when the run recorded no service set.
  *
- * - `closed` on the port → MEASURED: the concluder writes it only from ECONNREFUSED, a real negative ("a CLOSED port
- *   was measured, and closure there stands", as for TCP).
+ * - `closed` on the port → MEASURED ("a CLOSED port was measured, and closure there stands", as for TCP). ⚠️ G1 (v494):
+ *   the concluder wrote it from TEXT (/refused/ in a fallback row, "connection refused"/"closed" in `statusFrom`), not
+ *   only from ECONNREFUSED; since then no conclusion carries a UDP `closed` (`normalizeService`), and a raw written
+ *   before that still can (stated limit, boarded G1-b).
  * - `open` → MEASURED for an analysis agent: it reads the fields the probe filled, so it looked and found nothing.
  * - `open` for the CVE MAPPER → MEASURED only when the service was IDENTIFIED (a program that is not `Unknown`, and a
  *   version). The mapper returns nothing and records nothing for an unidentified service (intelligence_engine's
@@ -884,8 +888,7 @@ function portStateOf(byHost) {
 //   portBasis.countThreshold  where the NUMBER of judged ports decides the row (it turns on "more than T")
 // NOT MEASURED in a run: tcp — neither judged open there nor recorded closed by that run's port scanner (filtered, not
 // probed, or no port-scanner record at all); udp — neither judged open there nor recorded `closed` in that run's UDP
-// service records (N346: the concluder writes `closed` only from ECONNREFUSED, an ICMP port-unreachable, read by
-// `udpClosedRecord`). UDP silence is never a measurement, so a port known only from a service's own listing (the
+// service records (N346, read by `udpClosedRecord`; no conclusion written by this release carries one, G1). UDP silence is never a measurement, so a port known only from a service's own listing (the
 // portmapper's) leaves the list unmeasured when that service stops. A closed record counts only for the port and the
 // run that recorded it, and an `open` service record never stands in for the producer's own judged surface.
 // A count row is held when, on either side S, S's judged count is at or under T and S's count plus the other side's
@@ -963,12 +966,11 @@ function portBasisReason(f, mine, theirs, names) {
     ...[...from.tcp].filter((p) => !inJ.tcp.has(p) && !inState?.closed?.has(p)).map((p) => ({ p, t: 'tcp' })),
     ...[...from.udp].filter((p) => !inJ.udp.has(p) && !udpClosedRecord(inState?.udpServices, p)).map((p) => ({ p, t: 'udp' })),
   ].sort((a, b) => a.p - b.p || a.t.localeCompare(b.t));
-  // N346: "rescan to compare" cannot come true for a UDP service that stopped without answering port unreachable, so a
-  // hold over a UDP port says what would measure it.
+  // N346: "rescan to compare" cannot come true for a UDP service that stopped, so a hold over a UDP port says so.
   const udpLimit = (ports) => (ports.some((u) => u.t === 'udp')
-    ? ' A UDP port is measured in a run only when it is judged open there or recorded closed (the host answered ICMP port '
-      + 'unreachable): a UDP service that stopped without answering port unreachable stays not measured, so a rescan cannot '
-      + 'compare it against a run that judged it open.' : '');
+    ? ' A UDP port is measured in a run only when it is judged open there or that run\'s service records hold it closed, '
+      + 'and no scan written by this release records a UDP port closed: a UDP service that stopped stays not measured, so '
+      + 'a rescan cannot compare it against a run that judged it open.' : '');
   const mineToTheirs = unmeasured(mineJ, theirsJ, theirs.portState?.get(host));
   const theirsToMine = unmeasured(theirsJ, mineJ, mine.portState?.get(host));
   const what = names.mine === RUN_NAMES.baseline ? 'its absence from this run' : 'its appearance in this run';

@@ -133,8 +133,10 @@ function fallbackRecord(pluginName, result) {
   ));
   let status = result?.up ? 'open' : 'unknown';
 
-  // Re-label ECONNREFUSED as closed (requested feature)
-  if (row?.probe_info && /refused|ECONNREFUSED/i.test(String(row.probe_info))) {
+  // Re-label ECONNREFUSED as closed (requested feature) — only when the plugin did NOT read the port up (G1, v494): an up
+  // plugin got an answer, and its row's text may be the scanned host's own words. On a UDP-transport row normalizeService
+  // reads `closed` as `unknown` whatever writes it (a UDP closed is read downstream as a measurement).
+  if (result?.up !== true && row?.probe_info && /refused|ECONNREFUSED/i.test(String(row.probe_info))) {
     status = 'closed';
   }
 
