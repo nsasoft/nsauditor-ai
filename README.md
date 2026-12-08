@@ -114,7 +114,7 @@ NSAuditor AI comes in three tiers. **Community** is free and open source (MIT): 
 | Recurring-scan attestation (Type II operating-effectiveness) | — | — | ✅ |
 | WORM POSTURE VALIDATION on your own buckets (S3 Object Lock — SEC 17a-4 / FINRA 4511 substrate). The engine WRITING into the immutable store is built, **not reachable** | — | — | ✅ |
 | **Enterprise — integration + deployment** | | | |
-| GRC connectors — Vanta + Drata + Secureframe push (scan-time, opt-in) | — | — | ✅ |
+| GRC connectors — Vanta + Drata + Secureframe push (scan-time, opt-in, early access; live-tenant validation not yet complete) | — | — | ✅ |
 | Tabletop simulation + SIEM correlation — built, **not reachable** (no caller) | — | — | 🚧 |
 | Air-gapped **operation** once installed — offline licence validation (local ES256, no callback, every tier) and offline CVE matching under `NSAUDITOR_OFFLINE_ONLY=1`, which is the **Pro** intelligence engine. The `feed bundle` / `feed import` hand-carry pipeline (EE 0.37.0) moves the NVD feeds **you downloaded**; it needs the Enterprise **package** installed but is not licence-gated, so a Pro licensee can run it. | — | ✅ | ✅ |
 | Restricted air-gapped **DELIVERY** — the dependency-complete offline installation tarball, install script and checksums (EE 0.37.0), distributed **restricted**, amd64 only. No container image bundle ships and arm64 images remain WITHDRAWN. | — | — | ✅ |
@@ -744,28 +744,30 @@ See [Pro & Enterprise Activation](#pro--enterprise-activation) to install a lice
 
 *Enterprise feature. Requires `@nsasoft/nsauditor-ai-ee`.*
 
-Every compliance scan already produces a GRC-ready JSON evidence artifact. The **GRC connectors** take the next step: they map each NSAuditor compliance finding to your GRC platform's own evidence/test records and **push them at scan time** — so your Vanta, Drata, or Secureframe workspace reflects the latest cloud posture without a manual export/import round-trip.
+Every compliance scan already produces a GRC-ready JSON evidence artifact. The **GRC connectors** take the next step: they map each NSAuditor compliance finding to your GRC platform's own evidence/test records and **push them at scan time**, without a manual export/import round-trip. Each connector's status is in the table below; live validation against production tenants is not yet complete.
 
 **Opt-in, and Zero-Data-Exfiltration by default.** The push is off unless you set the environment variables below. When it runs, finding text and target identifiers go to your platform as written unless you set `COMPLIANCE_GRC_REDACTION` to `hash` or `remove` (redaction is off by default); the persisted audit log stores a body **fingerprint** (never the raw payload), and your API token is never written to any artifact. The push sends only what you opted into, and nothing goes to Nsasoft.
 
 ```bash
 # Enable the scan-time push (Enterprise)
 COMPLIANCE_GRC_PROVIDER=vanta        # or: drata | secureframe
-COMPLIANCE_GRC_TOKEN=<your API key>  # never serialized to artifacts
+COMPLIANCE_GRC_TOKEN=<your API key>  # never serialized to artifacts; Secureframe: "<API key> <key secret>", one space between
 # Optional:
 # COMPLIANCE_GRC_REDACTION=hash      # off by default | hash | remove  (scrubs finding text and targets before egress)
-# COMPLIANCE_GRC_CONTROL_MAP=/path/to/config.json  # provider config: Vanta control→test map, Drata connection ({connectionId, resourceId, schemaMap}), or Secureframe ({workspaceId, collectionId, schemaMap})
+# COMPLIANCE_GRC_CONTROL_MAP=/path/to/config.json  # provider config: Vanta control→test map, Drata connection ({connectionId, resourceId, schemaMap}), or Secureframe ({connectionId, schemaSlug, schemaMap}; Enterprise 2.4.0 refuses the old workspaceId / collectionId)
 ```
 
 | Platform | Status | Model |
 |---|---|---|
 | **Vanta** | Connector + scan-time activation shipped | Maps findings to Vanta test results; suppression-aware outcome mapping (pass / fail / passed-with-compensating-control), framework-dimensioned idempotency keys, retry with rate-limit backoff, circuit breaker |
 | **Drata** | Connector library shipped | Pushes structured records via Drata **Custom Connections**; your Drata **Test Builder** rules (Advanced/Enterprise plans) evaluate them — the connector delivers evidence, your rules do the evaluation |
-| **Secureframe** | Connector library shipped (early-access) | Pushes structured records to a workspace evidence collection; **your** Secureframe rules evaluate them — the connector carries the control `status` verbatim, it does not compute pass/fail. API shape published-assumed; live-tenant validation deferred (partner intake) |
+| **Secureframe** | Connector + scan-time activation shipped (early access; rebuilt in Enterprise 2.4.0) | Sends one resource per in-scope control to a Secureframe custom connection (`POST /custom_connections/{connectionId}/data`); **your** Secureframe rules evaluate them — the connector carries the control `status` verbatim, it does not compute pass/fail, and marks a control with a row that was not measured `evidenceGap: true` (with `evidenceGapReason`): write the rule so such a resource does not pass. Built to the vendor's published API; not validated against a tenant; the endpoint is in the vendor's early-access programme, so a customer needs that access. Its 2xx answer (202) means accepted for processing, not processed, and the pre-flight cannot verify the connection (`COMPLIANCE_GRC_VERIFY=1` is refused for it) |
 
-**Reliability + audit-integrity built in:** idempotent retries (a network-timed-out push won't create duplicate records), per-attempt + total-duration timeout caps, a consecutive-failure circuit breaker, token redaction across every log and error path, and a durable per-control push audit log written next to your scan artifacts.
+**Secureframe record identity (Enterprise 2.4.0).** Set each resource's `recordId` (`<framework>:<control>:<scopeKey>`) as the schema's primary ID. `scopeKey` is the first 16 hex characters of a SHA-256 digest of the scanned host and, when the scan recorded one, its tenancy (an AWS account, an Azure subscription, a GCP project), so a scan of another host or tenancy writes its own resources and never replaces these. A cloud scan (`aws`, `azure` or `gcp`) that recorded no single account, subscription or project is refused, with nothing sent (allow `sts:GetCallerIdentity`, or scan one subscription or project per run), and so is a scan with no scanned host. The raw host is never sent, but the key is derived from the host name, so it is not anonymous to someone who can guess the host, and it is sent under every `COMPLIANCE_GRC_REDACTION` mode, `remove` included.
 
-> **Honest status.** The Vanta, Drata, and Secureframe connectors are shipped, opt-in, and covered by an extensive test suite. **Live validation against production Vanta / Drata / Secureframe tenants is in progress** as partner onboarding proceeds — until it completes, treat production use as early-access and validate against your own tenant first. This is a single-workspace, operator-configured connector; it is not a multi-tenant managed sync. (Secureframe's API shape is published-assumed pending partner intake; its idempotency keys are SENT but vendor-side dedup is unverified.)
+**Reliability + audit-integrity built in:** idempotency keys sent on every retry (whether the platform de-duplicates on them is unverified until live validation), per-attempt + total-duration timeout caps, a consecutive-failure circuit breaker, token redaction across every log and error path, and a durable per-control push audit log written next to your scan artifacts.
+
+> **Honest status.** The Vanta, Drata, and Secureframe connectors are shipped, opt-in, and covered by an extensive test suite. **Live validation against production Vanta / Drata / Secureframe tenants is not yet complete** — until it is, treat production use as early-access and validate against your own tenant first. This is a single-workspace, operator-configured connector; it is not a multi-tenant managed sync. (The Secureframe connector is built to the vendor's published API; not validated against a tenant; the endpoint is in the vendor's early-access programme, so a customer needs that access. Idempotency keys are SENT but vendor-side dedup is unverified; Secureframe's published API does not document the key, and that a later push replaces a resource with the same primary ID rather than duplicating it is per the vendor's published documentation, unverified.)
 
 ---
 
