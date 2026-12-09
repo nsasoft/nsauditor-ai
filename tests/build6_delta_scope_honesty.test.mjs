@@ -156,18 +156,27 @@ const LATEST = (() => {
   const j = README.indexOf('\n\n', i);
   return README.slice(i, j > 0 ? j : undefined);
 })();
+// The README's What's New section — the `**Latest:` paragraph and each `**Prior:` one, all on the npm page.
+const WHATS_NEW = (() => {
+  const README = read('README.md');
+  const i = README.indexOf("\n## What's New\n");
+  assert.ok(i >= 0, "README has no ## What's New section");
+  const j = README.indexOf('\n## ', i + 1);
+  return README.slice(i, j > 0 ? j : undefined);
+})();
 const ABSOLUTE = /\bnever\s+(?:be\s+)?(?:called|reported|read|filed|counted)\s+(?:as\s+)?(?:resolved|fixed)/i;
 const PLUGIN_SET_LIMIT = (text) => /different\s+`?--plugins`?/i.test(text) && /keep\s+`?--plugins`?\s+identical/i.test(text);
 
 // EE architect verdict v480 (2e718a1f…7352, G1): below Enterprise's floor a SCAN prints TWO stderr lines carrying
 // EE_CE_BELOW_FLOOR (Enterprise's guard line and this package's "[EE] Enterprise is installed but FAILED TO LOAD … Fix: …"),
 // and only the guard line names the Community copy's DIRECTORY, once per process (EE R-6). So every "stderr line" sentence in
-// the headline that names the code counts it per process and says it names the directory of the copy found.
+// What's New that names the code counts it per process and says it names the directory of the copy found.
 test('README headline — a below-floor stderr line is counted per process and names the directory of the Community copy found', () => {
-  const s = LATEST.replace(/\s+/g, ' ');
+  const s = WHATS_NEW.replace(/\s+/g, ' ');
   const sentences = s.split(/(?<=[.!?])\s+/).filter((x) => /stderr line/.test(x) && /EE_CE_BELOW_FLOOR/.test(x));
-  // positive control for the 1.3.0 headline, which states the Enterprise 2.3.0 floor; re-point when the headline moves on
-  assert.ok(sentences.length > 0, 'the **Latest:** paragraph names no below-floor stderr line — re-point this leg');
+  // Positive control: the `**Prior: CE 1.3.0` paragraph states the Enterprise 2.3.0 floor. The 1.4.0 Latest names no
+  // stderr line, because Enterprise 2.4.0 keeps that floor. Re-point this leg when the 1.3.0 paragraph leaves the README.
+  assert.ok(sentences.length > 0, "no What's New paragraph names a below-floor stderr line — re-point this leg");
   for (const x of sentences) {
     assert.match(x, /one stderr line per process\b/, `counted per process (a scan prints two lines carrying the code): ${x}`);
     assert.match(x, /names the directory of the Community copy found/, `names the directory, as the guard line does: ${x}`);

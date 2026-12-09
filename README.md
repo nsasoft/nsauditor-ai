@@ -17,7 +17,30 @@ NSAuditor AI is the open-source core of a privacy-first security intelligence pl
 
 ## What's New
 
-**Latest: CE 1.3.0 + Enterprise 2.3.0 — *the four names Enterprise 2.3.0 reads; plugins read the OS label the report keeps; DNSSEC measured; a check not run on the host's OS family is reported neither as fixed nor as new*.**
+**Latest: CE 1.4.0 + Enterprise 2.4.0 — *a service whose banner contains "closed" keeps its program, version and CVE findings; a UDP `closed` record is not read as a measurement; a Zero Trust row that depends on a port the later scan could not read is not reported as fixed or as new*.**
+⚠️ **Enterprise 2.4.0 still accepts Community 1.3.0, but three of its changes need Community 1.4.0.** The peer floor stays
+`nsauditor-ai >= 1.3.0`, so an existing Enterprise install keeps 1.3.0. With 1.3.0, a Zero Trust finding whose deciding
+port was not measured, a service whose banner contains "closed", and a UDP `closed` record read as before, without any
+warning. Upgrade both in one command: `npm install -g nsauditor-ai @nsasoft/nsauditor-ai-ee`.
+A banner is never read as a negative: a port that sent one reads `open`, and a port reads `closed` or `filtered` only from
+the probe's own error text when it got no answer, matched as whole words, or from nmap's own port state. Driven on an FTP
+server that identified itself as ProFTPD 1.3.5 and whose banner read "220 ProFTPD 1.3.5 Server ready. Closed to the
+public.": port 21 stayed open, but the service lost its name and version, and Enterprise's CVE check wrote no row for it.
+A UDP service record never reads `closed`; it reads `unknown` (not measured). No probe in this release records a UDP port
+closed from a real negative, so nothing measured is lost. `report --since` and Enterprise's MTTR no longer read a UDP
+`closed` record as a measurement in any scan, earlier releases' included. `report --since` reads the ports Enterprise's
+Zero Trust Assessment judged on each finding (`portBasis`), and holds such a finding NOT COMPARABLE (`port-not-measured`)
+when a port that decides it was open in one scan and not measured in the other. `utils/scan_delta.mjs` exports
+`portBasisOf`. When an earlier release's scan read such a service as Unknown and this release's scan identifies it, its
+CVE findings read NOT COMPARABLE, not NEW. Plugin count UNCHANGED at 27 Community + 29 Enterprise; every coverage matrix
+UNCHANGED. What else changed, and what each change does not cover, is in the [CHANGELOG](./CHANGELOG.md).
+Two limits from Enterprise 1.3.0 still hold in the Pro delta and Enterprise MTTR: a scan made before Enterprise 1.3.0
+could not record a plugin left out of it, so in a comparison with one an agent's row that scan lacks is not refused;
+and a scan that discovered ports with the Nmap plugin (024) alone records no port oracle, so an analysis agent's or the
+CVE mapper's row on a port it did not measure can read RESOLVED and count as closed in MTTR, and the control it failed
+can read PASS — include the port scanner (003).
+
+**Prior: CE 1.3.0 + Enterprise 2.3.0 — *the four names Enterprise 2.3.0 reads; plugins read the OS label the report keeps; DNSSEC measured; a check not run on the host's OS family is reported neither as fixed nor as new*.**
 ⚠️ **Enterprise 2.3.0 requires Community 1.3.0** (`nsauditor-ai >= 1.3.0`): Community's `utils/scan_delta.mjs` now exports
 four names Enterprise 2.3.0 reads, and no earlier Community release exports them. npm does not enforce that floor, and
 below it Enterprise refuses to load, with one stderr line per process that carries `EE_CE_BELOW_FLOOR` and names the directory of the
@@ -29,24 +52,6 @@ upgrading a lower INFO count is not a remediation: subtract those rows from the 
 comparing. `report --since` reports a check a plugin did not run, because the scan read the host's operating system as a
 family the check is not written for, neither as fixed nor as new. Plugin count UNCHANGED at 27 Community + 29 Enterprise;
 every coverage matrix UNCHANGED. What else changed, and what each change does not cover, is in the [CHANGELOG](./CHANGELOG.md).
-Two limits from Enterprise 1.3.0 still hold in the Pro delta and Enterprise MTTR: a scan made before Enterprise 1.3.0
-could not record a plugin left out of it, so in a comparison with one an agent's row that scan lacks is not refused;
-and a scan that discovered ports with the Nmap plugin (024) alone records no port oracle, so an analysis agent's or the
-CVE mapper's row on a port it did not measure can read RESOLVED and count as closed in MTTR, and the control it failed
-can read PASS — include the port scanner (003).
-
-**Prior: CE 1.2.1 + Enterprise 2.2.0 — *security fix: 006 HTTP Probe, 028 UPnP and 010 Webapp Detector's header line replace the user name and password in a `Location` a scanned host sent*.**
-⚠️ **Every Community release from 0.1.0 through 1.2.0 is affected. Upgrade to 1.2.1.** A scanned web server's redirect
-can carry a user name and password in its `Location` header (`http://user:pass@host/…`). 006 HTTP Probe copied that
-header into its banner, and it reached stdout, the saved scan outputs the CHANGELOG lists, the request sent to your AI
-provider when AI analysis was on, and, measured on 1.2.0, the result of the MCP `scan_host` tool. Rotate any credential a
-scanned host may have returned in a redirect, even if only an AI assistant saw it, and review CI logs that kept the
-scanner's stdout. In 1.2.1, 006, 028 UPnP and 010 Webapp Detector's header line write `<credentials>` in place of the
-userinfo a URL parser reads, and a `Location` they cannot read or cannot rewrite exactly as `<unreadable location>`.
-The scanner still writes a URL's path as the host sent it, and a path can hold a secret. What was tested and what this
-release does not cover are in the [CHANGELOG](./CHANGELOG.md). Plugin count UNCHANGED at 27 Community + 29 Enterprise;
-every coverage matrix UNCHANGED. Enterprise 2.2.0 pairs with this release and accepts Community 1.2.0, so an existing
-Enterprise install keeps 1.2.0: upgrade Community yourself with `npm i -g nsauditor-ai@1.2.1`.
 Two limits from Enterprise 1.3.0 still hold in the Pro delta and Enterprise MTTR: a scan made before Enterprise 1.3.0
 could not record a plugin left out of it, so in a comparison with one an agent's row that scan lacks is not refused;
 and a scan that discovered ports with the Nmap plugin (024) alone records no port oracle, so an analysis agent's or the
