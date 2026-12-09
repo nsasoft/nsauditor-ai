@@ -40,6 +40,10 @@ What each of them reaches in NSAuditor code was not assessed for this release: t
 the advisory names as fixed on the 24.x line. The assessment below was made against the November 2026 advisory and was
 not repeated on 24.24.0.
 
+The same advisory states that the release also updates llhttp, OpenSSL, undici and zstd on the 24.x line "to address
+public vulnerabilities" and names no CVE for them; what those updates reach in NSAuditor code was not assessed for this
+release either.
+
 From Community 1.2.0 until 1.4.0 the supported runtime floor was **Node.js 24.22.3** (`engines.node >=24.22.3`), the security release
 of 2026-11-10 (https://nodejs.org/en/blog/vulnerability/november-2026-security-releases); 24.22.2 (2026-10-27) was
 not a security release. npm only warns on an older runtime (`EBADENGINE`), so check `node --version`. What we assessed
