@@ -6,7 +6,7 @@ A modular, AI-assisted network security audit platform that scans, understands, 
 
 [![npm](https://img.shields.io/npm/v/nsauditor-ai.svg)](https://www.npmjs.com/package/nsauditor-ai)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Node.js 24.22.3+](https://img.shields.io/badge/node-24.22.3%2B-green.svg)](https://nodejs.org)
+[![Node.js 24.24.0+](https://img.shields.io/badge/node-24.24.0%2B-green.svg)](https://nodejs.org)
 [![Tests](https://img.shields.io/badge/tests-passing-brightgreen.svg)](#tests)
 
 ---
@@ -22,6 +22,9 @@ NSAuditor AI is the open-source core of a privacy-first security intelligence pl
 `nsauditor-ai >= 1.3.0`, so an existing Enterprise install keeps 1.3.0. With 1.3.0, a Zero Trust finding whose deciding
 port was not measured, a service whose banner contains "closed", and a UDP `closed` record read as before, without any
 warning. Upgrade both in one command: `npm install -g nsauditor-ai @nsasoft/nsauditor-ai-ee`.
+⚠️ **Install Node.js 24.24.0 or newer before upgrading.** The supported runtime is Node.js 24.24.0 or newer
+(`engines.node >=24.24.0`, since 1.4.0: the December 2026 Node.js security release for the 24 line); npm only warns on
+an older runtime, so check `node --version`.
 A banner is never read as a negative: a port that sent one reads `open`, and a port reads `closed` or `filtered` only from
 the probe's own error text when it got no answer, matched as whole words, or from nmap's own port state. Driven on an FTP
 server that identified itself as ProFTPD 1.3.5 and whose banner read "220 ProFTPD 1.3.5 Server ready. Closed to the
@@ -200,7 +203,7 @@ Results land in `./out/<host>_<timestamp>/` (two scans of one host whose plugin 
 | `scan_results.csv` | CSV — only with `--output-format csv` |
 | `scan_report.md` | GitHub-flavored Markdown report — only with `--output-format md` (or `markdown`) |
 
-> Requires Node.js 24.22.3 or newer (tested on Node 24.22.3). npm only warns on an older runtime, so check `node --version` yourself.
+> Requires Node.js 24.24.0 or newer (tested on Node 24.24.0). npm only warns on an older runtime, so check `node --version` yourself.
 
 ---
 
@@ -986,7 +989,7 @@ Commonly requested plugins: RDP, VNC, SMTP/POP3/IMAP, MySQL/PostgreSQL/MSSQL/Mon
 
 For the full technical architecture, see [ARCHITECTURE.md](docs/architecture.md).
 
-**Tech stack:** Node.js 24.22.3+ · ES Modules (.mjs) · OpenAI + Anthropic SDKs · Node.js built-in test runner · MCP stdio transport
+**Tech stack:** Node.js 24.24.0+ · ES Modules (.mjs) · OpenAI + Anthropic SDKs · Node.js built-in test runner · MCP stdio transport
 
 **Design patterns:** Factory (PluginManager.create) · Strategy (orchestrated/legacy execution) · Context (shared state) · Adapter (plugin conclude()) · Guard Clause (requirement gating) · Capability gating (CE/Pro/EE) · Semaphore (concurrency control) · Delta (scan history diff) · Boundary Guard (SSRF/injection protection) · Finding Queue (structured intermediate format) · Parallel Agents (concurrent specialized analysis)
 

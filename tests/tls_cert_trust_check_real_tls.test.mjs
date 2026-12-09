@@ -163,7 +163,7 @@ test('NOT ASSESSED: a runtime that refuses the level-0 handshake keeps ca_not_tr
   assert.match(r.caTrust[0], /^Certificate chain refused by this runtime's verifier — Node reports no named reason \(UNSPECIFIED\); the graded weak key \/ signature on this certificate is the actionable finding$/);
   assert.equal(r.trustCheck?.verdict, TRUST_CHECK.NOT_ASSESSED);
   assert.ok(r.trustCheck.reason, 'the reason is recorded');
-  // The premise, measured on the floor runtime (v24.22.3): the bogus cipher string is refused when the second look builds
+  // The premise, measured on v24.22.3, the floor runtime from 1.2.0 until 1.4.0: the bogus cipher string is refused when the second look builds
   // its context, BEFORE any TCP connect, so the server sees ONE connection. A runtime that refuses it later would read
   // connections 2 with a tlsClientError and turn this red: re-measure that runtime, never loosen this to a range.
   assertLooks(r, 1, 'the second handshake never completed (refused before any TCP connect)');

@@ -660,7 +660,7 @@ function netCensus() {
 const RAW_SOCKET = 'n/a — raw sockets, no HTTP agent: nothing pools';
 const RESOLVES = 'absent — a host NAME resolves through node:dns lookup at connect (a dgram socket: the lookup it captured at createSocket), which the pin patches; an address skips it';
 const NET_CC = 'net.createConnection — the TCP connect FUNCTION, not the http.request option';
-const GLOBAL_HTTP = 'absent = global pool — `agent: undefined` reaches http.globalAgent, keep-alive on (measured on Node 24.22.3, the engines floor)';
+const GLOBAL_HTTP = 'absent = global pool — `agent: undefined` reaches http.globalAgent, keep-alive on (measured on Node 24.22.3, the engines floor from 1.2.0 until 1.4.0)';
 const PER_REQUEST_HTTPS = 'custom, keep-alive off — a new https.Agent per request (rejectUnauthorized: !allowInsecure), whose default keepAlive is false';
 // v387 R-8: a row saying `net` serves only isIP (and BlockList) holds it by a ZERO-count witness over its code — any other
 // member of a `net` binding is red. Its limit (a destructured member, `const { connect } = net`) is closed by v390 R-12 below.
