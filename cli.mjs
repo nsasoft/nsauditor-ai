@@ -1006,6 +1006,17 @@ export async function parseArgs(argv) {
   // case by name. `--format` is deliberately NOT included here — it has no valid "absent" default
   // (both absent and value-less already fail its enum check with a clear message), so collapsing
   // it via `str()` costs nothing.
+  // `grc push` (CE 1.5.0 / EE 2.5.0): push a SAVED scan output folder to Vanta, Drata or Secureframe from a
+  // connected machine. Parsed HERE, by the one parser, for the reason `feedArgs` is. The token is deliberately NOT a
+  // flag: it stays COMPLIANCE_GRC_TOKEN in the environment, where the scan-time push reads it (a flag would put it in
+  // shell history and the process table). Absent --frameworks = every scan_compliance_<fw>.json in the folder.
+  const grcFrameworks = str('frameworks');
+  args.grcArgs = {
+    provider: str('provider'),
+    from: str('from'),
+    out: str('out'),
+    frameworks: grcFrameworks ? grcFrameworks.split(',').map((f) => f.trim()).filter(Boolean) : null,
+  };
   const fromVal = get('from');
   args.from = fromVal === undefined ? undefined : fromVal;
   args.format = str('format');
@@ -1040,6 +1051,32 @@ export function notifyRefusal({ notifyWebhook, compliance, envCompliance } = {})
   if (!notifyWebhook || compliance || envCompliance) return null;
   return { code: 2, message: 'Fatal: --notify-webhook sends the drift file of a compliance scan; name a framework '
     + 'with --compliance (or COMPLIANCE_FRAMEWORKS)' };
+}
+
+export const GRC_PUSH_USAGE = 'Usage: nsauditor-ai grc push --provider <vanta|drata|secureframe> --from <saved folder> '
+  + '[--out <dir>] [--frameworks <fw,fw>]   (token: COMPLIANCE_GRC_TOKEN in the environment)';
+
+/**
+ * `grc push` — THIN FORWARD to Enterprise's grcPushFromFolderCommand (EE 2.5.0). Enterprise owns the licence check,
+ * the NSAUDITOR_OFFLINE_ONLY refusal, the folder verification, the push and the exit code (0 every selected framework
+ * delivered · 1 a violation or not delivered · 2 refused or could not measure); Community passes the capabilities it
+ * resolved, exactly as `report` and `compliance attest` do, and translates nothing. `importEe` is the test seam.
+ * @returns {Promise<{ lines: string[], exitCode: number }>}
+ */
+export async function runGrcCommand({ sub, grcArgs = {}, capabilities, env = process.env,
+  importEe = () => import('@nsasoft/nsauditor-ai-ee') } = {}) {
+  if (sub !== 'push') return { lines: [GRC_PUSH_USAGE], exitCode: 2 };
+  let ee;
+  try {
+    ee = await importEe();
+  } catch {
+    return { lines: ['grc push requires the Enterprise package (@nsasoft/nsauditor-ai-ee).'], exitCode: 2 };
+  }
+  if (typeof ee?.grcPushFromFolderCommand !== 'function') {
+    return { lines: [`grc push requires Enterprise 2.5.0 or newer (installed: ${ee?.version ?? 'unknown'}).`], exitCode: 2 };
+  }
+  const { provider = null, from = null, out = null, frameworks = null } = grcArgs ?? {};
+  return ee.grcPushFromFolderCommand({ provider, from, out, frameworks, capabilities, env });
 }
 
 export function scanTargetRefusal({ cmd, host, hostFile } = {}) {
@@ -1894,6 +1931,7 @@ Usage:
   nsauditor-ai [scan] --host <ip|cidr|hostname> [options]
   nsauditor-ai [scan] --host-file <path> [options]
   nsauditor-ai report --from <dir> --format executive|jira [options]   (Pro/Enterprise)
+  nsauditor-ai grc push --provider <vanta|drata|secureframe> --from <dir>
   nsauditor-ai license <subcommand>
   nsauditor-ai security <subcommand>
   nsauditor-ai validate
@@ -1986,6 +2024,15 @@ Compliance subcommands:
                                  you already have is aggregatable. Discovery is ONE level deep
                                  and the report says so. Exits 3 when no evidence is found — an
                                  empty history is a finding, not a pass. Enterprise.
+  nsauditor-ai grc push --provider <vanta|drata|secureframe> --from <saved folder>
+                       [--out <dir>] [--frameworks <fw,fw>]
+        Push a saved scan output folder from a connected machine (the scan can run on an
+        isolated one). Verifies each scan_compliance_<fw>.json against its .sha256 sidecar and
+        its chain-of-custody envelope first, and sends nothing if one fails. The folder is
+        unsigned: the sidecars show corruption, not authorship. Reads COMPLIANCE_GRC_TOKEN and
+        the other COMPLIANCE_GRC_* settings from the environment. Writes the push audit log to
+        --out (default: <folder>-grc-push beside it), never into the folder. Exits 0 only when
+        every framework was delivered. Refused under NSAUDITOR_OFFLINE_ONLY=1. Enterprise.
   nsauditor-ai feed bundle --from <dir-of-downloaded-NVD-feeds> --out <bundle.json.gz>
                            [--kev <known_exploited_vulnerabilities.json>]
                            [--epss <epss_scores.csv.gz>]
@@ -3465,6 +3512,14 @@ Docs: https://www.nsauditor.com/ai/   |   Pricing: https://www.nsauditor.com/ai/
       console.error(`Fatal: ${err.message}`);
       process.exit(2);
     }
+  }
+
+  if (cmd === 'grc') {
+    // Same capability resolution as `report` below; Enterprise refuses without the compliance engine.
+    const out = await runGrcCommand({ sub: process.argv[3], grcArgs: args.grcArgs,
+      capabilities: resolveCapabilities(getTierFromEnv()), env: process.env });
+    for (const line of out.lines) (out.exitCode === 0 ? console.log : console.error)(line);
+    process.exit(out.exitCode);
   }
 
   if (cmd === 'report') {
