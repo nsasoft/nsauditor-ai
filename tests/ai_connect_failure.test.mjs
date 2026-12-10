@@ -18,6 +18,7 @@ import {
   aiProviderFetch,
   classifyAiFailure,
   aiFailureStubText,
+  aiSummaryLine,
 } from '../utils/ai_stage.mjs';
 
 /** The shape Node's fetch (undici) rejects with: TypeError('fetch failed') whose cause carries the code and, for a
@@ -176,7 +177,7 @@ test('kind connect: the last fetch rejection was connect-phase and the window di
   const f = classifyAiFailure({ err: new Error('Request timed out.'), windowFired: false, elapsedMs: 21_034, timeoutMs: 600_000,
     attempts: 2, fetchErrors: [fetchFailed('UND_ERR_CONNECT_TIMEOUT'), fetchFailed('UND_ERR_CONNECT_TIMEOUT')] });
   assert.deepEqual(f, { kind: 'connect', windowFired: false, elapsedMs: 21_034, timeoutMs: 600_000, attempts: 2,
-    codes: ['UND_ERR_CONNECT_TIMEOUT'] });
+    codes: ['UND_ERR_CONNECT_TIMEOUT'], status: null });
 });
 
 test('(review) after a retry that was ANSWERED, an earlier connect rejection does not class the failure: an HTTP error is kind other', () => {
@@ -267,4 +268,42 @@ test('the stub for kind other adds no network or timeout advice', () => {
     failure: { kind: 'other', windowFired: false, elapsedMs: 40, timeoutMs: 120_000, attempts: 1, codes: [] } });
   assert.match(txt, /401 invalid x-api-key/);
   assert.doesNotMatch(txt, /NSA_AI_TIMEOUT_MS|connect|TIMEOUT/i);
+});
+
+// ─── architect C2: the end-of-scan line, the most-read surface ────────────────
+
+test('(first; C2) the end-of-scan line for a connect failure never quotes "Request timed out." and says it is not the AI timeout', () => {
+  const line = aiSummaryLine({ host: 'h', ai_status: 'failed', ai_error: 'Request timed out.',
+    ai_failure: { kind: 'connect', codes: ['UND_ERR_CONNECT_TIMEOUT'], attempts: 2 } });
+  assert.equal(line, 'AI conclusion: FAILED (h) — could not connect to the AI provider (UND_ERR_CONNECT_TIMEOUT) — not the AI timeout');
+});
+
+test('(C2) the end-of-scan line for a headers timeout names the 300 s limit; every other failure reads as before', () => {
+  assert.equal(aiSummaryLine({ host: 'h', ai_status: 'failed', ai_error: 'Request timed out.',
+    ai_failure: { kind: 'connection', codes: ['UND_ERR_HEADERS_TIMEOUT'] } }),
+  'AI conclusion: FAILED (h) — the provider did not start its reply within 300 s');
+  for (const ai_failure of [undefined, null, { kind: 'timeout', codes: [] }, { kind: 'other', codes: [] }, { kind: 'connection', codes: ['ECONNRESET'] }]) {
+    assert.equal(aiSummaryLine({ host: 'h', ai_status: 'failed', ai_error: 'Request was aborted.', ai_failure }),
+      'AI conclusion: FAILED (h) — Request was aborted.', JSON.stringify(ai_failure));
+  }
+});
+
+// ─── architect C3: the one working configuration the pin breaks gets its remedy ──
+
+test('(first; C3) a 3xx answer carries its status on the class and a remedy in the notice; a 4xx/5xx does not get it', () => {
+  const f = classifyAiFailure({ err: Object.assign(new Error('307 status code (no body)'), { status: 307 }), fetchErrors: [], lastOk: true,
+    windowFired: false, elapsedMs: 12, timeoutMs: 120_000, attempts: 1 });
+  assert.equal(f.kind, 'other');
+  assert.equal(f.status, 307);
+  const txt = aiFailureStubText({ ...BASE, providerLabel: 'Ollama', errorMessage: '307 status code (no body)', timeoutMs: 120_000, failure: f });
+  assert.match(txt, /answered with a redirect \(HTTP 307\)/);
+  assert.match(txt, /Redirects are not followed/);
+  assert.match(txt, /OLLAMA_BASE_URL/);
+  assert.match(txt, /final URL/);
+  for (const status of [401, 500]) {
+    const g = classifyAiFailure({ err: Object.assign(new Error(`${status} x`), { status }), lastOk: true, timeoutMs: 120_000 });
+    assert.equal(g.status, status);
+    assert.doesNotMatch(aiFailureStubText({ ...BASE, errorMessage: `${status} x`, timeoutMs: 120_000, failure: g }), /redirect/i);
+  }
+  assert.equal(classifyAiFailure({ err: new Error('x') }).status, null, 'no status: null');
 });

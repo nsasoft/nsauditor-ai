@@ -163,8 +163,9 @@ export function aiProviderFetch({ retryDelayMs = 1000, onRetry = null } = {}) {
  *   'connection' — the final attempt was rejected otherwise, or the SDK's connection wording with none recorded: the
  *                  request may have reached the provider, and the AI timeout had not run out.
  *   'other'      — the provider answered (an HTTP error, also after a re-send — review fold) or the failure was local.
- * `codes` lists every recorded rejection's codes, the answered attempts' predecessors included.
- * @returns {{ kind: string, windowFired: boolean, elapsedMs: number|null, timeoutMs: number|null, attempts: number|null, codes: string[] }}
+ * `codes` lists every recorded rejection's codes, the answered attempts' predecessors included. `status` is the HTTP status
+ * the SDK error carries (a provider answer), else null (architect C3: a 3xx is the answer the redirect pin produces).
+ * @returns {{ kind: string, windowFired: boolean, elapsedMs: number|null, timeoutMs: number|null, attempts: number|null, codes: string[], status: number|null }}
  */
 export function classifyAiFailure({ err, fetchErrors = [], lastOk = null, windowFired = false, elapsedMs = null, timeoutMs = null, attempts = null } = {}) {
   const last = fetchErrors.length && lastOk !== true ? fetchErrors[fetchErrors.length - 1] : null;
@@ -175,7 +176,8 @@ export function classifyAiFailure({ err, fetchErrors = [], lastOk = null, window
   else if (last && isConnectPhaseError(last)) kind = 'connect';
   else if (last || (lastOk !== true && /^(Request timed out|Connection error)\.?$/i.test(String(err?.message ?? '')))) kind = 'connection';
   else kind = 'other';
-  return { kind, windowFired: Boolean(windowFired), elapsedMs, timeoutMs, attempts, codes };
+  const status = Number.isInteger(err?.status) ? err.status : null;
+  return { kind, windowFired: Boolean(windowFired), elapsedMs, timeoutMs, attempts, codes, status };
 }
 
 /**
@@ -252,6 +254,15 @@ export function aiFailureStubText({ host, model, providerLabel, errorMessage, ti
         `help; re-run the scan.`,
       );
     }
+    if (Number.isInteger(failure.status) && failure.status >= 300 && failure.status < 400) {
+      // Architect C3: redirects are not followed (B162), so a redirecting base URL is the one working setup that now fails.
+      lines.push(
+        ``,
+        `The provider answered with a redirect (HTTP ${failure.status}). Redirects are not followed, so the API key and the`,
+        `scan content go only to the configured URL. Set the provider base URL (for Ollama, OLLAMA_BASE_URL)`,
+        `to the final URL and re-run.`,
+      );
+    }
     return lines.join('\n');
   }
   // review fold 9 + R-3 (legacy, no observation): match the local AbortController abort ("Request was
@@ -303,7 +314,16 @@ export function aiTruncationCaveat(cov) {
     + `${cov.estimatedInputTokens}; this assessment covers part of the scan.`;
 }
 
-export function aiSummaryLine({ host, ai_status, ai_error, ai_input_coverage = null }) {
+export function aiSummaryLine({ host, ai_status, ai_error, ai_input_coverage = null, ai_failure = null }) {
+  // Architect C2: the end-of-scan line is the most-read surface; on a connect failure the SDK's "Request timed out." is
+  // the misreport (ad) removes from the notice, so the line follows the observed class too.
+  if (ai_status === 'failed' && ai_failure?.kind === 'connect') {
+    const codes = Array.isArray(ai_failure.codes) && ai_failure.codes.length ? ` (${ai_failure.codes.join(', ')})` : '';
+    return `AI conclusion: FAILED (${host}) — could not connect to the AI provider${codes} — not the AI timeout`;
+  }
+  if (ai_status === 'failed' && ai_failure?.kind === 'connection' && (ai_failure.codes || []).includes('UND_ERR_HEADERS_TIMEOUT')) {
+    return `AI conclusion: FAILED (${host}) — the provider did not start its reply within ${Math.round(FETCH_HEADERS_LIMIT_MS / 1000)} s`;
+  }
   switch (ai_status) {
     case 'ok':             return `AI conclusion: OK (${host})${ai_input_coverage?.inputTruncated ? ` — ${aiTruncationCaveat(ai_input_coverage)}` : ''}`;
     case 'empty':          return `AI conclusion: EMPTY — provider returned no text (${host})`;

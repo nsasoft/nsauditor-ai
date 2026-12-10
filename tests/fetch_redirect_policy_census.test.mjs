@@ -132,6 +132,35 @@ export function censusSource(src) {
   return { aliases: [...aliases].sort(), calls, unbound, handoffs };
 }
 
+const SDK_SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+)(['"])(?:@anthropic-ai\/sdk|openai)(?:\/[^'"]*)?\1/g;
+const SDK_CONSTRUCTION = /(?<![\w$])new\s+(?:Anthropic|OpenAI)\s*\(/g;
+/**
+ * Architect C1 (the hand-off rule's blind side): a provider client constructed WITHOUT a `fetch:` option uses the SDK's own
+ * fetch, which follows redirects with the key, and the hand-off rule cannot see an option that is absent. So the provider
+ * SDKs are imported (static, dynamic, require or re-export; a subpath counts; raw text) only in cli.mjs, every
+ * `new Anthropic(` / `new OpenAI(` (comments and strings blanked) is in cli.mjs, and there both counts equal the hand-offs.
+ * STATED LIMIT: a client class passed out of cli.mjs as a value and constructed elsewhere under another name is not read.
+ * @param {[string, string][]} sources [rel, raw text] @param {string[]} handoffs `${rel} · ${value}` @returns {string[]} problems
+ */
+export function sdkClientProblems(sources, handoffs) {
+  const imports = new Map();
+  const constructions = new Map();
+  for (const [rel, raw] of sources) {
+    const i = (raw.match(SDK_SPECIFIER) || []).length;
+    const c = (stripCommentsAndStrings(raw).match(SDK_CONSTRUCTION) || []).length;
+    if (i) imports.set(rel, i);
+    if (c) constructions.set(rel, c);
+  }
+  const problems = [];
+  const files = [...imports.keys()].sort();
+  if (JSON.stringify(files) !== JSON.stringify(['cli.mjs'])) problems.push(`a provider SDK is imported in ${JSON.stringify(files)}, not only cli.mjs`);
+  for (const rel of constructions.keys()) if (rel !== 'cli.mjs') problems.push(`${rel} constructs a provider client`);
+  const h = handoffs.filter((x) => x.startsWith('cli.mjs · ')).length;
+  if ((imports.get('cli.mjs') ?? 0) !== h) problems.push(`cli.mjs imports a provider SDK ${imports.get('cli.mjs') ?? 0} time(s) for ${h} hand-off(s)`);
+  if ((constructions.get('cli.mjs') ?? 0) !== h) problems.push(`cli.mjs constructs ${constructions.get('cli.mjs') ?? 0} provider client(s) for ${h} hand-off(s)`);
+  return problems;
+}
+
 function shippedFiles() {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const out = [];
@@ -186,6 +215,24 @@ test('(control) a constructor\'s `fetch:` option naming a first-party sender is 
   assert.deepEqual(r.handoffs, ['pf.send', 'pf.send']);
 });
 
+test('(control, first; architect C1) a provider client built WITHOUT the sender is reported: a fourth construction, or one in another file', () => {
+  const cli = "const { default: Anthropic } = await import('@anthropic-ai/sdk');\nconst a = new Anthropic({ apiKey, fetch: pf.send });\n" +
+    "const { default: OpenAI } = await import('openai');\nconst o = new OpenAI({ fetch: pf.send });\n" +
+    "const { default: OpenAI2 } = await import('openai');\nconst p = new OpenAI({ fetch: pf.send });\n";
+  const hand = (n) => Array.from({ length: n }, () => 'cli.mjs · pf.send');
+  assert.deepEqual(sdkClientProblems([['cli.mjs', cli]], hand(3)), [], 'today\'s shape: three imports, three constructions, three hand-offs');
+  assert.equal(sdkClientProblems([['cli.mjs', `${cli}const q = new OpenAI({ apiKey: key, maxRetries: 0 });\n`]], hand(3)).length, 1,
+    'M1: a fourth construction reusing an import, without the sender');
+  assert.ok(sdkClientProblems([['cli.mjs', cli], ['mcp_server.mjs', 'const c = new A(__o);\nconst d = new Anthropic({ ...__o });\n']], hand(3)).length >= 1,
+    'M2: a construction in another file');
+  assert.ok(sdkClientProblems([['cli.mjs', cli], ['utils/x.mjs', "export { default as A } from '@anthropic-ai/sdk';\n"]], hand(3)).length >= 1,
+    'an import or re-export of a provider SDK in another file');
+  assert.ok(sdkClientProblems([['cli.mjs', `${cli}const { default: B } = await import('openai/index.mjs');\nconst r = new B({});\n`]], hand(3)).length >= 1,
+    'a fourth import (a subpath counts) for three hand-offs');
+  assert.deepEqual(sdkClientProblems([['cli.mjs', `${cli}// new OpenAI({ apiKey })\nconst s = 'new Anthropic(';\n`]], hand(3)), [],
+    'a construction in a comment or a string is not a client');
+});
+
 test('every fetch in the shipped tree carries `redirect: \'manual\'` — deny-by-default, keyed on the call', () => {
   const unpinned = [];
   const unbound = [];
@@ -203,6 +250,9 @@ test('every fetch in the shipped tree carries `redirect: \'manual\'` — deny-by
   assert.deepEqual(handoffs, ['cli.mjs · providerFetch.send', 'cli.mjs · providerFetch.send', 'cli.mjs · providerFetch.send'],
     'a fetch handed to a client names the pinned sender, and only these three do');
   assert.ok(population.includes('utils/ai_stage.mjs · fetch'), `the census no longer sees the AI sender's call: ${JSON.stringify(population)}`);
+  // Architect C1: a client built WITHOUT a `fetch:` option uses the SDK's own fetch and is invisible to the hand-off rule.
+  assert.deepEqual(sdkClientProblems(shippedFiles().map((rel) => [rel, fs.readFileSync(path.join(ROOT, rel), 'utf8')]), handoffs), [],
+    'every provider client the package builds is handed the pinned sender');
   assert.deepEqual(unbound, [], 'a reference to fetch the census cannot follow');
   assert.deepEqual(unpinned, [], 'a shipped fetch follows redirects — pin `redirect: \'manual\'` with a named refusal, or declare why not');
   for (const site of ['utils/nvd_client.mjs · fetch', 'plugins/opensearch_scanner.mjs · doFetch']) {

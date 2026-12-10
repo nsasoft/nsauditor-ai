@@ -703,6 +703,7 @@ async function maybeSendToOpenAI({ host, results, conclusion, promptMode = 'basi
       ai_conclusion: null,
       ai_status: 'failed',
       ai_error: errMsg,
+      ai_failure: failure, // (ad) the observed class, for the end-of-scan line (architect C2)
     };
   }
 }
@@ -1264,12 +1265,12 @@ export async function scanSingleHost(pm, host, plugins, opts, promptMode) {
     conclusion.result.eeEnrichmentError = String(err?.message ?? err);
   }
 
-  const { file_paths: ai_file_paths, ai_conclusion, ai_status, ai_error, ai_input_coverage = null } = await maybeSendToOpenAI({
+  const { file_paths: ai_file_paths, ai_conclusion, ai_status, ai_error, ai_input_coverage = null, ai_failure = null } = await maybeSendToOpenAI({
     host, results, conclusion, promptMode, outDir, runId: opts?.runId ?? null, pluginStatus,
   });
   // BUG1 (fail-VISIBLE): a one-line end-of-scan AI status so a failed/aborted AI
   // conclusion is not silently swallowed under the per-stage logs.
-  console.log(aiSummaryLine({ host, ai_status, ai_error, ai_input_coverage }));
+  console.log(aiSummaryLine({ host, ai_status, ai_error, ai_input_coverage, ai_failure }));
 
   // --- Scan history: record & compare ---
   let scanDiff = null;

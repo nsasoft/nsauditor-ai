@@ -95,8 +95,14 @@ test('the demo: a CONNECT timeout twice — the SDK says "Request timed out."; t
     throw undiciRejection('ConnectTimeoutError', 'UND_ERR_CONNECT_TIMEOUT', 'Connect Timeout Error (attempted address: provider.invalid:443, timeout: 10000ms)');
   });
   const host = '203.0.113.121';
-  await scanSingleHost(pm, host, 'all', { resolveEE: absent }, 'basic');
+  const logged = [];
+  const savedLog = console.log;
+  console.log = (...a) => { logged.push(a.join(' ')); };
+  try { await scanSingleHost(pm, host, 'all', { resolveEE: absent }, 'basic'); } finally { console.log = savedLog; }
   const { err, stub } = artifacts(host);
+  // Architect C2: the end-of-scan line, the most-read surface.
+  assert.deepEqual(logged.filter((l) => l.startsWith('AI conclusion:')),
+    [`AI conclusion: FAILED (${host}) — could not connect to the AI provider (UND_ERR_CONNECT_TIMEOUT) — not the AI timeout`]);
   assert.equal(calls.length, 2, 're-sent once');
   assert.equal(err.error, 'Request timed out.', 'the message the demo carried, unchanged');
   assert.equal(err.failureKind, 'connect');
@@ -159,9 +165,11 @@ test('(B162) a provider REDIRECT to another origin is not followed: the target r
     process.env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${redirector.address().port}`;
     const host = '203.0.113.128';
     await scanSingleHost(pm, host, 'all', { resolveEE: absent }, 'basic');
-    const { err } = artifacts(host);
+    const { err, stub } = artifacts(host);
     assert.deepEqual(seen, [], 'the redirect target received no request');
     assert.equal(err.failureKind, 'other');
+    assert.match(stub, /answered with a redirect \(HTTP 307\)/, 'architect C3: the remedy is in the notice');
+    assert.match(stub, /final URL/);
     assert.match(err.error, /^307\b/, 'the SDK reports the unfollowed redirect as the provider\'s answer');
   } finally {
     await new Promise((r) => redirector.close(r));
