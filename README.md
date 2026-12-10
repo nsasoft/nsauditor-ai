@@ -17,7 +17,26 @@ NSAuditor AI is the open-source core of a privacy-first security intelligence pl
 
 ## What's New
 
-**Latest: CE 1.4.1 + Enterprise 2.4.0 — *security fix: a redirect from the AI provider's address is no longer followed, so the redirect target no longer receives the scan data sent for the AI conclusion or the Claude key; a failure to connect to the AI provider is reported as one, not as the AI timeout, and is retried once*.**
+**Latest: CE 1.5.0 + Enterprise 2.5.0 — *`grc push`: push a saved evidence folder from a connected machine; paired with Enterprise 2.5.0*.**
+`nsauditor-ai grc push --provider <vanta|drata|secureframe> --from <saved folder> [--out <dir>] [--frameworks <fw,fw>]
+[--registry <path> | --public-key <pem>]` forwards to Enterprise 2.5.0, which checks the folder before any request and
+pushes it to Vanta, Drata or Secureframe, so a scan made on an isolated machine can reach a GRC platform from a connected
+one. The token stays `COMPLIANCE_GRC_TOKEN` in the environment, never a flag. Community passes the flags and the
+capabilities it resolved and reads no file itself; it exits 2 naming the package when Enterprise is absent or older than
+2.5.0. With no key given, an unsigned folder is still pushed, on sidecars that show corruption, not authorship. Drata
+ignores the idempotency key, so a second push from the same folder creates duplicate records in Drata. The connectors are
+early access and not validated against live tenants. Install both: `npm install -g nsauditor-ai @nsasoft/nsauditor-ai-ee`.
+Enterprise 2.5.0 still accepts Community 1.3.0 or newer (`nsauditor-ai >= 1.3.0`), but only Community 1.5.0 has the `grc`
+command. The supported runtime is still Node.js 24.24.0 or newer. Plugin count UNCHANGED at 27 Community + 29 Enterprise;
+every coverage matrix UNCHANGED. What the push checks, and what it does not cover, is in the Enterprise CHANGELOG; the
+[CHANGELOG](./CHANGELOG.md) has this release's entry.
+Two limits from Enterprise 1.3.0 still hold in the Pro delta and Enterprise MTTR: a scan made before Enterprise 1.3.0
+could not record a plugin left out of it, so in a comparison with one an agent's row that scan lacks is not refused;
+and a scan that discovered ports with the Nmap plugin (024) alone records no port oracle, so an analysis agent's or the
+CVE mapper's row on a port it did not measure can read RESOLVED and count as closed in MTTR, and the control it failed
+can read PASS — include the port scanner (003).
+
+**Prior: CE 1.4.1 + Enterprise 2.4.0 — *security fix: a redirect from the AI provider's address is no longer followed, so the redirect target no longer receives the scan data sent for the AI conclusion or the Claude key; a failure to connect to the AI provider is reported as one, not as the AI timeout, and is retried once*.**
 ⚠️ **A Community-only release: Enterprise stays 2.4.0** and still accepts Community 1.3.0 or newer (`nsauditor-ai >= 1.3.0`),
 so an existing Enterprise install keeps the Community copy it has. Upgrade Community yourself:
 `npm install -g nsauditor-ai@1.4.1`. The supported runtime is still Node.js 24.24.0 or newer, as in 1.4.0.
