@@ -6,7 +6,7 @@ For Enterprise Edition release notes, see [`@nsasoft/nsauditor-ai-ee`](https://w
 
 ---
 
-## 1.5.0 (⏳ PRE-PUBLISH — opened 2026-12-10, NOT YET ON npm) — `grc push`: push a saved evidence folder from a connected machine; paired with Enterprise 2.5.0
+## 1.5.0 (2026-12-10) — `grc push`: push a saved evidence folder from a connected machine; paired with Enterprise 2.5.0
 Paired with Enterprise 2.5.0.
 
 - **`grc push`: push a saved evidence folder from a connected machine (MINOR under contract-v1 §9: an added command).** `nsauditor-ai grc push --provider <vanta|drata|secureframe> --from <saved folder> [--out <dir>] [--frameworks <fw,fw>] [--registry <path> | --public-key <pem>]` forwards to Enterprise 2.5.0's `grcPushFromFolderCommand`, which owns the licence check, the folder verification (a signed folder's pack signature included), the push and the exit code. Community passes the flags and the capabilities it resolved, reads no file itself, and exits 2 naming the package when Enterprise is absent or older than 2.5.0. The token is never a flag: it stays `COMPLIANCE_GRC_TOKEN` in the environment. The behaviour is in the Enterprise CHANGELOG.
