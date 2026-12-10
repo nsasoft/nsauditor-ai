@@ -132,14 +132,16 @@ export function censusSource(src) {
   return { aliases: [...aliases].sort(), calls, unbound, handoffs };
 }
 
-const SDK_SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+)(['"])(?:@anthropic-ai\/sdk|openai)(?:\/[^'"]*)?\1/g;
+const SDK_SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+)(['"`])(?:@anthropic-ai\/sdk|openai)(?:\/[^'"`]*)?\1/g;
 const SDK_CONSTRUCTION = /(?<![\w$])new\s+(?:Anthropic|OpenAI)\s*\(/g;
 /**
  * Architect C1 (the hand-off rule's blind side): a provider client constructed WITHOUT a `fetch:` option uses the SDK's own
  * fetch, which follows redirects with the key, and the hand-off rule cannot see an option that is absent. So the provider
  * SDKs are imported (static, dynamic, require or re-export; a subpath counts; raw text) only in cli.mjs, every
  * `new Anthropic(` / `new OpenAI(` (comments and strings blanked) is in cli.mjs, and there both counts equal the hand-offs.
- * STATED LIMIT: a client class passed out of cli.mjs as a value and constructed elsewhere under another name is not read.
+ * STATED LIMITS (architect 3f28f4e verdict, measured M3/M5/M6): a client class constructed under another name — inside
+ * cli.mjs (`const K = OpenAI; new K(…)`) or passed out of it — is not read; a provider SDK other than `@anthropic-ai/sdk`
+ * and `openai` is not read, so a new AI provider dependency must add its specifier here. A backtick specifier IS read.
  * @param {[string, string][]} sources [rel, raw text] @param {string[]} handoffs `${rel} · ${value}` @returns {string[]} problems
  */
 export function sdkClientProblems(sources, handoffs) {
@@ -229,6 +231,8 @@ test('(control, first; architect C1) a provider client built WITHOUT the sender 
     'an import or re-export of a provider SDK in another file');
   assert.ok(sdkClientProblems([['cli.mjs', `${cli}const { default: B } = await import('openai/index.mjs');\nconst r = new B({});\n`]], hand(3)).length >= 1,
     'a fourth import (a subpath counts) for three hand-offs');
+  assert.ok(sdkClientProblems([['cli.mjs', cli], ['mcp_server.mjs', 'const { default: Client } = await import(`openai`);\nconst c = new Client({ apiKey });\n']], hand(3)).length >= 1,
+    'architect M5: a backtick specifier in another file');
   assert.deepEqual(sdkClientProblems([['cli.mjs', `${cli}// new OpenAI({ apiKey })\nconst s = 'new Anthropic(';\n`]], hand(3)), [],
     'a construction in a comment or a string is not a client');
 });
@@ -252,7 +256,8 @@ test('every fetch in the shipped tree carries `redirect: \'manual\'` — deny-by
   assert.ok(population.includes('utils/ai_stage.mjs · fetch'), `the census no longer sees the AI sender's call: ${JSON.stringify(population)}`);
   // Architect C1: a client built WITHOUT a `fetch:` option uses the SDK's own fetch and is invisible to the hand-off rule.
   assert.deepEqual(sdkClientProblems(shippedFiles().map((rel) => [rel, fs.readFileSync(path.join(ROOT, rel), 'utf8')]), handoffs), [],
-    'every provider client the package builds is handed the pinned sender');
+    'every provider client the package builds is handed the pinned sender (LIMITS: a client class constructed under another ' +
+    'name, and a provider SDK other than @anthropic-ai/sdk and openai, are not read)');
   assert.deepEqual(unbound, [], 'a reference to fetch the census cannot follow');
   assert.deepEqual(unpinned, [], 'a shipped fetch follows redirects — pin `redirect: \'manual\'` with a named refusal, or declare why not');
   for (const site of ['utils/nvd_client.mjs · fetch', 'plugins/opensearch_scanner.mjs · doFetch']) {
