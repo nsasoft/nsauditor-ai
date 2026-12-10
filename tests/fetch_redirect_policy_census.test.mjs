@@ -13,9 +13,12 @@
 // the provider function's body returns `fetch`. A `typeof fetch` check is not a use. Any other reference is reported.
 //
 // Enterprise holds its own tree to the same rule (EE tests/fetch_redirect_policy_census.test.mjs); no test here reads it.
-// STATED LIMIT, printed: a `fetch` inside a dependency is not first-party and not read — the Anthropic SDK's own `fetch`
-// carries `x-api-key` and follows redirects (EE board B162: the SDK accepts a `fetch` option, so a pinned wrapper is the
-// fix, measured first).
+// A fetch HANDED to a client is a reference too, with one derived exception (B162, with (ad)): a client constructor's
+// `fetch:` option whose value names neither fetch nor an alias is a hand-off, recorded and not reported. The AI stage hands
+// the Anthropic and OpenAI clients the sender `aiProviderFetch` builds (utils/ai_stage.mjs), whose one call is pinned, so
+// the SDKs' own unpinned fetch — which carried `x-api-key` across a redirect — is no longer used there.
+// STATED LIMITS, printed: a `fetch` inside a dependency is not first-party and not read; a hand-off's value is not resolved
+// across files, so the shipped-tree test pins the three hand-offs and the sender's call by name.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -26,8 +29,10 @@ import { stripCommentsAndStrings } from './support/strip_comments_and_strings.js
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PIN = '__NSA_REDIRECT_MANUAL__';
 const FETCH_REF = /(?<![\w$])(?:globalThis\.)?fetch(?![\w$])/g;
-// fetch as a VALUE: `x = opts._fetch ?? globalThis.fetch` — never `x = await fetch(...)`, which binds a call's result.
-const VALUE_ALIAS = /(?<![\w$])(?:this\.)?([A-Za-z_$][\w$]*)\s*=[^;=]*?(?<![\w$.])(?:globalThis\.)?fetch(?![\w$])(?!\s*\()/g;
+// fetch as a VALUE: `x = opts._fetch ?? globalThis.fetch` — never `x = await fetch(...)`, which binds a call's result, and
+// never across a `(` or `{`: in `c = new X({ fetch })` the fetch is handed to X, and c is not an alias (that read made the
+// shorthand hand-off invisible; found by the B162 hand-off controls).
+const VALUE_ALIAS = /(?<![\w$])(?:this\.)?([A-Za-z_$][\w$]*)\s*=[^;=({]*?(?<![\w$.])(?:globalThis\.)?fetch(?![\w$])(?!\s*\()/g;
 
 function balanced(code, open, o, c) {
   let depth = 0;
@@ -60,7 +65,40 @@ function pinned(code, args) {
   return false;
 }
 
-/** Census one source text: { aliases, calls: [{ name, pinned }], unbound: [snippet] }. */
+/**
+ * B162 / (ad): the `fetch:` options of a client CONSTRUCTOR — `new X({ …, fetch: <value>, … })`, top level of the object
+ * only. Its KEY is a property name, not a reference to fetch. Its VALUE is read like any other text, so a fetch reference
+ * in it is still reported, and `accepted` is false when the value names fetch or a derived alias. Any other `fetch:` — a
+ * call's options, a destructuring, a parameter pattern, a ternary arm — is not here and stays a reference.
+ * @returns {{ keyAt: number, value: string, accepted: boolean }[]}
+ */
+function constructorFetchOptions(code, aliases) {
+  const out = [];
+  for (const m of code.matchAll(/new\s+[A-Za-z_$][\w$.]*\s*\(\s*\{/g)) {
+    const open = m.index + m[0].length - 1;
+    const body = balanced(code, open, '{', '}');
+    if (body == null) continue;
+    let depth = 0; let segStart = 0;
+    const segments = [];
+    for (let i = 0; i <= body.length; i += 1) {
+      const ch = body[i];
+      if (i === body.length || (ch === ',' && depth === 0)) { segments.push([segStart, body.slice(segStart, i)]); segStart = i + 1; continue; }
+      if ('{(['.includes(ch)) depth += 1; else if ('})]'.includes(ch)) depth -= 1;
+    }
+    for (const [at, seg] of segments) {
+      const k = seg.match(/^(\s*)fetch\s*:\s*([\s\S]*?)\s*$/);
+      if (!k) continue;
+      const value = k[2];
+      FETCH_REF.lastIndex = 0;
+      const accepted = !FETCH_REF.test(value) && !aliases.has(value);
+      FETCH_REF.lastIndex = 0;
+      out.push({ keyAt: open + 1 + at + k[1].length, value, accepted });
+    }
+  }
+  return out;
+}
+
+/** Census one source text: { aliases, calls: [{ name, pinned }], unbound: [snippet], handoffs: [value] }. */
 export function censusSource(src) {
   const code = stripCommentsAndStrings(src.replace(/redirect\s*:\s*(['"])manual\1/g, `redirect: ${PIN}`));
   const aliases = new Set();
@@ -73,6 +111,12 @@ export function censusSource(src) {
   }
   const calls = [];
   const unbound = [];
+  const handoffs = [];
+  for (const h of constructorFetchOptions(code, aliases)) {
+    skip.push([h.keyAt, h.keyAt + 5]);
+    if (h.accepted) handoffs.push(h.value);
+    else if (aliases.has(h.value)) unbound.push(`fetch: ${h.value} (an alias of fetch handed to a client)`);
+  }
   for (const m of code.matchAll(FETCH_REF)) {
     if (skip.some(([a, b]) => m.index >= a && m.index < b)) continue;
     if (/typeof\s+$/.test(code.slice(Math.max(0, m.index - 10), m.index))) continue;
@@ -85,7 +129,7 @@ export function censusSource(src) {
       calls.push({ name, pinned: pinned(code, balanced(code, m.index + m[0].length - 1, '(', ')')) });
     }
   }
-  return { aliases: [...aliases].sort(), calls, unbound };
+  return { aliases: [...aliases].sort(), calls, unbound, handoffs };
 }
 
 function shippedFiles() {
@@ -123,15 +167,42 @@ test('(control) a bare reference to fetch that is neither a call, a value alias,
   assert.equal(censusSource('register(globalThis.fetch);').unbound.length, 1);
 });
 
+test('(control, first) a fetch HANDED to a client is reported unless it is a constructor\'s `fetch:` option naming neither fetch nor an alias', () => {
+  const reported = (src) => { const r = censusSource(src); return r.unbound.length + r.calls.filter((c) => !c.pinned).length; };
+  assert.equal(reported('const c = new Anthropic({ apiKey, fetch: globalThis.fetch });'), 1, 'the global fetch handed over');
+  assert.equal(reported('const c = new Anthropic({ apiKey, fetch: fetch });'), 1, 'the bare global handed over');
+  assert.equal(reported('const f = globalThis.fetch;\nconst c = new Anthropic({ fetch: f });'), 1, 'an alias of the global handed over');
+  assert.equal(reported('const c = new Anthropic({ apiKey, fetch });'), 1, 'shorthand is a reference to the binding');
+  assert.equal(reported('client.configure({ fetch: pf.send });'), 1, 'only a constructor\'s options object is a hand-off');
+  assert.equal(reported('const { fetch: g } = globalThis;'), 1, 'a destructuring binds the global');
+  assert.equal(reported('function make({ fetch: impl }) { return impl; }'), 1, 'a parameter pattern is not a hand-off');
+  assert.equal(reported('const x = ok ? fetch : other;\nawait x(url, {});'), 1, 'a ternary arm is a value alias, and its call is held to the pin');
+});
+
+test('(control) a constructor\'s `fetch:` option naming a first-party sender is a HAND-OFF, recorded and not reported', () => {
+  const r = censusSource("const pf = aiProviderFetch();\nconst c = new Anthropic({ apiKey: key, maxRetries: 0, fetch: pf.send });\nconst o = new OpenAI({ fetch: pf.send, apiKey: key });");
+  assert.deepEqual(r.unbound, []);
+  assert.deepEqual(r.calls, []);
+  assert.deepEqual(r.handoffs, ['pf.send', 'pf.send']);
+});
+
 test('every fetch in the shipped tree carries `redirect: \'manual\'` — deny-by-default, keyed on the call', () => {
   const unpinned = [];
   const unbound = [];
   const population = [];
+  const handoffs = [];
   for (const rel of shippedFiles()) {
     const r = censusSource(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
     for (const c of r.calls) { population.push(`${rel} · ${c.name}`); if (!c.pinned) unpinned.push(`${rel} · ${c.name}`); }
     for (const u of r.unbound) unbound.push(`${rel} · ${u}`);
+    for (const h of r.handoffs) handoffs.push(`${rel} · ${h}`);
   }
+  // B162 / (ad): the AI stage hands each provider client the sender aiProviderFetch builds, and that sender's one call is
+  // pinned in utils/ai_stage.mjs. The census does not resolve a hand-off's value across files: these two pins are what
+  // tie the three hand-offs to the pinned call, so a new hand-off, or a sender that moves, fails here.
+  assert.deepEqual(handoffs, ['cli.mjs · providerFetch.send', 'cli.mjs · providerFetch.send', 'cli.mjs · providerFetch.send'],
+    'a fetch handed to a client names the pinned sender, and only these three do');
+  assert.ok(population.includes('utils/ai_stage.mjs · fetch'), `the census no longer sees the AI sender's call: ${JSON.stringify(population)}`);
   assert.deepEqual(unbound, [], 'a reference to fetch the census cannot follow');
   assert.deepEqual(unpinned, [], 'a shipped fetch follows redirects — pin `redirect: \'manual\'` with a named refusal, or declare why not');
   for (const site of ['utils/nvd_client.mjs · fetch', 'plugins/opensearch_scanner.mjs · doFetch']) {

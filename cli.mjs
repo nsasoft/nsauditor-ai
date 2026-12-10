@@ -18,7 +18,7 @@ import { buildCsv } from './utils/export_csv.mjs';
 import { buildMarkdownReport } from './utils/report_md.mjs';
 import { conclusionFindings, maxRank, severityRank as flagSeverityRank, OPEN_SERVICE_SEVERITY } from './utils/service_flags.mjs';
 import { recordScan, getLastScan, computeDiff, formatDiffReport, pruneForCE, HISTORY_FILE, historyServiceEntry, historyHostEntry } from './utils/scan_history.mjs';
-import { aiBailMessage, computeAiTimeoutMs, aiFailureStubText, aiSummaryLine, aiInputCoverage, aiTruncationCaveat } from './utils/ai_stage.mjs';
+import { aiBailMessage, computeAiTimeoutMs, aiFailureStubText, aiSummaryLine, aiInputCoverage, aiTruncationCaveat, aiProviderFetch, classifyAiFailure, fetchErrorCodes } from './utils/ai_stage.mjs';
 import { getTierFromEnv, loadLicense } from './utils/license.mjs';
 import { resolveCapabilities, hasCapability, inferRequiredTier, CAPABILITIES } from './utils/capabilities.mjs';
 import { createScheduler } from './utils/scheduler.mjs';
@@ -463,12 +463,20 @@ async function maybeSendToOpenAI({ host, results, conclusion, promptMode = 'basi
     host,
     envOverride: process.env.NSA_AI_TIMEOUT_MS,
   });
+  // (ad) Hoisted with the timeout so the catch can tell the three failures apart by what was OBSERVED: whether this
+  // AbortController fired (the AI timeout ran out), how long the call took, and the fetch rejections the SDK was
+  // handed (providerFetch records them — the SDK drops the cause — and re-sends once when nothing reached the provider).
+  const ac = new AbortController();
+  let aiStartMs = null;
+  const providerFetch = aiProviderFetch({
+    onRetry: (_e, codes) => console.warn(`[${providerLabel}] Could not connect (${codes.join(', ')}); retrying once.`),
+  });
   try {
     console.log(`[${providerLabel}] Sending summary, model:`, model);
 
     let resp;
 
-    const ac = new AbortController();
+    aiStartMs = Date.now();
     const aiTimer = setTimeout(() => ac.abort(), AI_TIMEOUT_MS);
 
     try {
@@ -477,7 +485,7 @@ async function maybeSendToOpenAI({ host, results, conclusion, promptMode = 'basi
         const { default: Anthropic } = await import('@anthropic-ai/sdk');
         // R-3: maxRetries:0 so the outer AbortController/timeout can't race the
         // SDK's own internal retry loop (which would multiply the wall-clock).
-        const client = new Anthropic({ apiKey: key, maxRetries: 0 });
+        const client = new Anthropic({ apiKey: key, maxRetries: 0, fetch: providerFetch.send });
 
         resp = await client.messages.create({
           model,
@@ -500,7 +508,7 @@ async function maybeSendToOpenAI({ host, results, conclusion, promptMode = 'basi
         // --- Ollama (OpenAI-compatible API) ---
         const { default: OpenAI } = await import('openai');
         const ollamaBase = process.env.OLLAMA_BASE_URL || 'http://localhost:11434/v1';
-        const client = new OpenAI({ baseURL: ollamaBase, apiKey: key, maxRetries: 0 }); // R-3
+        const client = new OpenAI({ baseURL: ollamaBase, apiKey: key, maxRetries: 0, fetch: providerFetch.send }); // R-3
 
         resp = await client.chat.completions.create({
           model,
@@ -516,7 +524,7 @@ async function maybeSendToOpenAI({ host, results, conclusion, promptMode = 'basi
       } else {
         // --- OpenAI ---
         const { default: OpenAI } = await import('openai');
-        const client = new OpenAI({ apiKey: key, maxRetries: 0 }); // R-3
+        const client = new OpenAI({ apiKey: key, maxRetries: 0, fetch: providerFetch.send }); // R-3
 
         if (client.responses?.create) {
           resp = await client.responses.create({
@@ -635,12 +643,28 @@ async function maybeSendToOpenAI({ host, results, conclusion, promptMode = 'basi
   } catch (err) {
     const errMsg = String(err?.message || err);
     console.error(`[${providerLabel}] Send failed:`, err?.stack || errMsg);
+    const failure = classifyAiFailure({
+      err, fetchErrors: providerFetch.record.errors, lastOk: providerFetch.record.lastOk, windowFired: ac.signal.aborted,
+      elapsedMs: aiStartMs == null ? null : Date.now() - aiStartMs, timeoutMs: AI_TIMEOUT_MS,
+      attempts: providerFetch.record.attempts,
+    });
     try {
       await fsp.writeFile(aiErrPath, JSON.stringify({
         error: errMsg,
         stack: err?.stack || null,
         provider: aiProvider,
-        model
+        model,
+        // (ad) Additive keys: the observed class and the fetch rejections behind it (one per attempt; null when none).
+        failureKind: failure.kind,
+        windowFired: failure.windowFired,
+        elapsedMs: failure.elapsedMs,
+        timeoutMs: failure.timeoutMs,
+        attempts: failure.attempts,
+        cause: providerFetch.record.errors.length ? providerFetch.record.errors.map((e) => ({
+          message: String(e?.message ?? e),
+          causeMessage: e?.cause?.message != null ? String(e.cause.message) : null,
+          codes: fetchErrorCodes(e),
+        })) : null,
       }, null, 2), 'utf8');
       console.log(`[${providerLabel}] Wrote AI error:`, aiErrPath);
     } catch (e) {
@@ -650,12 +674,12 @@ async function maybeSendToOpenAI({ host, results, conclusion, promptMode = 'basi
     // BUG1 (fail-VISIBLE): also write a human-readable scan_response_ai.txt stub
     // so the operator sees WHY there is no AI conclusion (the JSON error file +
     // the console.error above both scroll away in a 3-cloud run). Names the error
-    // and, on a timeout/abort, the NSA_AI_TIMEOUT_MS remedy.
+    // and what to do: the NSA_AI_TIMEOUT_MS remedy only when this run's timeout fired (ad).
     let aiFailureStubPath = null;
     try {
       await fsp.writeFile(aiTxtPath, aiFailureStubText({
         host, model, providerLabel, errorMessage: errMsg,
-        timeoutMs: AI_TIMEOUT_MS, whenIso: new Date().toISOString(),
+        timeoutMs: AI_TIMEOUT_MS, whenIso: new Date().toISOString(), failure,
       }), 'utf8');
       aiFailureStubPath = aiTxtPath;
       console.log(`[${providerLabel}] Wrote AI failure stub:`, aiTxtPath);

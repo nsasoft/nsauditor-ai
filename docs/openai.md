@@ -79,7 +79,7 @@ Every scan writes into its own per-scan folder under `--out`. The AI stage adds:
 | `scan_response_ai_system_prompt.txt` | From Community 1.0.0: the system prompt sent with it — the prompt mode's own text, preceded on Pro and Enterprise by the intelligence block — written **before** the request. With the payload file it is the content of the request; the model name and your key are the rest |
 | `scan_response_ai.json` | The raw API response. From Community 1.1.1 it also carries `nsauditorMeta.inputCoverage` when the provider reported an input count (see the next section) |
 | `scan_response_ai.txt` / `.html` | The model's assessment as text and HTML |
-| `scan_response_ai_error.json` | Written if the call fails or times out; `scan_response_ai.txt` then holds a readable failure notice naming the error |
+| `scan_response_ai_error.json` | Written if the call fails or times out; `scan_response_ai.txt` then holds a readable failure notice naming the error. It records what the scan observed: `failureKind` (`timeout` when the scan's own AI timeout ran out, `connect` when it could not connect to the provider, `connection` when the connection failed after it may have reached the provider, `other` for an error the provider returned or a local one), `windowFired`, `elapsedMs`, `timeoutMs`, `attempts`, and `cause`, the network error behind each attempt (`null` when there was none) |
 
 ## When the provider reads part of the input
 
@@ -103,7 +103,7 @@ as whole. The Claude provider's `input_tokens` is read the same way; the thresho
 
 ## Timeouts
 
-The request timeout scales with payload size: 120 s minimum, plus 15 s per KB, capped at 10 minutes, so large cloud-scan payloads get more time than small host scans. Override with `NSA_AI_TIMEOUT_MS`. A failed or timed-out call writes `scan_response_ai_error.json` plus a `scan_response_ai.txt` that names the error (and `NSA_AI_TIMEOUT_MS` when it was a timeout), so a missing assessment is never silent.
+The request timeout scales with payload size: 120 s minimum, plus 15 s per KB, capped at 10 minutes, so large cloud-scan payloads get more time than small host scans. Override with `NSA_AI_TIMEOUT_MS`. A failed or timed-out call writes `scan_response_ai_error.json` plus a `scan_response_ai.txt` that names the error, so a missing assessment is never silent. The notice advises `NSA_AI_TIMEOUT_MS` only when the scan's own timeout ran out, with a value twice the one that ran out (no more than 300000 from a value under 300 s). When the scan could not connect to the provider it says so, with the time it took and the network error, and says that a longer timeout will not help. A failure to connect, before any request was sent, is retried once within the same timeout; a request that may have reached the provider is never sent again. Node's fetch waits at most 300 s for the provider to start its reply, so a timeout above 300 s does not lengthen that wait; when the reply does not start in time the notice says so. Requests to the provider do not follow redirects (`redirect: 'manual'`), so the API key is never sent to a redirect target; give `OLLAMA_BASE_URL` as the final URL.
 
 ## Compliance notes
 
