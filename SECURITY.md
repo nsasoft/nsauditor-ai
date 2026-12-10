@@ -2,6 +2,16 @@
 
 NSAuditor AI Community Edition runs entirely on your infrastructure.
 
+## The AI provider key and a redirect — fixed in 1.4.1
+
+Until 1.4.1 the Claude and OpenAI clients followed a redirect from the address the scan sends the AI request to. Measured
+on Community 1.4.0 with the Claude provider on Node.js 24.24.0: a 307 to another origin received the provider key in the
+`x-api-key` header. Earlier releases and the OpenAI client's key were not driven. From 1.4.1 every AI request is sent with
+`redirect: 'manual'`, so a redirect target receives no request. If the address you point the AI provider at ever answered
+with a redirect to a host you do not control, rotate the provider key. Enterprise 2.4.0 accepts Community 1.3.0, so an
+existing Enterprise install keeps its Community copy: upgrade Community yourself with `npm i -g nsauditor-ai@1.4.1`.
+What was driven and what 1.4.1 does not cover are in the [CHANGELOG](./CHANGELOG.md).
+
 ## A redirect's user name and password in scan output — fixed in 1.2.1
 
 Every Community release from 0.1.0 through 1.2.0 is affected. A scanned web server's redirect can carry a user name and
