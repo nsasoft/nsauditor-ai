@@ -17,24 +17,27 @@ NSAuditor AI is the open-source core of a privacy-first security intelligence pl
 
 ## What's New
 
-**Latest: CE 1.4.1 + Enterprise 2.4.0 — *security fix: a redirect from the AI provider no longer carries the provider key to another host; a failure to connect to the AI provider is reported as one, not as the AI timeout, and is retried once*.**
+**Latest: CE 1.4.1 + Enterprise 2.4.0 — *security fix: a redirect from the AI provider's address is no longer followed, so the redirect target no longer receives the scan data sent for the AI conclusion or the Claude key; a failure to connect to the AI provider is reported as one, not as the AI timeout, and is retried once*.**
 ⚠️ **A Community-only release: Enterprise stays 2.4.0** and still accepts Community 1.3.0 or newer (`nsauditor-ai >= 1.3.0`),
 so an existing Enterprise install keeps the Community copy it has. Upgrade Community yourself:
 `npm install -g nsauditor-ai@1.4.1`. The supported runtime is still Node.js 24.24.0 or newer, as in 1.4.0.
 ⚠️ **The AI provider's redirects are no longer followed.** If the provider base URL redirects (for example, an Ollama
 server that moves `http` to `https`), set it to the final URL (`OLLAMA_BASE_URL` for Ollama); the failure notice says so.
 The Claude and OpenAI clients now send through the scan's own sender, which sets `redirect: 'manual'` on every request,
-like every other `fetch` this package ships. Until now each client followed a redirect with its own `fetch`, and on
-Node.js 24.24.0 a redirect to another origin still carried the Claude provider's `x-api-key` header (driven on 1.4.0: a
-307 to another local origin received the key; through 1.4.1 it receives no request). When the scan could not connect to
+like every other `fetch` this package ships. Until now each client followed a redirect with its own `fetch`. Driven on
+Node.js 24.24.0 with each client built as 1.4.0 builds it, against a redirect to another origin: on a 307 or 308 that
+origin received the request itself, the scan data sent for the AI conclusion included, from the Claude, Ollama and OpenAI
+clients, and the Claude key reached it on every redirect code; the OpenAI and Ollama key did not. Through 1.4.1 the redirect target receives no
+request. If the address ever redirected to a host you do not control, rotate the provider key and treat the scan data of
+those runs as disclosed to that host. When the scan could not connect to
 the provider, the Anthropic SDK said "Request timed out.", and the failure notice said the AI timeout had run out and
 advised a longer `NSA_AI_TIMEOUT_MS`, which could be the value already in force. The notice and the end-of-scan line now
 follow what the scan observed: a failure to connect names the network error, the seconds it took and the attempts, says
 that a longer timeout will not help, and is retried once (no request reached the provider, so a retry cannot send it
 twice). Node's fetch waits at most 300 s for the provider to start its reply, so an `NSA_AI_TIMEOUT_MS` above 300000
 does not lengthen that wait; the notice says so. `scan_response_ai_error.json` adds `failureKind`, `windowFired`,
-`elapsedMs`, `timeoutMs`, `attempts` and `cause`. Driven with the Claude provider and with Ollama through the OpenAI
-client; the OpenAI cloud provider was not driven. Plugin count UNCHANGED at 27 Community + 29 Enterprise; every coverage
+`elapsedMs`, `timeoutMs`, `attempts` and `cause`. The connect-failure handling was driven with the Claude provider and
+with Ollama through the OpenAI client; the OpenAI cloud provider was not driven for it. Plugin count UNCHANGED at 27 Community + 29 Enterprise; every coverage
 matrix UNCHANGED. What else changed, and what each change does not cover, is in the [CHANGELOG](./CHANGELOG.md).
 Two limits from Enterprise 1.3.0 still hold in the Pro delta and Enterprise MTTR: a scan made before Enterprise 1.3.0
 could not record a plugin left out of it, so in a comparison with one an agent's row that scan lacks is not refused;

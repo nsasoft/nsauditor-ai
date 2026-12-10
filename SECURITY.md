@@ -2,15 +2,18 @@
 
 NSAuditor AI Community Edition runs entirely on your infrastructure.
 
-## The AI provider key and a redirect — fixed in 1.4.1
+## A redirect from the AI provider's address — fixed in 1.4.1
 
-Until 1.4.1 the Claude and OpenAI clients followed a redirect from the address the scan sends the AI request to. Measured
-on Community 1.4.0 with the Claude provider on Node.js 24.24.0: a 307 to another origin received the provider key in the
-`x-api-key` header. Earlier releases and the OpenAI client's key were not driven. From 1.4.1 every AI request is sent with
-`redirect: 'manual'`, so a redirect target receives no request. If the address you point the AI provider at ever answered
-with a redirect to a host you do not control, rotate the provider key. Enterprise 2.4.0 accepts Community 1.3.0, so an
-existing Enterprise install keeps its Community copy: upgrade Community yourself with `npm i -g nsauditor-ai@1.4.1`.
-What was driven and what 1.4.1 does not cover are in the [CHANGELOG](./CHANGELOG.md).
+Until 1.4.1 the Claude and OpenAI clients (Ollama included) followed a redirect from the address the scan sends the AI
+request to. Driven on Node.js 24.24.0 with each client built as Community 1.4.0 builds it, against a redirect to another
+origin: on a 307 or 308 the redirect target received the request itself, the scan data sent for the AI conclusion
+included, from all three clients; on a 301, 302 or 303 it received a request without that data; the Claude provider's key
+reached it in the `x-api-key` header on all five; the OpenAI and Ollama clients' key, sent in `Authorization`, did not.
+Releases before 1.4.0 were not driven. From 1.4.1 every AI request is sent with `redirect: 'manual'`, so a redirect target
+receives no request. If the address you point the AI provider at ever answered with a redirect to a host you do not
+control, rotate the provider key and treat the scan data of those runs as disclosed to that host. Enterprise 2.4.0 accepts
+Community 1.3.0, so an existing Enterprise install keeps its Community copy: upgrade Community yourself with
+`npm i -g nsauditor-ai@1.4.1`. What was driven and what 1.4.1 does not cover are in the [CHANGELOG](./CHANGELOG.md).
 
 ## A redirect's user name and password in scan output — fixed in 1.2.1
 
