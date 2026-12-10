@@ -1016,6 +1016,10 @@ export async function parseArgs(argv) {
     from: str('from'),
     out: str('out'),
     frameworks: grcFrameworks ? grcFrameworks.split(',').map((f) => f.trim()).filter(Boolean) : null,
+    // A SIGNED folder's trust anchor — the two arms of `compliance verify-pack`, as paths. Enterprise reads them only
+    // after its licence, posture and argument gates, and refuses both together.
+    registry: str('registry'),
+    publicKey: str('public-key') ?? str('public_key'),
   };
   const fromVal = get('from');
   args.from = fromVal === undefined ? undefined : fromVal;
@@ -1054,7 +1058,7 @@ export function notifyRefusal({ notifyWebhook, compliance, envCompliance } = {})
 }
 
 export const GRC_PUSH_USAGE = 'Usage: nsauditor-ai grc push --provider <vanta|drata|secureframe> --from <saved folder> '
-  + '[--out <dir>] [--frameworks <fw,fw>]   (token: COMPLIANCE_GRC_TOKEN in the environment)';
+  + '[--out <dir>] [--frameworks <fw,fw>] [--registry <path> | --public-key <pem>]   (token: COMPLIANCE_GRC_TOKEN in the environment)';
 
 /**
  * `grc push` — THIN FORWARD to Enterprise's grcPushFromFolderCommand (EE 2.5.0). Enterprise owns the licence check,
@@ -1075,8 +1079,8 @@ export async function runGrcCommand({ sub, grcArgs = {}, capabilities, env = pro
   if (typeof ee?.grcPushFromFolderCommand !== 'function') {
     return { lines: [`grc push requires Enterprise 2.5.0 or newer (installed: ${ee?.version ?? 'unknown'}).`], exitCode: 2 };
   }
-  const { provider = null, from = null, out = null, frameworks = null } = grcArgs ?? {};
-  return ee.grcPushFromFolderCommand({ provider, from, out, frameworks, capabilities, env });
+  const { provider = null, from = null, out = null, frameworks = null, registry = null, publicKey = null } = grcArgs ?? {};
+  return ee.grcPushFromFolderCommand({ provider, from, out, frameworks, registryPath: registry, publicKeyPath: publicKey, capabilities, env });
 }
 
 export function scanTargetRefusal({ cmd, host, hostFile } = {}) {
@@ -2026,10 +2030,13 @@ Compliance subcommands:
                                  empty history is a finding, not a pass. Enterprise.
   nsauditor-ai grc push --provider <vanta|drata|secureframe> --from <saved folder>
                        [--out <dir>] [--frameworks <fw,fw>]
+                       [--registry <path> | --public-key <pem>]
         Push a saved scan output folder from a connected machine (the scan can run on an
         isolated one). Verifies each scan_compliance_<fw>.json against its .sha256 sidecar and
-        its chain-of-custody envelope first, and sends nothing if one fails. The folder is
-        unsigned: the sidecars show corruption, not authorship. Reads COMPLIANCE_GRC_TOKEN and
+        its chain-of-custody envelope first, and sends nothing if one fails. A framework signed
+        with compliance sign-pack is pushed only if its signature verifies: give --registry or
+        --public-key, as for compliance verify-pack (without one, exit 2). An unsigned framework's
+        sidecars show corruption, not authorship. Reads COMPLIANCE_GRC_TOKEN and
         the other COMPLIANCE_GRC_* settings from the environment. Writes the push audit log to
         --out (default: <folder>-grc-push beside it), never into the folder. Exits 0 only when
         every framework was delivered. Refused under NSAUDITOR_OFFLINE_ONLY=1. Enterprise.
