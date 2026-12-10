@@ -6,6 +6,10 @@ For Enterprise Edition release notes, see [`@nsasoft/nsauditor-ai-ee`](https://w
 
 ---
 
+## Unreleased
+
+- **`grc push`: push a saved evidence folder from a connected machine (MINOR under contract-v1 §9: an added command).** `nsauditor-ai grc push --provider <vanta|drata|secureframe> --from <saved folder> [--out <dir>] [--frameworks <fw,fw>] [--registry <path> | --public-key <pem>]` forwards to Enterprise 2.5.0's `grcPushFromFolderCommand`, which owns the licence check, the folder verification (a signed folder's pack signature included), the push and the exit code. Community passes the flags and the capabilities it resolved, reads no file itself, and exits 2 naming the package when Enterprise is absent or older than 2.5.0. The token is never a flag: it stays `COMPLIANCE_GRC_TOKEN` in the environment. The behaviour is in the Enterprise CHANGELOG.
+
 ## 1.4.1 (2026-12-10) — security fix: a redirect from the AI provider's address is no longer followed, so the redirect target no longer receives the scan data sent for the AI conclusion or the Claude key; a failure to connect to the AI provider is reported as one, not as the AI timeout, and is retried once; paired with Enterprise 2.4.0
 
 - **AI conclusion: a failure to connect to the AI provider is no longer reported as the AI timeout, and it is retried once (PATCH under Enterprise's contract-v1 §9: a bug fix with no frozen-shape change; `scan_response_ai_error.json` is not a frozen surface, and it gains keys).** Until now, when the scan could not connect to Claude, the Anthropic SDK reported "Request timed out." (it says that for any connection error whose text mentions a timeout, Node's 10-second connect timeout included), and the failure notice in `scan_response_ai.txt` said the request was aborted after the full AI timeout, up to ~600 s on a cloud scan, and advised `NSA_AI_TIMEOUT_MS=600000`, which can be the value already in force. The notice now follows what the scan observed rather than the SDK's message:

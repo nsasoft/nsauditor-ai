@@ -2035,8 +2035,10 @@ Compliance subcommands:
         isolated one). Verifies each scan_compliance_<fw>.json against its .sha256 sidecar and
         its chain-of-custody envelope first, and sends nothing if one fails. A framework signed
         with compliance sign-pack is pushed only if its signature verifies: give --registry or
-        --public-key, as for compliance verify-pack (without one, exit 2). An unsigned framework's
-        sidecars show corruption, not authorship. Reads COMPLIANCE_GRC_TOKEN and
+        --public-key, as for compliance verify-pack, never from inside the folder (without one,
+        exit 2). Given either, every selected framework must be signed (exit 2 otherwise).
+        Without either, an unsigned folder is pushed on its sidecars, which show corruption,
+        not authorship. Reads COMPLIANCE_GRC_TOKEN and
         the other COMPLIANCE_GRC_* settings from the environment. Writes the push audit log to
         --out (default: <folder>-grc-push beside it), never into the folder. Exits 0 only when
         every framework was delivered. Refused under NSAUDITOR_OFFLINE_ONLY=1. Enterprise.
