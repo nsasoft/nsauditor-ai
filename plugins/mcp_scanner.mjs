@@ -68,6 +68,28 @@ export const MCP_PROBE_TIMEOUT_MS_DEFAULT = 2000;
 export const MCP_PROBE_CAP_FACTOR = 3;
 export const MCP_SSE_CHECK_MAX_MS = 1000;
 
+// ── THE PROBE TIMEOUT VALUE: ONE RULE FOR EVERY SOURCE (1.6.0, the architect seat's G1 on 77a6941) ─────────────────
+// Through 1.5.0 the value was parseInt(opts.timeoutMs ?? MCP_PROBE_TIMEOUT_MS ?? 2000): `0` meant no timer, `abc` and `-5`
+// made the plugin throw ERR_OUT_OF_RANGE, `1.5` became 1 ms. Under the two timers below, `0`, `abc` and `-5` each became a
+// 1 ms probe, and every port read "no MCP response" over a live server — a false clean; so does any value whose cap a
+// timer cannot hold (Node sets a delay over 2147483647 ms to 1 ms). The rule, 040's: a positive whole number of
+// milliseconds, digits only, whose cap a timer holds → that number. Anything else → the default, said once per run on
+// stderr, naming the source and never echoing the value (stdout is scan_host's protocol). `0` is not "off": an unbounded
+// probe would void README's derived budget sentence. tests/mcp_probe_timeout_value.test.mjs holds the legs.
+const TIMER_MAX_MS = 2147483647;
+const stderrLine = (line) => process.stderr.write(line + '\n');
+const unset = (v) => v === undefined || v === null || v === '';
+export function mcpProbeTimeoutMs(opts = {}, env = process.env, warn = stderrLine) {
+  const fromOption = !unset(opts.timeoutMs);
+  const raw = fromOption ? opts.timeoutMs : env.MCP_PROBE_TIMEOUT_MS;
+  if (unset(raw)) return MCP_PROBE_TIMEOUT_MS_DEFAULT;
+  const text = String(raw);                       // ONE coercion: the string tested is the string converted
+  const n = /^[0-9]+$/.test(text) ? Number(text) : NaN;
+  if (Number.isSafeInteger(n) && n > 0 && n * MCP_PROBE_CAP_FACTOR <= TIMER_MAX_MS) return n;
+  warn(`[070] ${fromOption ? 'the timeoutMs option' : 'MCP_PROBE_TIMEOUT_MS'} is not a positive whole number of milliseconds a timer can hold; using ${MCP_PROBE_TIMEOUT_MS_DEFAULT}.`);
+  return MCP_PROBE_TIMEOUT_MS_DEFAULT;
+}
+
 // Candidate ports probed at once. A port's paths stay one after another, in priority order, so the first path that
 // answers still ends that port's probe; only the ports overlap (1.6.0, board (bh)). README's sentence on what 070's
 // budget covers is derived from this number by tests/mcp_scanner_budget.test.mjs.
@@ -155,7 +177,10 @@ function httpRequest({ host, port, path, method, body, headers, timeoutMs, isHtt
       res.on('error', (err) => finish({ ok: false, status: 0, headers: {}, body: '', error: err.message }));
     });
     req.on('error', (err) => finish({ ok: false, status: 0, headers: {}, body: '', error: err.message }));
+    // Only a socket still CONNECTING gets the listeners: a kept-alive socket handed back for reuse is already connected,
+    // fires neither event again, and would collect one listener per probe (MaxListenersExceededWarning at 11).
     req.on('socket', (socket) => {
+      if (!socket.connecting) return;
       socket.once('connect', progress);
       socket.once('secureConnect', progress);
     });
@@ -415,14 +440,15 @@ export default {
   // rows still bind.
   // ── 1.6.0: THE COST WAS MADE BOUNDED, so the older rows measure code that no longer ships (board (bh)) ──────────────
   // A calm 83 975 ms on the test router (Community 1.5.0, 2026-12-10) put 120 000 ms under 1.5 × its measured maximum,
-  // and the ceiling left no number to raise to. The cost itself was the defect: the probe timeout was armed only once a
-  // connection was made, so a dropped connection waited for the operating system's connect timeout (one port over 20 s
-  // against an unroutable address, measured), port after port; and a server that sent a byte now and then was never
-  // cut. From 1.6.0 a probe ends after the probe timeout without progress (connecting included) and at
-  // MCP_PROBE_CAP_FACTOR × it at the latest, and ports run MCP_PORT_CONCURRENCY at a time. A host's cost is therefore
-  // set by how many candidate ports it offers, not by the test estate: README's sentence on what this budget covers is
-  // DERIVED by tests/mcp_scanner_budget.test.mjs, and Enterprise's budget census keeps the declaration on that
-  // documented basis. `budgetBasisSince` makes only rows produced by Community 1.6.0 or later bind it.
+  // and the ceiling left no number to raise to. Two defects made the cost unbounded. (i) The ports ran one after another,
+  // five probes a port, each up to the probe timeout: the router's 84 s is 50 probes over ten ports, 1.68 s a probe on
+  // average — the POOL bounds that. (ii) The probe timeout was armed only once a connection was made, so a dropped
+  // connection waited for the operating system's connect timeout (one port had not finished after 20 s against an
+  // unroutable address, measured), and a server that sent a byte now and then was never cut — the QUIET timer and the
+  // CAP in httpRequest bound that. A host's cost is therefore set by how many candidate ports it offers, not by the test
+  // estate: README's sentence on what this budget covers is DERIVED by tests/mcp_scanner_budget.test.mjs, and
+  // Enterprise's budget census keeps the declaration on that documented basis. `budgetBasisSince` makes only rows
+  // produced by Community 1.6.0 or later bind it.
   timeoutMs: 120_000,
   budgetBasisSince: '1.6.0',
   name: 'MCP Scanner',
@@ -435,7 +461,7 @@ export default {
 
   // run(host, _portIgnored, opts)
   async run(host, _port = 0, opts = {}) {
-    const timeoutMs = parseInt(opts.timeoutMs ?? process.env.MCP_PROBE_TIMEOUT_MS ?? MCP_PROBE_TIMEOUT_MS_DEFAULT, 10);
+    const timeoutMs = mcpProbeTimeoutMs(opts);
     // Test injection / programmatic override, like opts.candidatePorts: the SSE check's own limit.
     const sseCheckMaxMs = Number.isFinite(opts.sseCheckMaxMs) && opts.sseCheckMaxMs > 0 ? opts.sseCheckMaxMs : MCP_SSE_CHECK_MAX_MS;
     const allowInsecure = !!(opts.insecureHttps ?? /^(1|true|yes|on)$/i.test(String(process.env.INSECURE_HTTPS || '')));

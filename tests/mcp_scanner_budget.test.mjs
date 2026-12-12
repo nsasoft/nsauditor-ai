@@ -2,10 +2,11 @@
 //
 // The MCP Scanner's (070) cost, and what its declared budget covers (board (bh), Enterprise 2.6.0 cycle).
 //
-// Through 1.5.0 a probe's timeout was Node's request timeout, which is armed only once the socket CONNECTS: a probe
-// whose connection was dropped waited for the operating system's own connect timeout (more than 20 s a port, measured
-// against an unroutable address on 2026-12-11), and the ports ran one after another — 83 975 ms on the test router,
-// over the 120 s ceiling at the census's 1.5 × margin. A server that kept sending was never cut at all. From 1.6.0:
+// Through 1.5.0 two defects left the cost unbounded. The ports ran one after another, five probes a port, each up to the
+// probe timeout: 83 975 ms on the test router (50 probes over ten ports, 1.68 s a probe on average), over the 120 s
+// ceiling at the census's 1.5 × margin. And the probe timeout was Node's request timeout, armed only once the socket
+// CONNECTS: a dropped connection waited for the operating system's connect timeout (one port had not finished after
+// 20 s against an unroutable address, measured 2026-12-11), and a server that kept sending was never cut. From 1.6.0:
 //   · a probe ends when it makes no progress for the probe timeout — connecting included; a connection, a TLS
 //     handshake, the response's head and each byte of its body are progress, so a slow server that keeps answering
 //     is still read to the end;
