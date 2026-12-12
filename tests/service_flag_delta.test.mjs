@@ -261,15 +261,27 @@ test('(census) every flag on a line IS a cid the table derives from a graded fin
   const records = (await concluder.run([methods(['PUT']), methodsNotTested, TLS({ certExpiry: PAST }),
     AUDIT([{ severity: 'high', check: 'self_signed', detail: 'x' }]), snmp('public', ['public']), DNS_009])).services;
   records.push({ port: 9, protocol: 'tcp', status: 'filtered', axfrAllowed: null, axfrTested: 'no-answer' });
+  // (cp): a per-item state that names its own reason for one item (`notTriedBy`).
+  records.push({ port: 10, protocol: 'tcp', status: 'open', tls: true, weakProtocols: [], weakCiphers: [],
+    tlsVersionsOffered: ['TLSv1', 'TLSv1.2'], tlsVersionsUnanswered: ['TLSv1'] });
+  let perItem = 0;
   for (const r of records) {
     const { flags, checks } = T.serviceFlagState(r);
     assert.deepEqual(flags, [...new Set(T.flagFindings(r).filter((f) => T.rowOf(f.key).scope !== 'host').map((f) => f.cid))].sort(),
       `port ${r.port}: flags are exactly the table's cids`);
     for (const [k, st] of Object.entries(checks)) {
-      if (st === true || (st && typeof st === 'object')) continue;
+      if (st === true) continue;
+      if (st && typeof st === 'object') {
+        for (const code of [st.notTried, ...Object.values(st.notTriedBy ?? {})].filter((c) => c !== undefined)) {
+          assert.ok(code in T.NOT_COMPARED_REASONS, `${k}: "${code}" (per item) is a declared reason`);
+        }
+        perItem += Object.keys(st.notTriedBy ?? {}).length;
+        continue;
+      }
       assert.ok(st in T.NOT_COMPARED_REASONS, `${k}: "${st}" is a declared reason`);
     }
   }
+  assert.equal(perItem, 1, 'positive control: the census read one per-item reason');
   // No cid is spelled by hand where the line is written or read.
   for (const rel of ['utils/scan_history.mjs', 'cli.mjs', 'utils/delta_reporter.mjs']) {
     const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');

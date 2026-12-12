@@ -164,12 +164,20 @@ function dnsChecksMeasured(s) {
 const tlsMeasured = (s) => (s.tls === true ? true : 'no-handshake');
 // (co), Community 1.6.0 (operator ruling 2026-12-12 "Fix now in 1.6.0"): a weak protocol is measured PER VERSION — only a
 // version 011 offered this run (`tlsVersionsOffered`) was measured, so a version a narrowed or misspelt
-// TLS_SCANNER_VERSIONS left out is NOT COMPARED, never resolved, cleared or new. "Offered" is "tried": a probe that got
-// no answer in time, or could not connect, counts as offered (a known limit, stated in the 1.6.0 CHANGELOG). A record
-// without the field (saved by Community 1.5.0 or earlier) reads per row, as it did.
+// TLS_SCANNER_VERSIONS left out is NOT COMPARED, never resolved, cleared or new. (cp), same release and ruling: an
+// offered version whose probe got no answer (`tlsVersionsUnanswered`: a timeout, a connect that failed) is not compared
+// either, with its own reason (`notTriedBy`); a version the server refused (an alert, a reset) was answered and compares.
+// A record without `tlsVersionsOffered` (saved by Community 1.5.0 or earlier) reads per row, as it did; one without
+// `tlsVersionsUnanswered` compares every offered version.
 const tlsVersionsMeasured = (s) => {
   if (s.tls !== true) return 'no-handshake';
-  return Array.isArray(s.tlsVersionsOffered) ? { tried: s.tlsVersionsOffered.map(String), notTried: 'not-offered' } : true;
+  if (!Array.isArray(s.tlsVersionsOffered)) return true;
+  const offered = s.tlsVersionsOffered.map(String);
+  const unanswered = new Set((Array.isArray(s.tlsVersionsUnanswered) ? s.tlsVersionsUnanswered : []).map(String));
+  const missed = offered.filter((v) => unanswered.has(v));
+  if (missed.length === 0) return { tried: offered, notTried: 'not-offered' };
+  return { tried: offered.filter((v) => !unanswered.has(v)), notTried: 'not-offered',
+    notTriedBy: Object.fromEntries(missed.map((v) => [v, 'version-unanswered'])) };
 };
 const TLS_011 = { id: '011', source: 'tls-scanner', marker: 'tls' };
 const CERT_CID = { cert_expired: 'certificate:expired', self_signed: 'certificate:self_signed' };
@@ -244,6 +252,7 @@ export const NOT_COMPARED_REASONS = Object.freeze({
   'no-algorithms': () => 'the SSH algorithms were not collected this run',
   'no-handshake': () => 'no TLS handshake was observed this run',
   'not-offered': (item) => `the TLS scanner did not offer ${item} this run`,
+  'version-unanswered': (item) => `the TLS scanner tried ${item} and got no answer this run`,
   'no-version-offered': () => 'the TLS scanner offered no TLS version on this port this run',
   'negotiated-only': () => 'the cipher each TLS version negotiated — an empty list is not proof that no weak cipher is accepted',
   'not-tried': (item) => `${item} was not tried this run`,
@@ -518,9 +527,12 @@ export function measuredFor(checks, cid) {
     if (st === true) return { ok: true, row };
     if (st != null && typeof st === 'object' && Array.isArray(st.tried)) {
       // `tried` names checks; an item that also names its object (dnsSecurity, basis v2) is looked up by its check.
-      if (st.tried.includes(row.triedKey ? row.triedKey(itemOfCid(cid)) : itemOfCid(cid))) return { ok: true, row };
-      // A state can name why its untried items were not tried (060: the check's DNS lookup failed); the default stays.
-      reason ??= notComparedText(st.notTried ?? 'not-tried', itemOfCid(cid));
+      const key = row.triedKey ? row.triedKey(itemOfCid(cid)) : itemOfCid(cid);
+      if (st.tried.includes(key)) return { ok: true, row };
+      // A state can name why its untried items were not tried (060: the check's DNS lookup failed), and why one item was
+      // (`notTriedBy`, 011: a version tried that got no answer); the default stays.
+      const own = st.notTriedBy != null && typeof st.notTriedBy === 'object' && Object.hasOwn(st.notTriedBy, key) ? st.notTriedBy[key] : null;
+      reason ??= notComparedText(own ?? st.notTried ?? 'not-tried', itemOfCid(cid));
       continue;
     }
     reason ??= notComparedText(st === undefined ? 'producer-not-run' : st);

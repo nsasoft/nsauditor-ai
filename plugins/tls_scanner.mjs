@@ -138,6 +138,20 @@ function notProbedText(list) {
   return `not probed: ${list.map((n) => n.version).join(', ')} (${codes}: this runtime's TLS cannot offer ${list.length > 1 ? 'them' : 'it'})`;
 }
 
+// (cp), Community 1.6.0 (operator ruling 2026-12-12 "Fix now in 1.6.0"): did a failed probe get an ANSWER from the
+// server? A refusal is an answer — a TLS alert or other TLS error the server's bytes produced (ERR_SSL_*), a reset or a
+// close (ECONNRESET, EPIPE). Measured on Node 24 / OpenSSL 3.5 (board (cp)): a server that does not accept the version
+// sends an alert (ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION); one that resets or closes on the ClientHello surfaces as
+// ECONNRESET. Anything else got no answer — the probe's own timeout (ETIMEDOUT), a connect that failed (ECONNREFUSED,
+// EHOSTUNREACH, ENETUNREACH, ENETDOWN), a local abort, a client-side refusal (nothing was sent) — and so does a failure
+// this build does not name: the direction that reads NOT COMPARABLE, never RESOLVED.
+const ANSWER_RESET_CODES = new Set(['ECONNRESET', 'EPIPE']);
+export function answeredByServer(code) {
+  if (typeof code !== 'string' || code === '') return false;
+  if (ANSWER_RESET_CODES.has(code)) return true;
+  return code.startsWith('ERR_SSL_') && !CLIENT_SIDE_CODES.has(code);
+}
+
 function transportClassOf(attempts) {
   const informative = attempts.filter((a) => !CLIENT_SIDE_CODES.has(a.code));
   if (informative.length === 0) return null;
@@ -186,6 +200,7 @@ export default {
         supportsOld: false,
         notProbed: [],
         versionsOffered: [],
+        versionsUnanswered: [],
         hostname: hostname || null
       };
 
@@ -245,6 +260,7 @@ export default {
 
       let leafCert = null;
       const attempts = [];
+      const answered = new Set();
       for (const v of versions) {
         const res = await check(v);
         if (res.notProbed) {
@@ -256,9 +272,10 @@ export default {
         attempts.push({ success: !!res.success, code: res.success ? null : (res.code ?? null) });
         // (co), Community 1.6.0: the versions OFFERED — a name Node's TLS accepted and this scan TRIED, whether the server
         // answered, refused the connection or did not answer in time — so a weak-protocol finding is compared only where
-        // both runs offered its version (utils/service_flags.mjs). A probe with no answer counts as offered: a known limit
-        // (PINNED, NOT ENDORSED in tests/tls_weak_protocol_per_version.test.mjs).
+        // both runs offered its version (utils/service_flags.mjs). (cp): an offered version none of whose probes got an
+        // answer (answeredByServer) is also listed as unanswered, below, and is not compared either.
         if (!result.versionsOffered.includes(v)) result.versionsOffered.push(v);
+        if (res.success || answeredByServer(res.code)) answered.add(v);
         if (res.success) {
           const proto = res.protocol || v;
           result.supportedVersions.push(proto);
@@ -271,6 +288,7 @@ export default {
         }
       }
 
+      result.versionsUnanswered = result.versionsOffered.filter((v) => !answered.has(v));
       result.isTLSService = result.supportedVersions.length > 0;
       // Every listed name refused by the runtime: no handshake was offered, so the port is NOT MEASURED (never "No TLS").
       result.measured = attempts.length > 0;
@@ -312,7 +330,7 @@ export default {
         return { probe_protocol: 'tcp', probe_port: r.port, probe_service: r.service, probe_info: `NOT MEASURED — ${notProbed}`,
           response_banner: JSON.stringify({ ciphers: {}, debug: debug ? r.errors : undefined }),
           tlsEvidence: { tls: false, measured: false, supportedVersions: [], ciphers: {}, certExpiry: null, certSelfSigned: false,
-            notProbed: r.notProbed.map((n) => n.version), versionsOffered: [] } };
+            notProbed: r.notProbed.map((n) => n.version), versionsOffered: [], versionsUnanswered: [] } };
       }
       const infoBits = [];
       if (r.transportClass) infoBits.push(r.transportClass);
@@ -336,6 +354,7 @@ export default {
           certSelfSigned: r.certSelfSigned === true,
           // Absent on the debug row of a port whose probe threw (it offered nothing this code can name).
           ...(Array.isArray(r.versionsOffered) ? { versionsOffered: [...r.versionsOffered] } : {}),
+          ...(Array.isArray(r.versionsUnanswered) ? { versionsUnanswered: [...r.versionsUnanswered] } : {}),
           ...(r.notProbed?.length ? { notProbed: r.notProbed.map((n) => n.version) } : {})
         }
       };
@@ -392,6 +411,10 @@ export async function conclude({ host, result }) {
         // (co): the versions this run offered, read by the weak-protocol comparison; absent on evidence written before
         // Community 1.6.0, where that comparison reads the row as a whole, as it did.
         ...(Array.isArray(ev.versionsOffered) ? { tlsVersionsOffered: ev.versionsOffered.map(String) } : {}),
+        // (cp): the offered versions that got no answer, written only where one did — a record without it (every version
+        // answered, or saved before Community 1.6.0) compares every offered version.
+        ...(Array.isArray(ev.versionsUnanswered) && ev.versionsUnanswered.length
+          ? { tlsVersionsUnanswered: ev.versionsUnanswered.map(String) } : {}),
         weakCiphers,
         certSelfSigned: ev.certSelfSigned === true,
         ...(ev.certExpiry ? { certExpiry: ev.certExpiry } : {})
