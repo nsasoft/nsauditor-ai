@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import mcpScanner, { _internals } from '../plugins/mcp_scanner.mjs';
 
-const { toolNamesFromPrefix, MAX_BODY_BYTES } = _internals;
+const { toolNamesFromPrefix, readToolListPrefix, MAX_BODY_BYTES } = _internals;
 
 function startMockServer(handler) {
   return new Promise((resolve, reject) => {
@@ -148,6 +148,96 @@ test('(bw) the SSE check: a stream that sends over 32 KB at once keeps its heade
     const det = (await run(srv.port)).mcpDetections[0];
     assert.equal(det.detection.ssePresent, true);
   } finally { srv.close(); }
+});
+
+// ---- second reader (v539) folds ----
+
+test('(bw) a 403 page over the limit from a server that is NOT MCP is not read as MCP (it never reached the auth check before)', async () => {
+  const srv = await startMockServer((req, res) => {
+    req.resume(); req.on('end', () => { res.writeHead(403, { 'Content-Type': 'text/html' }); res.end(`<html>Forbidden${' '.repeat(300 * 1024)}</html>`); });
+  });
+  try {
+    const out = await run(srv.port);
+    assert.equal(out.mcpDetections.length, 0);
+    assert.equal(out.data[0].probe_info, 'no MCP response');
+  } finally { await srv.close(); }
+});
+
+const page = (toolsJson, tail) => (id) => `{"jsonrpc":"2.0","id":${id},"result":{"tools":${toolsJson},"_meta":"${'m'.repeat(40 * 1024)}"${tail ?? ''}}}`;
+
+test('(bw) an EMPTY list followed by 40 KB of metadata: the list was read whole and is empty — no "not read"', async () => {
+  const srv = await anonymousMcp(page('[]'));
+  try {
+    const out = await run(srv.port);
+    const det = out.mcpDetections[0];
+    assert.deepEqual(det.detection.tools, []);
+    assert.equal(det.detection.evidence.some((e) => /tools\/list/.test(e.info)), false, 'an empty list reads as one, as under the limit');
+    assert.doesNotMatch(out.data[0].probe_info, /not read/);
+  } finally { await srv.close(); }
+});
+
+test('(bw) two tools, then 40 KB of metadata: exactly 2, not "at least 2"', async () => {
+  const srv = await anonymousMcp(page('[{"name":"a"},{"name":"b"}]'));
+  try {
+    const det = (await run(srv.port)).mcpDetections[0];
+    assert.deepEqual(det.detection.tools, ['a', 'b']);
+    assert.equal(det.detection.evidence.find((e) => /tools\/list/.test(e.info)).info, 'tools/list returned 2 tool(s)');
+  } finally { await srv.close(); }
+});
+
+test('(bw) an error answer over the limit: the evidence says the part read holds no tool list', async () => {
+  const srv = await anonymousMcp((id) => `{"jsonrpc":"2.0","id":${id},"error":{"code":-32000,"message":"${'e'.repeat(40 * 1024)}"}}`);
+  try {
+    const out = await run(srv.port);
+    const ev = out.mcpDetections[0].detection.evidence.find((e) => /tools\/list/.test(e.info));
+    assert.equal(ev.info, 'tools/list answer is over the 32 KB read limit and the part read holds no tool list: not read');
+    assert.match(out.data[0].probe_info, /tools\/list not read/);
+  } finally { await srv.close(); }
+});
+
+test('(bw) the limit counts BYTES: a 3-byte-character list of 60 KB (20K UTF-16 units) is over it and read in part', async () => {
+  const tools = Array.from({ length: 300 }, (_, i) => ({ name: `t${i}`, description: '日'.repeat(60) }));
+  const body = (id) => JSON.stringify({ jsonrpc: '2.0', id, result: { tools } });
+  assert.ok(body(2).length < MAX_BODY_BYTES && Buffer.byteLength(body(2)) > MAX_BODY_BYTES, 'under the limit in units, over it in bytes');
+  const srv = await anonymousMcp(body);
+  try {
+    const det = (await run(srv.port)).mcpDetections[0];
+    assert.match(det.detection.evidence.find((e) => /tools\/list/.test(e.info)).info, /at least \d+ tool/);
+  } finally { await srv.close(); }
+});
+
+test('(bw) a UTF-8 character split across two writes reads whole (each chunk was decoded on its own)', async () => {
+  const srv = await startMockServer((req, res) => {
+    if (req.method !== 'POST') { res.writeHead(404); res.end(); return; }
+    let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => {
+      const msg = JSON.parse(b);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (msg.method === 'initialize') { res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: '2025-06-18', capabilities: {} } })); return; }
+      const buf = Buffer.from(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { tools: [{ name: '日本' }] } }), 'utf8');
+      const cut = buf.indexOf(Buffer.from('日', 'utf8')) + 1; // inside the 3-byte character
+      res.write(buf.subarray(0, cut));
+      setTimeout(() => res.end(buf.subarray(cut)), 20);
+    });
+  });
+  try {
+    const det = (await run(srv.port)).mcpDetections[0];
+    assert.deepEqual(det.detection.tools, ['日本']);
+  } finally { await srv.close(); }
+});
+
+test('(bw) readToolListPrefix: found/closed, and the four shapes the second reader\'s mutants slipped past', () => {
+  assert.deepEqual(readToolListPrefix('{"jsonrpc":"2.0","result":{"tools":[{"name":"a"}],"nextCursor":"xx'), { names: ['a'], found: true, closed: true });
+  assert.deepEqual(readToolListPrefix('{"jsonrpc":"2.0","result":{"tools":[{"name":"a"},{"na'), { names: ['a'], found: true, closed: false });
+  assert.deepEqual(readToolListPrefix('{"jsonrpc":"2.0","result":{"_meta":"xx'), { names: [], found: false, closed: false });
+  assert.deepEqual(toolNamesFromPrefix('{"jsonrpc":"2.0","result":{"resources":[{"name":"r"}],"tools":[{"name":"a"},{"n'), ['a'], 'another array under result is not the tool list');
+  assert.deepEqual(toolNamesFromPrefix('{"jsonrpc":"2.0","result":{"tools":{"name":"x","y":{"name":"z"}},"q":"'), [], '`tools` as an object is not a list');
+  assert.deepEqual(toolNamesFromPrefix('{"jsonrpc":"2.0","result":{"tools":[{"name":"C:\\\\"},{"name":"b"},{"n'), ['C:\\', 'b'], 'an escaped backslash ends a string');
+  assert.deepEqual(toolNamesFromPrefix('{"jsonrpc":"2.0","result":{"tools":[{"name":"a","inputSchema":{"jsonrpc":"1.0"}},{"name":"b"},{"n'), ['a', 'b'], 'only the TOP-level jsonrpc is checked');
+  assert.deepEqual(toolNamesFromPrefix('{"jsonrpc":2,"result":{"tools":[{"name":"a"},{"n'), [], 'a jsonrpc that is not a string reads nothing');
+  assert.deepEqual(toolNamesFromPrefix('{"jsonrpc":{"v":"2.0"},"result":{"tools":[{"name":"a"},{"n'), []);
+  assert.deepEqual(toolNamesFromPrefix('\uFEFF{"jsonrpc":"2.0","result":{"tools":[{"name":"a"},{"n'), ['a'], 'a leading byte-order mark is skipped');
+  assert.deepEqual(readToolListPrefix('{"jsonrpc":"2.0","result":{"tools":[{"name":"a"},{"name":"x\\'), { names: ['a'], found: true, closed: false },
+    'a part that ends right after a backslash inside a string returns the result object, never a bare list');
 });
 
 // ---- the prefix reader, pure ----

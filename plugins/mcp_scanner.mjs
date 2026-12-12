@@ -164,22 +164,28 @@ function httpRequest({ host, port, path, method, body, headers, timeoutMs, isHtt
     const progress = () => { if (settled) return; clearTimeout(quiet); quiet = setTimeout(cut, timeoutMs); };
     const req = mod.request({ host, port, method, path, headers: reqHeaders, agent }, (res) => {
       progress();
-      let buf = '';
+      // The body is kept as BYTES and decoded once (board (bw), second reader): the limit is in bytes, and a UTF-8
+      // character split across two chunks is not garbled, as decoding each chunk on its own did.
+      const chunks = [];
+      let bytes = 0;
       let cancelled = false;
       // Cap the body (MAX_BODY_BYTES): settle with the part read BEFORE destroying, so the "aborted" error that follows
       // the destroy is a no-op and the part read is kept (board (bw)).
       res.on('data', (chunk) => {
         progress();
         if (cancelled) return;
-        buf += chunk.toString('utf8');
-        if (buf.length > MAX_BODY_BYTES) {
+        const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
+        chunks.push(b);
+        bytes += b.length;
+        if (bytes > MAX_BODY_BYTES) {
           cancelled = true;
-          finish({ ok: true, status: res.statusCode, headers: res.headers, body: buf.slice(0, MAX_BODY_BYTES), truncated: true, error: null });
+          const part = Buffer.concat(chunks).subarray(0, MAX_BODY_BYTES).toString('utf8');
+          finish({ ok: true, status: res.statusCode, headers: res.headers, body: part, truncated: true, error: null });
           req.destroy();
         }
       });
       res.on('end', () => {
-        finish({ ok: true, status: res.statusCode, headers: res.headers, body: buf, truncated: false, error: null });
+        finish({ ok: true, status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString('utf8'), truncated: false, error: null });
       });
       res.on('error', (err) => finish({ ok: false, status: 0, headers: {}, body: '', error: err.message }));
     });
@@ -240,42 +246,51 @@ function extractToolNames(parsed) {
 }
 
 /**
- * The tool names in the FIRST PART of a `tools/list` answer cut at the read limit (board (bw)), where JSON.parse cannot
- * read the whole. Walks the JSON text and returns the `name` of each COMPLETE element of the array at `result.tools`
- * (a top-level object's `result` key, then that object's `tools` key), in order, at most 50 as extractToolNames caps a
- * whole answer. An element cut by the limit is not read; a `name` nested deeper (a schema property, a const) is not a
- * tool's. A top-level `jsonrpc` read as anything but "2.0" reads nothing. One absent from the part read does not: key
- * order is the server's, and the server was confirmed by its `initialize` answer before tools/list was asked.
+ * The tool list in the FIRST PART of a `tools/list` answer cut at the read limit (board (bw)), where JSON.parse cannot
+ * read the whole. Walks the JSON text and returns `{ names, found, closed }`: the `name` of each COMPLETE element of the
+ * array at `result.tools` (a top-level object's `result` key, then that object's `tools` key), in order, at most 50 as
+ * extractToolNames caps a whole answer; whether that array was opened in the part read (`found`); and whether it also
+ * closed there (`closed`: the list was read whole, though the answer went on). An element cut by the limit is not read;
+ * a `name` nested deeper (a schema property, a const) is not a tool's. A top-level `jsonrpc` that is anything but the
+ * string "2.0" reads nothing. One absent from the part read does not: key order is the server's, and the server was
+ * confirmed by its `initialize` answer before tools/list was asked. A leading byte-order mark is skipped. Not a JSON
+ * validator: text after the list is not checked, and a repeated `tools` key is read once (the first).
  */
-function toolNamesFromPrefix(text) {
+function readToolListPrefix(text) {
   const names = [];
-  if (typeof text !== 'string') return names;
+  const none = { names: [], found: false, closed: false };
+  if (typeof text !== 'string') return none;
   const stack = []; // { t: 'o' | 'a', key: string|null, expectKey: boolean }
   let elemStart = -1;
+  let found = false;
+  const jsonrpcValue = () => stack.length === 1 && !stack[0].expectKey && stack[0].key === 'jsonrpc';
   const inTools = () => stack.length === 3 && stack[0].t === 'o' && stack[0].key === 'result'
     && stack[1].t === 'o' && stack[1].key === 'tools' && stack[2].t === 'a';
   const n = text.length;
   let i = 0;
   while (i < n) {
     const c = text[i];
-    if (c === ' ' || c === '\n' || c === '\r' || c === '\t') { i++; continue; }
-    if (stack.length === 0 && c !== '{') return names; // not one JSON object (an HTML page, a batch, a bare value)
+    if (c === ' ' || c === '\n' || c === '\r' || c === '\t' || (i === 0 && c === '\uFEFF')) { i++; continue; }
+    if (stack.length === 0 && c !== '{') return none; // not one JSON object (an HTML page, a batch, a bare value)
     const top = stack[stack.length - 1];
     if (c === '{' || c === '[') {
+      if (jsonrpcValue()) return none; // `jsonrpc` is an object or an array
       if (c === '{' && inTools()) elemStart = i;
       stack.push({ t: c === '{' ? 'o' : 'a', key: null, expectKey: c === '{' });
+      if (inTools()) found = true;
       i++; continue;
     }
     if (c === '}' || c === ']') {
+      if (c === ']' && inTools()) return { names, found: true, closed: true }; // the list ended inside the part read
       stack.pop();
-      if (stack.length === 0) return names; // the whole answer was read; extractToolNames reads that one
+      if (stack.length === 0) return { names, found, closed: false };
       if (c === '}' && elemStart >= 0 && inTools()) {
         try {
           const el = JSON.parse(text.slice(elemStart, i + 1));
           if (typeof el?.name === 'string') names.push(el.name);
         } catch { /* not readable as an object: no name */ }
         elemStart = -1;
-        if (names.length >= 50) return names;
+        if (names.length >= 50) return { names, found: true, closed: false };
       }
       i++; continue;
     }
@@ -284,20 +299,24 @@ function toolNamesFromPrefix(text) {
     if (c === '"') {
       let j = i + 1; let s = '';
       while (j < n && text[j] !== '"') {
-        if (text[j] === '\\') { if (j + 1 >= n) return names; s += text[j] + text[j + 1]; j += 2; } else { s += text[j]; j++; }
+        if (text[j] === '\\') { if (j + 1 >= n) return { names, found, closed: false }; s += text[j] + text[j + 1]; j += 2; } else { s += text[j]; j++; }
       }
-      if (j >= n) return names; // a string cut by the limit
+      if (j >= n) return { names, found, closed: false }; // a string cut by the limit
       let str;
-      try { str = JSON.parse(`"${s}"`); } catch { return names; }
+      try { str = JSON.parse(`"${s}"`); } catch { return { names, found, closed: false }; }
       if (top?.t === 'o' && top.expectKey) { top.key = str; top.expectKey = false; }
-      else if (stack.length === 1 && top.key === 'jsonrpc' && str !== '2.0') return [];
+      else if (jsonrpcValue() && str !== '2.0') return none;
       i = j + 1; continue;
     }
     // a number, true, false or null: skip to the next delimiter
+    if (jsonrpcValue()) return none; // `jsonrpc` is not a string
     while (i < n && !',}] \n\r\t'.includes(text[i])) i++;
   }
-  return names;
+  return { names, found, closed: false };
 }
+
+/** The names alone (the tests' and a caller's view of readToolListPrefix). */
+function toolNamesFromPrefix(text) { return readToolListPrefix(text).names; }
 
 /**
  * Compare two YYYY-MM-DD MCP protocol date strings. Returns true if `version`
@@ -352,6 +371,12 @@ async function probePort({ host, port, isHttps, timeoutMs, allowInsecure, sseChe
     }
 
     // 401/403 with hint of auth → MCP server probable, auth required (good)
+    if ((initResp.status === 401 || initResp.status === 403) && initResp.truncated) {
+      // A 401/403 page over the read limit is not read as an MCP server's refusal (board (bw), second reader): through
+      // 1.5.0 it never reached this check, and its loose body test would take any large "Forbidden" page for MCP.
+      evidence.push({ path, status: initResp.status, info: `HTTP ${initResp.status} answer over the ${MAX_BODY_KB} KB read limit: not read as MCP` });
+      continue;
+    }
     if (initResp.status === 401 || initResp.status === 403) {
       const wwwAuth = initResp.headers['www-authenticate'];
       const looksAuth = !!wwwAuth || /unauthorized|forbidden|bearer/i.test(initResp.body || '');
@@ -409,14 +434,24 @@ async function probePort({ host, port, isHttps, timeoutMs, allowInsecure, sseChe
           host, port, path, method: 'POST', body: TOOLS_LIST_BODY,
           timeoutMs, isHttps, allowInsecure,
         });
-        // An answer over the read limit is read from its first part (board (bw)): it was discarded whole, and read as no tools.
+        // An answer over the read limit is read from its first part (board (bw)): through 1.5.0 it read as no tools.
         let toolNames;
         let toolsInfo = null;
+        let listNotRead = false;
         if (toolsResp.truncated) {
-          toolNames = toolNamesFromPrefix(toolsResp.body);
-          toolsInfo = toolNames.length > 0
-            ? `tools/list answer is over the ${MAX_BODY_KB} KB read limit: at least ${toolNames.length} tool(s), named from the part read`
-            : `tools/list answer is over the ${MAX_BODY_KB} KB read limit and no complete tool entry fits in it: tool list not read`;
+          const read = readToolListPrefix(toolsResp.body);
+          toolNames = read.names;
+          if (read.closed) {
+            // The list ended inside the part read (the answer went on: a cursor, metadata): it was read whole.
+            if (toolNames.length > 0) toolsInfo = `tools/list returned ${toolNames.length} tool(s)`;
+          } else if (toolNames.length > 0) {
+            toolsInfo = `tools/list answer is over the ${MAX_BODY_KB} KB read limit: at least ${toolNames.length} tool(s), named from the part read`;
+          } else {
+            listNotRead = true;
+            toolsInfo = read.found
+              ? `tools/list answer is over the ${MAX_BODY_KB} KB read limit and no complete tool entry fits in it: tool list not read`
+              : `tools/list answer is over the ${MAX_BODY_KB} KB read limit and the part read holds no tool list: not read`;
+          }
         } else {
           toolNames = extractToolNames(tryParseJsonRpc(toolsResp.body));
           if (toolNames.length > 0) toolsInfo = `tools/list returned ${toolNames.length} tool(s)`;
@@ -436,7 +471,7 @@ async function probePort({ host, port, isHttps, timeoutMs, allowInsecure, sseChe
           ssePresent,
           evidence,
         };
-        if (toolsResp.truncated && toolNames.length === 0) TOOLS_LIST_NOT_READ.add(detected);
+        if (listNotRead) TOOLS_LIST_NOT_READ.add(detected);
         return detected;
       }
       evidence.push({ path, status: 200, info: 'HTTP 200 but no MCP-shaped response' });
@@ -659,6 +694,7 @@ export const _internals = {
   detectMcpInitialize,
   extractToolNames,
   toolNamesFromPrefix,
+  readToolListPrefix,
   MAX_BODY_BYTES,
   isProtocolOlderThan,
   isLoopback,
