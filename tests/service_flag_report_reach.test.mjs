@@ -26,7 +26,7 @@ import { loadRun, countHostFindings, FINDINGS_COUNT_BASIS, shapeHostFindings } f
 import { renderExecutiveReport } from '../utils/executive_report.mjs';
 import { buildScanDelta } from '../utils/scan_delta.mjs';
 import { SERVICE_FLAGS, FLAGS_REPORTED_BY_PRODUCER, AGENT_FLAG_RESTATEMENTS, conclusionFindings } from '../utils/service_flags.mjs';
-import { computeDiff } from '../utils/scan_history.mjs';
+import { computeDiff, historyServiceEntry, historyHostEntry } from '../utils/scan_history.mjs';
 
 const HOST = '10.0.0.9';
 const RENDERED_AT = new Date('2026-12-12T12:00:00.000Z');
@@ -312,4 +312,30 @@ test('G2: three unrelated 040 rows on 443 do NOT cover two flag findings on 8443
   assert.equal(rows.filter((f) => f.plugin === '040' && f.port === 443).length, 3, 'positive control: the three 443 rows');
   assert.deepEqual(rows.filter((f) => f.serviceFlag === 'certAudit').map((f) => [f.port, f.title]).sort(),
     [[8443, 'TLS certificate: expired'], [8443, 'TLS certificate: weak key']]);
+});
+
+// PINNED, NOT ENDORSED (architect [dc73f0] G1 on 1a58189, board (co)): weakProtocols is measured per ROW (`tls === true`,
+// tlsMeasured in utils/service_flags.mjs), not per version. Where the later run's list left a version unprobed — a
+// misspelt name in its place (011 now names it "not probed"), or a list narrowed on purpose — the earlier run's finding for
+// that version reads RESOLVED in `report --since` and CLEARED on the history line, though the version was never offered.
+// The 1.6.0 CHANGELOG states it. Records as the fixed 011 writes them, through its own concluder. When weakProtocols is
+// measured per version, this fails: re-state the CHANGELOG sentence, do not delete the leg.
+test('PINNED, NOT ENDORSED (co): a version the later run did not probe reads RESOLVED in --since and CLEARED on the history line', async () => {
+  const { conclude: c011 } = await import('../plugins/tls_scanner.mjs');
+  const rec = async (versions, notProbed) => (await c011({ host: HOST, result: { data: [{ probe_protocol: 'tcp', probe_port: 443,
+    probe_service: 'https', probe_info: `TLS: ${versions.join(', ')}`, tlsEvidence: { tls: true, supportedVersions: versions, ciphers: {},
+      ...(notProbed ? { notProbed } : {}) } }] } }))[0];
+  const before = await rec(['TLSv1', 'TLSv1.1', 'TLSv1.2', 'TLSv1.3']);
+  const after = await rec(['TLSv1.1', 'TLSv1.2', 'TLSv1.3'], ['TLSv1.0']);
+  assert.deepEqual([before.weakProtocols, after.weakProtocols], [['TLSv1', 'TLSv1.1'], ['TLSv1.1']], 'premise: the records 011 writes');
+  const a = await writeRun({ services: [before], plugins: ['011'] });
+  const b = await writeRun({ services: [after], plugins: ['011'] });
+  const d = buildScanDelta({ baseline: side(a), current: side(b) });
+  assert.deepEqual(d.resolved.map((f) => f.title), ['Weak TLS protocol enabled: TLSv1'], 'report --since: RESOLVED');
+  assert.deepEqual(d.notComparable.filter((f) => f.serviceFlag === 'weakProtocols'), []);
+  const line = (svc) => ({ findingsCount: 0, findingsCountBasis: FINDINGS_COUNT_BASIS, tier: 'community', services: [historyServiceEntry(svc)],
+    ...historyHostEntry({ result: { services: [svc], evidence: [] } }) });
+  const h = computeDiff(line(after), line(before));
+  const at443 = h.changedFlags.find((c) => c.port === 443);
+  assert.deepEqual(at443?.cleared, ['weakProtocols:TLSv1'], `history line: CLEARED: ${JSON.stringify(h.changedFlags)}`);
 });
