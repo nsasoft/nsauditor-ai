@@ -129,7 +129,8 @@ NSAUDITOR_OFFLINE_ONLY=1          # Exact match on '1'. Forbids outbound: CVE ma
                                   # NVD store and reports an explicit coverage gap in the scan rather
                                   # than a silent clean (from Enterprise 1.3.0 that gap fails, as an
                                   # evidence gap, the compliance controls the CVE rows map to). Also
-                                  # VETOES the two settings below —
+                                  # VETOES the two settings below, and (Enterprise 2.6.0) a compliance
+                                  # scan with COMPLIANCE_GRC_PROVIDER set (exit 1) —
                                   # configuring an offline posture and an outbound destination
                                   # together is a startup error, never a quiet downgrade to weaker
                                   # evidence.

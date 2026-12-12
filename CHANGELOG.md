@@ -6,6 +6,10 @@ For Enterprise Edition release notes, see [`@nsasoft/nsauditor-ai-ee`](https://w
 
 ---
 
+## Unreleased
+
+- **`grc push --allow-unsigned` (MINOR under contract-v1 §9: an added flag).** From Enterprise 2.6.0, `grc push --from` refuses a folder that carries no pack signature when neither `--public-key` nor `--registry` is given (exit 2, nothing sent): its sidecars and chain-of-custody envelope travel with the folder, so they show corruption, not authorship. `--allow-unsigned` pushes such a folder on those alone, and the push record says so. Community passes the flag to Enterprise as given and decides nothing about it; Enterprise refuses a value given to it, or the flag beside a key. With Enterprise 2.5.0 the flag changes nothing: that release pushes an unsigned folder without it. The `grc push` help and usage line name the flag, and the help says an unsigned folder is refused from Enterprise 2.6.0.
+
 ## 1.5.0 (2026-12-10) — `grc push`: push a saved evidence folder from a connected machine; paired with Enterprise 2.5.0
 Paired with Enterprise 2.5.0.
 

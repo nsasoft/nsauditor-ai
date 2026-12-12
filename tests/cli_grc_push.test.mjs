@@ -28,7 +28,7 @@ describe('grc push: the flag surface, parsed by the one parser', () => {
       '--frameworks', 'soc2,hipaa');
     assert.equal(a.cmd, 'grc');
     assert.deepEqual(a.grcArgs, { provider: 'vanta', from: '/media/usb/scan1', out: '/tmp/push-out', frameworks: ['soc2', 'hipaa'],
-      registry: null, publicKey: null });
+      registry: null, publicKey: null, allowUnsigned: null });
   });
 
   test('--registry and --public-key (a signed folder\'s trust anchor, the two arms of `compliance verify-pack`) parse as paths', async () => {
@@ -42,7 +42,17 @@ describe('grc push: the flag surface, parsed by the one parser', () => {
 
   test('absent flags are null, not defaulted; --frameworks absent means every framework in the folder', async () => {
     const a = await parse('grc', 'push', '--provider', 'drata', '--from', '/x');
-    assert.deepEqual(a.grcArgs, { provider: 'drata', from: '/x', out: null, frameworks: null, registry: null, publicKey: null });
+    assert.deepEqual(a.grcArgs, { provider: 'drata', from: '/x', out: null, frameworks: null, registry: null, publicKey: null,
+      allowUnsigned: null });
+  });
+
+  test('--allow-unsigned (Community 1.6.0) is a bare flag: true when given, null when absent; a value is passed on raw for Enterprise to refuse', async () => {
+    assert.equal((await parse('grc', 'push', '--provider', 'vanta', '--from', '/x', '--allow-unsigned')).grcArgs.allowUnsigned, true);
+    assert.equal((await parse('grc', 'push', '--allow-unsigned', '--provider', 'vanta', '--from', '/x')).grcArgs.allowUnsigned, true,
+      'followed by another flag it is still bare');
+    assert.equal((await parse('grc', 'push', '--provider', 'vanta', '--from', '/x')).grcArgs.allowUnsigned, null);
+    assert.equal((await parse('grc', 'push', '--provider', 'vanta', '--from', '/x', '--allow-unsigned', 'yes')).grcArgs.allowUnsigned, 'yes',
+      'Community decides nothing: Enterprise refuses a value ("--allow-unsigned takes no value")');
   });
 
   test('the token is never a flag: --token is not parsed into grcArgs', async () => {
@@ -60,14 +70,14 @@ describe('grc push: the thin forward to Enterprise', () => {
     const ee = { grcPushFromFolderCommand: async (opts) => { seen.push(opts); return { lines: ['line one', 'line two'], exitCode: 1 }; } };
     const env = { COMPLIANCE_GRC_TOKEN: 't' };
     const out = await runGrcCommand({ sub: 'push', grcArgs: { provider: 'vanta', from: '/f', out: '/o', frameworks: ['soc2'],
-      registry: '/r.json', publicKey: '/k.pem' }, capabilities: CAPS, env, importEe: async () => ee });
+      registry: '/r.json', publicKey: '/k.pem', allowUnsigned: true }, capabilities: CAPS, env, importEe: async () => ee });
     assert.equal(out.exitCode, 1, 'EE says 1: Community must not collapse or translate it');
     assert.deepEqual(out.lines, ['line one', 'line two']);
     assert.equal(seen.length, 1);
     // Paths, not key bytes: Enterprise reads the key file only after its licence, posture and argument gates (and refuses
     // both arms together) — Community reading it first would put a disk read ahead of the licence check.
     assert.deepEqual({ ...seen[0], env: undefined }, { provider: 'vanta', from: '/f', out: '/o', frameworks: ['soc2'],
-      registryPath: '/r.json', publicKeyPath: '/k.pem', capabilities: CAPS, env: undefined });
+      registryPath: '/r.json', publicKeyPath: '/k.pem', allowUnsigned: true, capabilities: CAPS, env: undefined });
     assert.equal(seen[0].env, env);
   });
 
