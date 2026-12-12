@@ -221,8 +221,9 @@ const tlsRec = (certExpiry) => ({ port: 443, protocol: 'tcp', service: 'https', 
 const EXPIRY = '2026-06-01T00:00:00.000Z';
 
 // R13/F2 (operator ruling 2026-12-12): SSLv2/SSLv3 grade High. The loader grades BOTH runs of a --since with today's
-// table, so a run saved by 1.5.0 (whose report graded the protocol Medium) and one saved by 1.6.0 read the same row,
+// table, so a record stamped 1.5.0 (whose loader graded the protocol Medium) and one stamped 1.6.0 read the same row,
 // unchanged, at HIGH on both sides: the comparison shows no change, and the earlier page, re-rendered, reads HIGH too.
+// The records are planted: no release's 011 can write SSLv3 (Node's TLS refuses it; PINNED in service_flag_table).
 test('(R13/F2) SSLv3 on a run saved by 1.5.0 and on one saved by 1.6.0: the row reads unchanged, HIGH on both sides', async () => {
   const tls = { port: 443, protocol: 'tcp', service: 'https', status: 'open', source: 'tls-scanner', tls: true, weakProtocols: ['SSLv3', 'TLSv1'] };
   const a = await writeRun({ services: [tls], plugins: ['011'], ceVersion: '1.5.0' });
