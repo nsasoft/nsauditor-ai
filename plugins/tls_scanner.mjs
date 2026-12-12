@@ -122,6 +122,9 @@ async function reverseHostname(ip) {
 // same codes — can tell "not measured" from "not TLS". The probe's own timeout is reported as ETIMEDOUT. Any other
 // failure, including one that carries no code, leaves the row as it was. ERR_SSL_NO_PROTOCOLS_AVAILABLE is refused by
 // the client before a byte is sent, so it is neither an answer nor a transport failure.
+// ECONNRESET is both a transport class here and an answer in answeredByServer below (board (cp)), and both hold: when
+// EVERY attempt on the port failed in transport, nothing says the port speaks TLS at all, so the port is not measured;
+// when one version is reset beside versions that answered, the reset is that server's refusal of that version.
 // Exported so a consumer that reads these rows can pin that it recognises every class written here.
 export const TRANSPORT_FAILURE_CODES = Object.freeze([
   'ECONNRESET', 'ECONNREFUSED', 'ECONNABORTED', 'EPIPE', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH', 'ENETDOWN',
@@ -337,7 +340,12 @@ export default {
       if (r.supportedVersions.length) infoBits.push(`TLS: ${r.supportedVersions.join(', ')}`);
       if (r.supportsOld) infoBits.push('OLD: yes');
       if (r.hostname && r.hostname !== r.ip) infoBits.push(`SNI: ${r.hostname}`);
-      const probe_info = (infoBits.join(' | ') || 'No TLS supported') + (notProbed ? ` | ${notProbed}` : '');
+      // (cp), architect [95530b] G1: the versions none of whose probes got an answer are named on the row, so the scan's own
+      // reading of the port is not clean over them. Only where the row has no transport class (that class already says
+      // every attempt failed). No error code and no "timed out" in it: Enterprise's input-gap check matches those words in
+      // a row's text (service_set_input_gap.mjs TRANSPORT_FAILURE_FORMS), and the unanswered versions are not a port gap.
+      const unanswered = !r.transportClass && r.versionsUnanswered?.length ? ` | no answer, not measured: ${r.versionsUnanswered.join(', ')}` : '';
+      const probe_info = (infoBits.join(' | ') || 'No TLS supported') + unanswered + (notProbed ? ` | ${notProbed}` : '');
       const bannerObj = { ciphers: r.ciphers, debug: debug ? r.errors : undefined };
       return {
         probe_protocol: 'tcp',

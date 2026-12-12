@@ -306,7 +306,8 @@ function front(targetPort) {
     c.once('data', (first) => {
       const old = first[0] === 0x16 && first[5] === 0x01 && first[9] === 0x03 && first[10] < 0x03;
       const k = old ? oldSeen++ : -1;
-      if (old && (mode === 'swallow' || (mode === 'swallow-first' && k === 0) || (mode === 'swallow-second' && k === 1))) return; // never answered: the probe times out
+      if (old && (mode === 'swallow' || (mode === 'swallow-first' && k === 0) || (mode === 'swallow-second' && k === 1)
+        || (mode === 'swallow-tls10' && first[10] === 0x01))) return; // never answered: the probe times out
       if (mode === 'reset' && old) { c.resetAndDestroy(); return; } // the server refuses with a TCP reset
       const up = net.connect(targetPort, HOST, () => { up.write(first); c.pipe(up).pipe(c); });
       open.add(up); up.on('close', () => open.delete(up));
@@ -315,8 +316,8 @@ function front(targetPort) {
   });
   return { srv, set: (m) => { mode = m; oldSeen = 0; }, close: () => new Promise((r) => { for (const x of open) x.destroy(); srv.close(r); }) };
 }
-async function viaFront(fn) {
-  const f = front(pb);
+async function viaFront(fn, target = pb) {
+  const f = front(target);
   await new Promise((r) => f.srv.listen(0, HOST, r));
   const pf = f.srv.address().port;
   const saved = { ports: process.env.TLS_SCANNER_PORTS, timeout: process.env.TLS_SCANNER_TIMEOUT_MS };
@@ -348,6 +349,8 @@ test('(cp, fourth quadrant, first) a version the server refused with a RESET in 
     const b = await scan(FULL);
     assert.deepEqual([at(a).weakProtocols, at(b).weakProtocols], [['TLSv1', 'TLSv1.1'], []], 'premise: TLS 1.0 and 1.1 accepted, then reset');
     assert.deepEqual(b.row(pf).tlsEvidence.versionsUnanswered, [], 'a reset is an answer');
+    assert.deepEqual([a.row(pf).probe_info, b.row(pf).probe_info], ['TLS: TLSv1, TLSv1.1, TLSv1.2, TLSv1.3 | OLD: yes | SNI: localhost',
+      'TLS: TLSv1.2, TLSv1.3 | SNI: localhost'], 'every version answered: the rows read as before (cp)');
     assert.deepEqual([at(b).tlsVersionsOffered, at(b).tlsVersionsUnanswered], [ALL, undefined]);
     const r = await delta(a, b);
     assert.deepEqual([r.resolved, r.nc], [[titleOf('TLSv1'), titleOf('TLSv1.1')], []], 'report --since: RESOLVED');
@@ -361,7 +364,9 @@ test('(cp) re-stated: a version whose probe got NO answer is NOT COMPARABLE, "tr
     f.set('swallow');
     const b = await scan(FULL);
     assert.deepEqual([at(a).weakProtocols, at(b).weakProtocols], [['TLSv1', 'TLSv1.1'], []], 'premise: TLS 1.0 and 1.1 answered, then not');
-    assert.equal(b.row(pf).probe_info, 'TLS: TLSv1.2, TLSv1.3 | SNI: localhost');
+    // Architect [95530b] G1 on 1b59de0: the row named only the versions accepted, so the scan's own reading of the port
+    // was clean over the two it got no answer for. It names them now (no error code in it: see the 011 comment).
+    assert.equal(b.row(pf).probe_info, 'TLS: TLSv1.2, TLSv1.3 | SNI: localhost | no answer, not measured: TLSv1, TLSv1.1');
     assert.deepEqual(at(b).tlsVersionsOffered, ALL, '"offered" still names every version tried');
     assert.deepEqual([b.row(pf).tlsEvidence.versionsUnanswered, at(b).tlsVersionsUnanswered], [['TLSv1', 'TLSv1.1'], ['TLSv1', 'TLSv1.1']]);
     assert.deepEqual(serviceFlagState(at(b)).checks.weakProtocols, { tried: ['TLSv1.2', 'TLSv1.3'], notTried: 'not-offered',
@@ -393,6 +398,21 @@ test('(cp) a version listed twice and answered once, first or second, was answer
     assert.deepEqual(at(c).weakProtocols, ['TLSv1'], 'premise: the first TLS 1.0 probe answered, the second did not');
     assert.deepEqual([c.row(pf).tlsEvidence.versionsUnanswered, at(c).tlsVersionsUnanswered], [[], undefined], 'the order does not matter');
   });
+});
+
+test('(cp) a port with no handshake, one version refused and one unanswered: the row names the version it got no answer for', async () => {
+  await viaFront(async ({ f, pf }) => {
+    // Before server A (TLS 1.2 and later): TLS 1.0 never answered, TLS 1.1 refused by A with an alert.
+    f.set('swallow-tls10');
+    const s = await scan('TLSv1,TLSv1.1');
+    assert.deepEqual([s.row(pf).tlsEvidence.tls, s.row(pf).tlsEvidence.versionsUnanswered], [false, ['TLSv1']], 'premise');
+    // With SNI set the row has no "No TLS supported" lead (pre-existing: the SNI bit fills infoBits); the bit follows it.
+    assert.equal(s.row(pf).probe_info, 'SNI: localhost | no answer, not measured: TLSv1');
+    f.set('swallow');
+    const n = await scan('TLSv1,TLSv1.1');
+    assert.deepEqual(n.row(pf).tlsEvidence.versionsUnanswered, ['TLSv1', 'TLSv1.1']);
+    assert.equal(n.row(pf).probe_info, 'ETIMEDOUT | SNI: localhost', 'every attempt failed in transport: the transport class leads, as before (no bit added)');
+  }, pa);
 });
 
 test('(cp) a connect that failed for one version (a real ECONNREFUSED): that version alone is not compared', async () => {
