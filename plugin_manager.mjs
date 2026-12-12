@@ -420,6 +420,11 @@ function updateContextFromResult(mod, result, ctx, source) {
           if (Number.isInteger(Number(p)) && Number(p) > 0) probed.add(Number(p));
         }
         ctx.tcpProbed = probed;
+        // (ca), 1.6.0: which of them REFUSED the connection (003's `tcpClosed`: a reset came back, from the host or a
+        // firewall in front of it). With tcpProbed, a late plugin with no open port can tell a host whose every probed port
+        // refused (measured) from one where some probe got no answer (003's `filtered`: not measured). Set here only, from
+        // 003's three lists; absence is a state, an empty Set is "none refused". 003 runs once: its own list, not a union.
+        ctx.tcpClosed = new Set(result.tcpClosed.map(Number).filter((p) => Number.isInteger(p) && p > 0));
       }
     }
 
