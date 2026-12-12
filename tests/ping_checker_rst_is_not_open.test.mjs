@@ -16,7 +16,8 @@ import PluginManager from "../plugin_manager.mjs";
 const SILENT = "192.0.2.1";
 const FAST = { timeoutMs: 300, fallback: true, fallbackTimeout: 300 };
 
-/** Every new socket answers per port: 'rst' -> ECONNREFUSED, 'open' -> connect, anything else -> ETIMEDOUT. */
+/** Every new socket answers per port: 'rst' -> ECONNREFUSED, 'open' -> connect; any other port is SILENT, as a real one is:
+ *  its socket emits `timeout` (the socket.setTimeout path), not an error (second reader, v539). */
 function stubSockets(byPort) {
   const original = net.Socket.prototype.connect;
   const asked = [];
@@ -25,8 +26,9 @@ function stubSockets(byPort) {
     process.nextTick(() => {
       const how = byPort[Number(port)];
       if (how === "open") { this.emit("connect"); return; }
-      const err = new Error(how === "rst" ? "connect ECONNREFUSED" : "connect ETIMEDOUT");
-      err.code = how === "rst" ? "ECONNREFUSED" : "ETIMEDOUT";
+      if (how !== "rst") { this.emit("timeout"); return; }
+      const err = new Error("connect ECONNREFUSED");
+      err.code = "ECONNREFUSED";
       this.emit("error", err);
     });
     return this;
@@ -76,6 +78,15 @@ test("N298 (plugin) 80 silent, 443 resets: the host is up and tcpOpen stays EMPT
   assert.equal(context.tcpOpen.size, 0);
 });
 
+test("N298 (plugin) both ports silent: the host does not read up, and tcpOpen stays EMPTY", async () => {
+  const { res, context, asked } = await runPing({});
+  assert.deepEqual(asked, [80, 443]);
+  assert.equal(res.up, false, "a silent port is no answer");
+  assert.equal(res.probeMethod, "none");
+  assert.equal(context.tcpOpen.size, 0);
+  assert.equal(res.data.filter((d) => d.probe_protocol === "tcp-ack" && /timeout/.test(d.probe_info)).length, 2);
+});
+
 // ---- through the plugin manager: what a later plugin sees, in four quadrants (ping reset|connect x scanner closed|open) ----
 
 /** The real ping_checker (short timeouts), a fake port scanner (003) reading 80 `scan80`, a plugin gated on tcp_open 80,
@@ -98,6 +109,8 @@ async function orchestrate(pingPort80, scan80) {
         run: async (_h, _p, o) => { seen = [...(o?.context?.tcpOpen ?? [])]; return { up: true, data: [] }; } },
     ];
     const { manifest } = await mgr._runOrchestrated(SILENT, mgr.plugins);
+    // The fallback ran and stopped at 80 in every quadrant: without this a run with no fallback at all passes three of them.
+    assert.deepEqual(stub.asked, [80], "ping's TCP fallback asked port 80, and only 80");
     return { gated: manifest.find((m) => m.id === "901")?.status, open: seen };
   } finally { stub.restore(); }
 }
