@@ -129,6 +129,13 @@ function dlog(...a) { if (DEBUG) console.log('[mcp-scanner]', ...a); }
  * Returns { ok, status, headers, body, error } where ok=false means the
  * connection failed entirely.
  */
+// The most of one answer 070 reads (a memory guard against a server that streams forever). Through 1.5.0 an answer over it
+// was DISCARDED whole (board (bw)): the call was destroyed, the response then errored ("aborted"), and the call settled
+// with no body, so an unauthenticated tools/list over 32 KB read as zero tools and its Critical finding was never raised.
+// From 1.6.0 the call settles with the part read and `truncated: true`, and each reader says what it could read of it.
+const MAX_BODY_BYTES = 32 * 1024;
+const MAX_BODY_KB = MAX_BODY_BYTES / 1024;
+
 function httpRequest({ host, port, path, method, body, headers, timeoutMs, isHttps, allowInsecure }) {
   return new Promise((resolve) => {
     const mod = isHttps ? https : http;
@@ -159,20 +166,20 @@ function httpRequest({ host, port, path, method, body, headers, timeoutMs, isHtt
       progress();
       let buf = '';
       let cancelled = false;
-      // Cap response body to avoid OOM on a hostile server that streams forever
-      const MAX_BODY = 32 * 1024;
+      // Cap the body (MAX_BODY_BYTES): settle with the part read BEFORE destroying, so the "aborted" error that follows
+      // the destroy is a no-op and the part read is kept (board (bw)).
       res.on('data', (chunk) => {
         progress();
         if (cancelled) return;
         buf += chunk.toString('utf8');
-        if (buf.length > MAX_BODY) {
+        if (buf.length > MAX_BODY_BYTES) {
           cancelled = true;
-          buf = buf.slice(0, MAX_BODY);
+          finish({ ok: true, status: res.statusCode, headers: res.headers, body: buf.slice(0, MAX_BODY_BYTES), truncated: true, error: null });
           req.destroy();
         }
       });
       res.on('end', () => {
-        finish({ ok: true, status: res.statusCode, headers: res.headers, body: buf, error: null });
+        finish({ ok: true, status: res.statusCode, headers: res.headers, body: buf, truncated: false, error: null });
       });
       res.on('error', (err) => finish({ ok: false, status: 0, headers: {}, body: '', error: err.message }));
     });
@@ -233,6 +240,66 @@ function extractToolNames(parsed) {
 }
 
 /**
+ * The tool names in the FIRST PART of a `tools/list` answer cut at the read limit (board (bw)), where JSON.parse cannot
+ * read the whole. Walks the JSON text and returns the `name` of each COMPLETE element of the array at `result.tools`
+ * (a top-level object's `result` key, then that object's `tools` key), in order, at most 50 as extractToolNames caps a
+ * whole answer. An element cut by the limit is not read; a `name` nested deeper (a schema property, a const) is not a
+ * tool's. A top-level `jsonrpc` read as anything but "2.0" reads nothing. One absent from the part read does not: key
+ * order is the server's, and the server was confirmed by its `initialize` answer before tools/list was asked.
+ */
+function toolNamesFromPrefix(text) {
+  const names = [];
+  if (typeof text !== 'string') return names;
+  const stack = []; // { t: 'o' | 'a', key: string|null, expectKey: boolean }
+  let elemStart = -1;
+  const inTools = () => stack.length === 3 && stack[0].t === 'o' && stack[0].key === 'result'
+    && stack[1].t === 'o' && stack[1].key === 'tools' && stack[2].t === 'a';
+  const n = text.length;
+  let i = 0;
+  while (i < n) {
+    const c = text[i];
+    if (c === ' ' || c === '\n' || c === '\r' || c === '\t') { i++; continue; }
+    if (stack.length === 0 && c !== '{') return names; // not one JSON object (an HTML page, a batch, a bare value)
+    const top = stack[stack.length - 1];
+    if (c === '{' || c === '[') {
+      if (c === '{' && inTools()) elemStart = i;
+      stack.push({ t: c === '{' ? 'o' : 'a', key: null, expectKey: c === '{' });
+      i++; continue;
+    }
+    if (c === '}' || c === ']') {
+      stack.pop();
+      if (stack.length === 0) return names; // the whole answer was read; extractToolNames reads that one
+      if (c === '}' && elemStart >= 0 && inTools()) {
+        try {
+          const el = JSON.parse(text.slice(elemStart, i + 1));
+          if (typeof el?.name === 'string') names.push(el.name);
+        } catch { /* not readable as an object: no name */ }
+        elemStart = -1;
+        if (names.length >= 50) return names;
+      }
+      i++; continue;
+    }
+    if (c === ',') { if (top?.t === 'o') top.expectKey = true; i++; continue; }
+    if (c === ':') { i++; continue; }
+    if (c === '"') {
+      let j = i + 1; let s = '';
+      while (j < n && text[j] !== '"') {
+        if (text[j] === '\\') { if (j + 1 >= n) return names; s += text[j] + text[j + 1]; j += 2; } else { s += text[j]; j++; }
+      }
+      if (j >= n) return names; // a string cut by the limit
+      let str;
+      try { str = JSON.parse(`"${s}"`); } catch { return names; }
+      if (top?.t === 'o' && top.expectKey) { top.key = str; top.expectKey = false; }
+      else if (stack.length === 1 && top.key === 'jsonrpc' && str !== '2.0') return [];
+      i = j + 1; continue;
+    }
+    // a number, true, false or null: skip to the next delimiter
+    while (i < n && !',}] \n\r\t'.includes(text[i])) i++;
+  }
+  return names;
+}
+
+/**
  * Compare two YYYY-MM-DD MCP protocol date strings. Returns true if `version`
  * is older (lexically less than) `current`.
  */
@@ -263,6 +330,11 @@ function isLoopback(host) {
  * Probe one (host, port, isHttps) combination for MCP. Returns a detection
  * record or null if not MCP.
  */
+// Detections whose tools/list answer was over the read limit with no complete tool entry in the part read: the per-port
+// row says the list was not read, so its `tools: 0` is not read as an empty list (board (bw)). A WeakSet, so the
+// detection record's shape does not change.
+const TOOLS_LIST_NOT_READ = new WeakSet();
+
 async function probePort({ host, port, isHttps, timeoutMs, allowInsecure, sseCheckMaxMs = MCP_SSE_CHECK_MAX_MS }) {
   const evidence = [];
   const scheme = isHttps ? 'https' : 'http';
@@ -306,6 +378,11 @@ async function probePort({ host, port, isHttps, timeoutMs, allowInsecure, sseChe
     }
 
     // 200 with parseable JSON-RPC `initialize` response → MCP confirmed
+    if (initResp.status === 200 && initResp.truncated) {
+      // A part of an initialize answer cannot confirm an MCP server (board (bw)); the evidence says why, not "connection failed".
+      evidence.push({ path, status: 200, info: `HTTP 200 answer over the ${MAX_BODY_KB} KB read limit: not read as MCP` });
+      continue;
+    }
     if (initResp.status === 200) {
       const parsed = tryParseJsonRpc(initResp.body);
       const mcpInfo = detectMcpInitialize(parsed);
@@ -332,14 +409,21 @@ async function probePort({ host, port, isHttps, timeoutMs, allowInsecure, sseChe
           host, port, path, method: 'POST', body: TOOLS_LIST_BODY,
           timeoutMs, isHttps, allowInsecure,
         });
-        const toolsParsed = tryParseJsonRpc(toolsResp.body);
-        const toolNames = extractToolNames(toolsParsed);
-
-        if (toolNames.length > 0) {
-          evidence.push({ path, status: toolsResp.status, info: `tools/list returned ${toolNames.length} tool(s)`, tools: toolNames });
+        // An answer over the read limit is read from its first part (board (bw)): it was discarded whole, and read as no tools.
+        let toolNames;
+        let toolsInfo = null;
+        if (toolsResp.truncated) {
+          toolNames = toolNamesFromPrefix(toolsResp.body);
+          toolsInfo = toolNames.length > 0
+            ? `tools/list answer is over the ${MAX_BODY_KB} KB read limit: at least ${toolNames.length} tool(s), named from the part read`
+            : `tools/list answer is over the ${MAX_BODY_KB} KB read limit and no complete tool entry fits in it: tool list not read`;
+        } else {
+          toolNames = extractToolNames(tryParseJsonRpc(toolsResp.body));
+          if (toolNames.length > 0) toolsInfo = `tools/list returned ${toolNames.length} tool(s)`;
         }
+        if (toolsInfo) evidence.push({ path, status: toolsResp.status, info: toolsInfo, tools: toolNames });
 
-        return {
+        const detected = {
           mcp: true,
           path,
           scheme,
@@ -352,6 +436,8 @@ async function probePort({ host, port, isHttps, timeoutMs, allowInsecure, sseChe
           ssePresent,
           evidence,
         };
+        if (toolsResp.truncated && toolNames.length === 0) TOOLS_LIST_NOT_READ.add(detected);
+        return detected;
       }
       evidence.push({ path, status: 200, info: 'HTTP 200 but no MCP-shaped response' });
     } else {
@@ -497,7 +583,9 @@ export default {
       data.push({
         probe_protocol: 'tcp',
         probe_port: port,
-        probe_info: detection ? `MCP server detected via ${detection.scheme} ${detection.path}` : 'no MCP response',
+        probe_info: !detection ? 'no MCP response'
+          : `MCP server detected via ${detection.scheme} ${detection.path}`
+            + (TOOLS_LIST_NOT_READ.has(detection) ? `; tools/list not read (answer over the ${MAX_BODY_KB} KB read limit)` : ''),
         response_banner: detection ? JSON.stringify({
           protocolVersion: detection.protocolVersion,
           authRequired: detection.authRequired,
@@ -570,6 +658,8 @@ export const _internals = {
   tryParseJsonRpc,
   detectMcpInitialize,
   extractToolNames,
+  toolNamesFromPrefix,
+  MAX_BODY_BYTES,
   isProtocolOlderThan,
   isLoopback,
   buildFindings,
