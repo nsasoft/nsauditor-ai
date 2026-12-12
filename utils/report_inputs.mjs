@@ -26,6 +26,8 @@ import {
 import { CE_RETENTION_MS } from './scan_history.mjs';
 import { canonicalHost } from './cloud_providers.mjs';
 import { isUdpTransport, TRANSPORT_OF_LABEL, isScopeStatement, portBasisOf } from './scan_delta.mjs';
+import { conclusionFindings, rowOf, FLAGS_REPORTED_BY_PRODUCER, agentRestatement, serviceFlagState, hostFlagState }
+  from './service_flags.mjs';
 
 const refuse = (reason, message) => ({ ok: false, reason, message });
 
@@ -293,6 +295,9 @@ export function shapeFinding(host, f, plugin = null, pluginName = null) {
     detail: explicitDetail ?? (issueTexts.length ? issueTexts.join(' · ') : null),
     remediation: f?.remediation ?? f?.details?.remediation ?? null,
     cves, kev, epss, id,
+    // (s1b) The service-flag table row and comparison identity, set only on a row shaped from a flag (shapeFlagRows) and
+    // null on every other: the delta reads them on every row, so every path emits them (delta_boundary_contract).
+    serviceFlag: null, flagCid: null,
   };
 }
 
@@ -375,6 +380,8 @@ function shapeQueueEntry(host, q) {
     scopeBasis: typeof q?.evidence?.raw?.scopeBasis === 'string' ? q.evidence.raw.scopeBasis : null,
     scopeTitles: Array.isArray(q?.evidence?.raw?.scopeTitles) ? q.evidence.raw.scopeTitles.filter((t) => typeof t === 'string') : [],
     id: q?.id ?? null,
+    // (s1b) Never a flag row: an agent entry restating a flag the rows carry is set aside in shapeHostFindings.
+    serviceFlag: null, flagCid: null,
   };
 }
 
@@ -485,7 +492,10 @@ const flatText = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
 // `loader-shaped-v2` (CE 0.2.55): scope statements left the count. A v1 line and a v2 line are
 // refused like any basis change — the number moved under the same key again, by the number of
 // scope statements the run carried.
-export const FINDINGS_COUNT_BASIS = 'loader-shaped-v2';
+// `loader-shaped-v3` (CE 1.6.0, board (s1b)): the service-flag table's findings joined the count (an MCP Critical, a
+// dangerous method, an anonymous FTP login...), and at Pro and Enterprise an agent entry restating one of them left it.
+// A v2 line and a v3 line are refused, never differenced.
+export const FINDINGS_COUNT_BASIS = 'loader-shaped-v3';
 
 // ⚠️ THE COUNT AND ITS BASIS COME FROM ONE CALL, DELIBERATELY. They were two statements, and a
 // mutant that reverted the COUNT to the old per-producer sum kept the BASIS stamp — so the
@@ -599,11 +609,80 @@ export function shapeHostFindings(host, raw, queue = []) {
       }
     }
   }
+  // (s1b): the flags the concluder graded on this host's service records, shaped at the table's grade.
+  const flagRows = shapeFlagRows(host, raw, out);
+  out.push(...flagRows);
   for (const q of (Array.isArray(queue) ? queue : [])) {
     const e = shapeQueueEntry(host, q);
+    // ONE FINDING, ONE ROW (s1b): an analysis agent's entry restating a flag the rows already carry on this port is set
+    // aside, and its remediation rides the flag's row. An entry whose flag graded nothing here stays (the agent's own
+    // reading, e.g. a community the table does not list), as does every entry restating nothing.
+    const said = agentRestatement(q);
+    const same = said ? flagRows.filter((r) => r.serviceFlag === said.key && sameServicePort(r, e)
+      && (said.item == null || r.flagItem == null || r.flagItem === said.item)) : [];
+    if (same.length > 0) {
+      for (const r of same) r.remediation ??= e.remediation;
+      continue;
+    }
     push(e, e.id);
   }
   return out;
+}
+
+const transportOfLabel = (label) => (typeof label === 'string' ? (isUdpTransport(label) ? 'udp' : 'tcp') : 'tcp');
+const sameServicePort = (r, e) => Number(r.port) > 0 && Number(r.port) === Number(e.port)
+  && transportOfLabel(r.protocol) === transportOfLabel(e.protocol);
+
+/**
+ * (s1b) THE FLAG ROWS — one per finding the service-flag table grades on this host's concluded records
+ * (conclusionFindings: the grade `--fail-on`, SARIF, the Markdown report and the history line already read), as the
+ * executive report, `report --since` and the history count read them. A row whose producer writes the same findings
+ * where this loader already reads them (FLAGS_REPORTED_BY_PRODUCER) is not shaped twice — unless, on this host, that
+ * producer's counted rows are fewer than the findings the flag grades: the premise failed, and the flag rows are shaped
+ * (noise, never silence). The producer is the table row's plugin, the transport the record's own: the delta's port and
+ * UDP rules then judge a flag row as they judge any row on that port. `serviceFlag` and `flagCid` are the table row and
+ * its comparison identity, which the delta reads to decide comparability from the other run's saved checks.
+ * Stated limit: an expired certificate is graded at load time, so a certificate that expired between the scan and the
+ * report reads expired on the page while that run's SARIF, written at scan time, did not list it.
+ */
+function shapeFlagRows(host, raw, producerRows) {
+  const conclusion = raw?.conclusion;
+  if (!conclusion || typeof conclusion !== 'object') return [];
+  const names = new Map((Array.isArray(raw?.results) ? raw.results : []).map((e) => [envId(e), e?.name ?? null]));
+  const graded = conclusionFindings(conclusion, host);
+  const out = [];
+  for (const key of [...new Set(graded.map((f) => f.key))]) {
+    const ofKey = graded.filter((f) => f.key === key);
+    const plugin = rowOf(key)?.producer?.id ?? null;
+    if (key in FLAGS_REPORTED_BY_PRODUCER) {
+      const reached = producerRows.filter((r) => r.plugin === plugin && !isNotCounted(r)).length;
+      if (reached >= ofKey.length) continue;
+    }
+    for (const f of ofKey) {
+      const row = shapeFinding(host, { severity: f.severity, title: f.title, detail: f.evidence ?? null, port: f.port ?? null },
+        plugin, names.get(plugin) ?? null);
+      row.protocol = typeof f.protocol === 'string' ? f.protocol : null;
+      row.serviceFlag = key;
+      row.flagCid = f.cid ?? null;
+      row.flagItem = f.item ?? null;
+      out.push(row);
+    }
+  }
+  return out;
+}
+
+/**
+ * (s1b) What this run's saved records say each service check measured — the oracle the delta reads to decide whether a
+ * flag row's absence on one side is a fix, and its presence on the other new. Null when the raw carries no concluded
+ * service set: no oracle, never "nothing flagged".
+ */
+export function serviceFlagStatesOf(raw) {
+  const r = raw?.conclusion?.result;
+  if (!r || !Array.isArray(r.services)) return null;
+  return {
+    services: r.services.map((s) => ({ port: Number(s?.port), transport: transportOfLabel(s?.protocol), ...serviceFlagState(s) })),
+    ...hostFlagState(raw.conclusion),
+  };
 }
 
 // What the PORT SCANNER recorded on this host (EE 1.1.0 build 12) — the delta's port-state oracle. Present only when
@@ -686,6 +765,7 @@ function shapeHost(host, dir, raw) {
     portScan: portScanOf(raw),
     udpServices: udpServicesOf(raw),
     services: servicesOf(raw),
+    flagStates: serviceFlagStatesOf(raw),
     eeStage: eeStageOf(raw),
   };
 }
@@ -704,7 +784,7 @@ function buildModel(rec, hosts, counts) {
     // which utils/host_iterator.mjs de-duplicates). A name-keyed Map is last-write-wins and
     // silently drops every same-named host's own plugin table but the final one's.
     plugins.byHost.push({ host: h.host, dir: h.dir, status: h.pluginStatus,
-      pluginStatusRecorded: h.pluginStatusRecorded, portScan: h.portScan, udpServices: h.udpServices, services: h.services, eeStage: h.eeStage });
+      pluginStatusRecorded: h.pluginStatusRecorded, portScan: h.portScan, udpServices: h.udpServices, services: h.services, flagStates: h.flagStates, eeStage: h.eeStage });
     for (const ps of h.pluginStatus) {
       if (ps?.status === 'ran') plugins.ran += 1;
       else if (ps?.status === 'skipped') plugins.skipped += 1;

@@ -14,7 +14,7 @@
 // there): at the Pro and Enterprise tiers the analysis agents turn anonymous FTP, an SNMP default community, weak TLS / SSH
 // and the certificate flags into queue findings, which that channel DOES read; what it does not see at any tier is a
 // dangerous method, a zone transfer, an SMB null session or an MCP flag — and at the Community tier, no flag at all. That
-// is (s1b), boarded.
+// was (s1b), fixed in Community 1.6.0 (tests/service_flag_report_reach.test.mjs): the last leg below is re-stated.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -59,10 +59,17 @@ test('(s1) B: a dangerous method APPEARING between two 1.3.0 scans is REPORTED b
   assert.deepEqual(d.changedFlags.map((c) => [c.port, c.appeared]), [[80, ['dangerousMethods:PUT']]]);
 });
 
-test('PINNED, NOT ENDORSED ((s1b)): the history / report --since COUNT still does not read a service record\'s flags', async () => {
+// RE-STATED (Community 1.6.0, board (s1b) fixed; this leg was "PINNED, NOT ENDORSED ((s1b)): the history / report --since
+// COUNT still does not read a service record's flags"). The count channel now reads the table: the flag rows come from the
+// CONCLUDED records (report_inputs.mjs shapeFlagRows), not from the producers' results, so a raw without its conclusion
+// still counts alike — the first assertion, kept — and the raw the scan writes, conclusion included, counts the method.
+test('(s1b) RE-STATED: the history / report --since COUNT reads a service record\'s flags, from the concluded records', async () => {
   const quiet = [ssh, http006({ methodsTested: true, allowedMethods: ['GET'], dangerousMethods: [] })];
   const loud = [ssh, http006({ methodsTested: true, allowedMethods: ['GET', 'PUT'], dangerousMethods: ['PUT'] })];
   const raw = (results) => ({ results: results.map((r) => ({ id: r.id, name: r.name, result: r.result })) });
   assert.equal(countHostFindings('h', raw(loud)), countHostFindings('h', raw(quiet)),
-    'when (s1b) makes the count channel read the table, re-state this leg — never delete it');
+    'the results alone carry no flag: the count reads the concluded records');
+  const concluded = async (results) => ({ ...raw(results), conclusion: await concluder.run(results).then((c) => ({ result: c })) });
+  assert.equal(countHostFindings('h', await concluded(loud)), countHostFindings('h', await concluded(quiet)) + 1,
+    'the dangerous method is one counted finding');
 });

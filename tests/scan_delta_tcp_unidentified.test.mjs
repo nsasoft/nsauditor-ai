@@ -49,7 +49,10 @@ const ncOf = (d, title = CVE) => d.notComparable.find((f) => f.title === title);
 // ── THE VOCABULARY ────────────────────────────────────────────────────────────────────────────────────────────────────
 test('no new token: the TCP rule reuses port-not-measured, and the declared reason set is unchanged in size', () => {
   assert.equal(PORT_NOT_MEASURED_REASON, 'port-not-measured');
-  assert.equal(NOT_COMPARABLE_REASONS.length, 11, 'append-only under schema 1 — this rule adds nothing to it');
+  // 13 since Community 1.6.0, which APPENDED the two service-flag reasons (board (s1b), tests/service_flag_report_reach.test.mjs);
+  // this rule still adds nothing.
+  assert.equal(NOT_COMPARABLE_REASONS.length, 13, 'append-only under schema 1 — this rule adds nothing to it');
+  assert.deepEqual(NOT_COMPARABLE_REASONS.slice(-2), ['service-checks-not-recorded', 'service-check-not-measured']);
 });
 
 // ── FOURTH QUADRANT FIRST: nothing below may move ─────────────────────────────────────────────────────────────────────

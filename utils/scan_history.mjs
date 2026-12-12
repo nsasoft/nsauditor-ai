@@ -4,7 +4,8 @@
 
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { serviceFlagState, hostFlagState, rowsOwning, SERVICE_FLAGS, NOT_COMPARED_REASONS, FLAGS_BASIS, FLAGS_BASIS_READ_PER_CHECK,
+import { serviceFlagState, hostFlagState, SERVICE_FLAGS, FLAGS_BASIS, FLAGS_BASIS_READ_PER_CHECK,
+  measuredFor, notComparedText,
   perCheckCid } from './service_flags.mjs';
 
 export const HISTORY_FILE = 'scan_history.jsonl';
@@ -39,28 +40,11 @@ export function historyHostEntry(conclusion) {
 }
 
 // ── (s1) B: compare two lines' service checks as SETS, deciding from the lines alone ──────────────────────────────
-const reasonText = (code, item) => (NOT_COMPARED_REASONS[code] ?? NOT_COMPARED_REASONS['not-recorded'])(item);
+const reasonText = notComparedText;
 const isMeasured = (st) => st === true || (st != null && typeof st === 'object' && Array.isArray(st.tried) && st.tried.length > 0);
-const itemOf = (cid) => cid.slice(cid.indexOf(':') + 1);
 
-// Was this cid measured on that side? True through ANY row that can produce it (011 or 040 for an expired certificate);
-// otherwise the first owning row's reason.
-function measuredFor(checks, cid) {
-  let reason = null;
-  for (const row of rowsOwning(cid)) {
-    const st = checks?.[row.key];
-    if (st === true) return { ok: true, row };
-    if (st != null && typeof st === 'object' && Array.isArray(st.tried)) {
-      // `tried` names checks; an item that also names its object (dnsSecurity, basis v2) is looked up by its check.
-      if (st.tried.includes(row.triedKey ? row.triedKey(itemOf(cid)) : itemOf(cid))) return { ok: true, row };
-      // A state can name why its untried items were not tried (060: the check's DNS lookup failed); the default stays.
-      reason ??= reasonText(st.notTried ?? 'not-tried', itemOf(cid));
-      continue;
-    }
-    reason ??= reasonText(st === undefined ? 'producer-not-run' : st);
-  }
-  return { ok: false, reason: reason ?? reasonText('producer-not-run') };
-}
+// measuredFor — was this cid measured on that side — lives in service_flags.mjs (board (s1b)): the report rows'
+// comparison (scan_delta.mjs) decides with the same function, so the two comparisons cannot disagree.
 
 function compareChecks(prevFlags, prevChecks, currFlags, currChecks) {
   const out = { appeared: [], cleared: [], firstObserved: [], notCompared: [], firstTestedNothingFound: [] };

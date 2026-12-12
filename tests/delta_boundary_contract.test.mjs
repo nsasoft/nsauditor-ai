@@ -74,7 +74,30 @@ async function emittedFieldsFromQueue() {
 // The declaration is PER PATH, because a field the plugin container emits may be structurally
 // absent from the queue container and vice versa. A single flat declaration would excuse a field
 // on BOTH paths as soon as either one lost it — a carve-out that widens itself.
-for (const [pathName, emittedFor] of [['plugin', emittedFields], ['queue', emittedFieldsFromQueue]]) {
+// (s1b, Community 1.6.0) A THIRD CONTAINER: a flag the concluder records on a service row, shaped from the service-flag
+// table (report_inputs.mjs shapeFlagRows). Driven through the real loader like the other two.
+async function emittedFieldsFromFlag() {
+  const outRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nsa-bcf-'));
+  const runId = newRunId();
+  await writeRunStart(outRoot, { runId, startedAt: '2026-12-12T10:00:00.000Z', hostsRequested: ['10.0.0.7'],
+    pluginsRequested: ['070'], tier: 'community', ceVersion: '1.6.0' });
+  fs.mkdirSync(path.join(outRoot, 'd1'), { recursive: true });
+  fs.writeFileSync(path.join(outRoot, 'd1', 'scan_conclusion_raw.json'), JSON.stringify({
+    runId, pluginStatus: [{ id: '070', name: 'MCP Scanner', status: 'ran', reason: null }],
+    results: [{ id: '070', name: 'MCP Scanner', result: { up: true } }],
+    conclusion: { result: { services: [{ port: 8765, protocol: 'tcp', service: 'mcp', status: 'open', source: 'mcp',
+      mcpAnonymousToolList: ['tool_0'] }], evidence: [] } },
+  }), 'utf8');
+  await appendHostWritten(outRoot, runId, { host: '10.0.0.7', dir: 'd1' });
+  await finalizeRunRecord(outRoot, runId, { finishedAt: '2026-12-12T11:00:00.000Z' });
+  const loaded = await loadRun(outRoot, { runId, allowPartial: false }, { tier: 'community' });
+  assert.equal(loaded.ok, true, loaded.message);
+  assert.equal(loaded.model.findings.length, 1, 'the flag must reach the model at all');
+  assert.equal(loaded.model.findings[0].serviceFlag, 'mcpAnonymousToolList', 'positive control: a flag row');
+  return new Set(Object.keys(loaded.model.findings[0]));
+}
+
+for (const [pathName, emittedFor] of [['plugin', emittedFields], ['queue', emittedFieldsFromQueue], ['flag', emittedFieldsFromFlag]]) {
   test(`every field the delta CONSUMES is one the real loader EMITS on the ${pathName} path — or is declared absent FOR THAT PATH, with its disclosure`, async () => {
     const emitted = await emittedFor();
     const missing = CONSUMED_FINDING_FIELDS.filter((f) => !emitted.has(f));
@@ -97,7 +120,7 @@ for (const [pathName, emittedFor] of [['plugin', emittedFields], ['queue', emitt
 // path it is declared absent for would keep its carve-out for ever, which is the stale-pin shape
 // this repo keeps paying for. Equality, not subset, in both directions.
 test('a declaration whose field IS emitted on that path is STALE and fails', async () => {
-  const byPath = { plugin: await emittedFields(), queue: await emittedFieldsFromQueue() };
+  const byPath = { plugin: await emittedFields(), queue: await emittedFieldsFromQueue(), flag: await emittedFieldsFromFlag() };
   for (const [field, decl] of Object.entries(DECLARED_ABSENT_FINDING_FIELDS)) {
     for (const p of decl.paths ?? []) {
       assert.equal(byPath[p]?.has(field), false,

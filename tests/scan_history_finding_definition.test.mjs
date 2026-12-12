@@ -93,8 +93,13 @@ test('one gap, one statement, one both-flags row and one finding count ONE', () 
 });
 
 test('the basis MOVED with the definition, and a v1 line is refused against a v2 line', () => {
-  assert.equal(FINDINGS_COUNT_BASIS, 'loader-shaped-v2',
-    'scope statements left the count under the same key — a line counted before that is a different basis');
+  // v2 (CE 0.2.55): scope statements left the count. v3 (CE 1.6.0, board (s1b)): the service-flag table's findings joined it,
+  // and an agent entry restating one left it. Each move is the same key carrying a different number; each is refused.
+  assert.equal(FINDINGS_COUNT_BASIS, 'loader-shaped-v3',
+    'scope statements left the count, then the service flags joined it, under the same key — each is a different basis');
+  const v2 = computeDiff({ host: 'h', findingsCount: 195, findingsCountBasis: FINDINGS_COUNT_BASIS, services: [] },
+                         { host: 'h', findingsCount: 193, findingsCountBasis: 'loader-shaped-v2', services: [] });
+  assert.deepEqual([v2.findingsNotComparable, v2.newFindings, v2.findingsNotComparableReason], [true, null, 'basis-changed']);
   const d = computeDiff({ host: 'h', findingsCount: 193, findingsCountBasis: FINDINGS_COUNT_BASIS, services: [] },
                         { host: 'h', findingsCount: 205, findingsCountBasis: 'loader-shaped-v1', services: [] });
   assert.equal(d.findingsNotComparable, true);

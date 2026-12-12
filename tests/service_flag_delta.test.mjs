@@ -8,7 +8,7 @@
 // item new is APPEARED only if its row was measured on the baseline, else FIRST OBSERVED; a row measured on the baseline
 // and not now is NOT COMPARED (a change); a row first measured now with nothing is "first tested, nothing found" (stated,
 // not a change); a baseline written before 1.3.0 is stated, never read as no flags; a second identical scan is quiet.
-// report --since is (s1b), boarded.
+// report --since reads the same rule since Community 1.6.0 ((s1b), tests/service_flag_report_reach.test.mjs).
 //
 // FOURTH QUADRANT FIRST: two identical scans compare quiet — the one-time upgrade alert stays one-time.
 

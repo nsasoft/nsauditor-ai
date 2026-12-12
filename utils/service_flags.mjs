@@ -429,3 +429,71 @@ export function hostFlagState(conclusion, opts) {
   }
   return { hostFlags: [...flags].sort(), hostChecks: checks };
 }
+
+// ── (s1b) THE ROWS A REPORT READS ─────────────────────────────────────────────────────────────────────────────────
+// The executive report, `report --since` and the history count read the loader's shaped rows (report_inputs.mjs
+// shapeHostFindings), and until Community 1.6.0 those rows held no flag: the MCP Critical `mcpAnonymousToolList` read
+// CRITICAL 0 in the executive report over a host `--fail-on critical` failed (Enterprise Z/v541/bw-since). Every row of
+// this table is now SHAPED there at the grade every other reader prints, except the rows below, whose producer writes the
+// same findings into a container the loader already reads. A declared row is shaped after all on a host where its
+// producer's rows are fewer than the findings the flag grades (the premise checked per host: noise, never silence).
+export const FLAGS_REPORTED_BY_PRODUCER = Object.freeze({
+  certAudit: '040 writes each issue to result.portResults[].issues[], which the loader reads; its adapter copies the same issues to the record\'s certAudit.issues',
+  tribeHealth: '050 writes each finding to result.findings, a dict of categories the loader reads; its adapter copies the same findings to the record\'s tribeHealth.findings',
+  dnsSecurity: '060 writes each finding to result.findings, a dict of categories the loader reads; its adapter filters that same dict into the record\'s dnsSecurity',
+});
+
+/**
+ * The queue entries an analysis agent writes FROM a flag this table grades: `${evidence.source}|${key of evidence.raw}` →
+ * the table's row. Pro and Enterprise run the agents (auth_agent, config_agent, crypto_agent), each over the concluder's service records,
+ * at its own grade and its own unit (one weak-cipher entry per port, where the table grades one per cipher); a default
+ * SNMP community is restated by two agents. The rows
+ * carry the table's finding; the agent's entry for the same flag on the same port is set aside so one finding is one row
+ * at one grade, the grade `--fail-on` and SARIF read. Its remediation rides the flag's row. DECLARED HERE, DERIVED THERE:
+ * Enterprise's tests/agent_flag_restatements.test.mjs drives every agent over records carrying every flag and holds this
+ * table in two-way equality with the entries the agents write.
+ */
+export const AGENT_FLAG_RESTATEMENTS = Object.freeze({
+  'auth_agent|anonymousLogin': 'anonymousLogin',
+  'auth_agent|community': 'community',
+  'config_agent|community': 'community',
+  'crypto_agent|weakProtocol': 'weakProtocols',
+  'crypto_agent|weakCiphers': 'weakCiphers',
+  'crypto_agent|weakAlgorithms': 'weakAlgorithms',
+  'crypto_agent|certExpiry': 'certExpiry',
+  'crypto_agent|selfSigned': 'certSelfSigned',
+});
+/** The table row an agent's queue entry restates, with the item when the entry names one (a protocol, a community), or null. */
+export function agentRestatement(q) {
+  const source = q?.evidence?.source;
+  const raw = q?.evidence?.raw;
+  if (typeof source !== 'string' || !raw || typeof raw !== 'object') return null;
+  for (const [k, v] of Object.entries(raw)) {
+    const key = AGENT_FLAG_RESTATEMENTS[`${source}|${k}`];
+    if (key) return { key, item: typeof v === 'string' ? v : null };
+  }
+  return null;
+}
+
+// ── ONE COMPARABILITY RULE for both comparisons: the history line's (scan_history.mjs computeDiff) and the report rows'
+// (scan_delta.mjs). Moved here from scan_history.mjs so the two cannot decide differently.
+export const notComparedText = (code, item) => (NOT_COMPARED_REASONS[code] ?? NOT_COMPARED_REASONS['not-recorded'])(item);
+const itemOfCid = (cid) => cid.slice(cid.indexOf(':') + 1);
+/** Was this cid measured on that side? True through ANY row that can produce it (011 or 040 for an expired certificate);
+ *  otherwise the first owning row's reason, as a sentence. */
+export function measuredFor(checks, cid) {
+  let reason = null;
+  for (const row of rowsOwning(cid)) {
+    const st = checks?.[row.key];
+    if (st === true) return { ok: true, row };
+    if (st != null && typeof st === 'object' && Array.isArray(st.tried)) {
+      // `tried` names checks; an item that also names its object (dnsSecurity, basis v2) is looked up by its check.
+      if (st.tried.includes(row.triedKey ? row.triedKey(itemOfCid(cid)) : itemOfCid(cid))) return { ok: true, row };
+      // A state can name why its untried items were not tried (060: the check's DNS lookup failed); the default stays.
+      reason ??= notComparedText(st.notTried ?? 'not-tried', itemOfCid(cid));
+      continue;
+    }
+    reason ??= notComparedText(st === undefined ? 'producer-not-run' : st);
+  }
+  return { ok: false, reason: reason ?? notComparedText('producer-not-run') };
+}

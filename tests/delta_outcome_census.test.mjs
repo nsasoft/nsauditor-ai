@@ -160,6 +160,28 @@ const PRODUCERS = {
     const current = await mkRun(outRoot, { startedAt: '2026-09-08T10:00:00.000Z', findings: [], queue: [], services: dns });
     return drive(outRoot, current, baseline);
   },
+  // (s1b, Community 1.6.0) A flag on a service record is a report row; whether the OTHER run measured its check is read
+  // from that run's saved record. Both reasons are driven with the record shapes the concluder writes.
+  'service-checks-not-recorded': async () => {
+    // The baseline's raw carries no concluded service set (a run whose conclusion was not written): nothing to compare.
+    const outRoot = tmp('flagnr');
+    const mcpRec = [{ port: 8765, protocol: 'tcp', service: 'mcp', status: 'open', source: 'mcp', mcpAnonymousToolList: ['tool_0'] }];
+    const opts = { plugins: ['070'], pluginId: '070', pluginName: 'MCP Scanner' };
+    const baseline = await mkRun(outRoot, { startedAt: '2026-12-01T10:00:00.000Z', ...opts });
+    const current = await mkRun(outRoot, { startedAt: '2026-12-08T10:00:00.000Z', ...opts, services: mcpRec });
+    return drive(outRoot, current, baseline);
+  },
+  'service-check-not-measured': async () => {
+    // The baseline's HTTP probe read no Allow header (methodsTested false), so a dangerous method now is not NEW.
+    const outRoot = tmp('flagnm');
+    const http = (fields) => [{ port: 80, protocol: 'tcp', service: 'http', status: 'open', source: 'http', allowedMethods: [], ...fields }];
+    const opts = { plugins: ['006'], pluginId: '006', pluginName: 'HTTP Probe' };
+    const baseline = await mkRun(outRoot, { startedAt: '2026-12-01T10:00:00.000Z', ...opts,
+      services: http({ methodsTested: false, dangerousMethods: [] }) });
+    const current = await mkRun(outRoot, { startedAt: '2026-12-08T10:00:00.000Z', ...opts,
+      services: http({ methodsTested: true, allowedMethods: ['GET', 'PUT'], dangerousMethods: ['PUT'] }) });
+    return drive(outRoot, current, baseline);
+  },
   'evidence-gap': async () => {
     const outRoot = tmp('gap');
     const baseline = await mkRun(outRoot, { startedAt: '2026-09-01T10:00:00.000Z', findings: [s3('bucket-a')] });

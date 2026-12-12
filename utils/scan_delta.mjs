@@ -214,6 +214,10 @@ export function tcpServiceMeasurement(port, producer, services, runName) {
 // five dnsmasq 2.78 CVEs NVD stopped matching (all "Awaiting Analysis", no configurations) read RESOLVED across the
 // published 1.1.0 run and 1.2.0 build 1, with `dns · dnsmasq · 2.78 · open` on 53/udp in both. APPEND-ONLY.
 export const VULNERABILITY_DATA_CHANGED_REASON = 'vulnerability-data-changed';
+// (s1b) A SERVICE-FLAG ROW (report_inputs.mjs shapeFlagRows) is judged from the OTHER run's saved service checks — the
+// rule the history line's comparison uses (service_flags.mjs measuredFor), so the two comparisons cannot disagree.
+export const SERVICE_CHECKS_NOT_RECORDED_REASON = 'service-checks-not-recorded';
+export const SERVICE_CHECK_NOT_MEASURED_REASON = 'service-check-not-measured';
 
 const transportOf = (label) => (typeof label === 'string' ? TRANSPORT_OF_LABEL[label.toLowerCase()] ?? null : null);
 /** An identity the CVE mapper could have matched on: a program AND a version, neither absent nor the `Unknown` placeholder. */
@@ -319,6 +323,8 @@ export const NOT_COMPARABLE_REASONS = Object.freeze([
   PROBE_NOT_MEASURED_REASON,       // a probe ran on the finding's port, open per the port scanner, and did not complete there
   PORT_NOT_MEASURED_REASON,        // the finding's port was open in its run and neither open nor closed in the other (filtered / unprobed); or a port deciding a row derived from the open-port list (`portBasis`, N342) was open in one run and not measured in the other, or that run records no ports judged
   VULNERABILITY_DATA_CHANGED_REASON, // a CVE row in one run only, the same program AND version identified on its port in both
+  SERVICE_CHECKS_NOT_RECORDED_REASON, // a service-flag row; the other run's saved conclusion carries no service set for the host
+  SERVICE_CHECK_NOT_MEASURED_REASON,  // a service-flag row; the other run's saved record says its check was not measured there
 ]);
 
 /**
@@ -563,7 +569,7 @@ export const VIEW_REFUSAL_REASONS = Object.freeze([
 // against the REAL loader, so the fourth instance fails by name instead of shipping.
 export const CONSUMED_FINDING_FIELDS = ['host', 'plugin', 'pluginName', 'producerKind', 'evidenceGap', 'gapClass', 'deferredScope',
   'scopeBasis', 'scopeTitles', 'contentDigest', 'identityQualifier', 'resource', 'region', 'port', 'protocol', 'title', 'severity', 'control',
-  'portBasis'];
+  'portBasis', 'serviceFlag', 'flagCid'];
 
 // Fields this module WRITES onto its output records; they are never read from a loaded finding,
 // so they must not be demanded of the loader. Declared so the derivation can subtract them.
@@ -578,7 +584,8 @@ export const OUTPUT_ONLY_FINDING_FIELDS = ['reason', 'detail', 'direction', 'fro
 // day either container stopped emitting it the carve-out would already be there to cover it.
 export const DECLARED_ABSENT_FINDING_FIELDS = {
   control: {
-    paths: ['plugin', 'queue'],
+    // `flag` (s1b, 1.6.0): a row shaped from the service-flag table is a Community grade and carries no control either.
+    paths: ['plugin', 'queue', 'flag'],
     reason: 'Community ships no compliance data (data/compliance is empty) and report_inputs.mjs '
       + 'emits no control id, so a CE run record cannot carry one. Compliance routing is EE\'s.',
     disclosedBy: 'FRAMEWORK_MOVEMENT_NOT_EVALUATED',
@@ -810,6 +817,7 @@ const NOT_MEASURED_STATUS = new Set(NOT_MEASURED_STATUSES);
 // has no service-feeding upstreams; `utils/cloud_providers.mjs` is the single home and derives
 // its host set from THIS map's keys, so adding a provider is one edit in one file.
 import { PROVIDER_SCOPE_UNIT, canonicalHost, hostKey } from './cloud_providers.mjs';
+import { measuredFor, notComparedText } from './service_flags.mjs';
 
 // ── A PORT THE RUN COULD NOT MEASURE (EE 1.1.0 build 9, F6) — one decision, shared with Enterprise's MTTR ──
 /** A port-scoped input gap: Enterprise's record that a probe could not complete on this port. */
@@ -839,6 +847,23 @@ export function portsNotMeasured(findings) {
  * DISAGREE about a port are resolved conservatively: a port counts as open if either saw it open and as closed only
  * if some scan closed it — the verdict below needs "open on one side" AND "in neither list on the other".
  */
+function flagStatesOf(byHost) {
+  const out = new Map();
+  for (const h of Array.isArray(byHost) ? byHost : []) {
+    const k = hostKey(h?.host);
+    const st = h?.flagStates;
+    if (!st) {
+      if (!out.has(k)) out.set(k, null);
+      continue;
+    }
+    const e = out.get(k) ?? { services: [], hostChecks: {} };
+    e.services.push(...(Array.isArray(st.services) ? st.services : []));
+    Object.assign(e.hostChecks, st.hostChecks ?? {});
+    out.set(k, e);
+  }
+  return out;
+}
+
 function portStateOf(byHost) {
   const out = new Map();
   for (const h of Array.isArray(byHost) ? byHost : []) {
@@ -1139,6 +1164,9 @@ const scopeOf = (side) => {
     // What this side's PORT SCANNER recorded, per host (EE 1.1.0 build 12): present only where 003 RAN and wrote
     // both lists (the loader's `portScan`), so an absent entry means "no oracle", never "nothing open".
     portState: portStateOf(side?.pluginStatus),
+    // (s1b) What this side's saved records say each service check measured, per host (the loader's `flagStates`): null
+    // where the run's raw carries no concluded service set — no oracle, never "nothing flagged".
+    flagStates: flagStatesOf(side?.pluginStatus),
     // The ports each producer JUDGED on each host (N342): `hostKey|producer` → { judged } from the rows' `portBasis`.
     portBases: portBasesOf(side?.findings),
     engineLookupGaps: engineLookupGapsOf(side?.findings),
@@ -1341,6 +1369,32 @@ function incomparabilityReason(f, mine, theirs, names) {
         + 'It is not reported as fixed; a scan that reads the host as the family the check is written for, or that finds '
         + 'the service closed, decides it.';
     return { reason: SCOPE_NOT_SCANNED_REASON, detail };
+  }
+  // (s1b) A SERVICE-FLAG ROW: did the OTHER run measure the check that writes it? Read from that run's saved record with
+  // the history line's rule (measuredFor). Not measured there: the row is NOT new (appeared) and NOT fixed (disappeared).
+  // A check whose absence proves nothing (the weak-cipher list holds the cipher each version NEGOTIATED) never reads
+  // fixed. No service set saved for the host at all: nothing can be decided. A service the other run did not record on
+  // that port falls through to the port legs below, which judge it as any row on that port.
+  if (f.serviceFlag != null && f.flagCid != null) {
+    const appeared = names === FRAME_APPEARED;
+    const states = theirs.flagStates?.get(hostKey(f.host));
+    if (states == null) {
+      return { reason: SERVICE_CHECKS_NOT_RECORDED_REASON,
+        detail: `${names.theirs} recorded no service checks on ${f.host}, so whether this finding was there cannot be `
+          + `established. It is NOT reported as ${appeared ? 'new' : 'fixed'}.` };
+    }
+    const port = Number(f.port);
+    const transport = isUdpTransport(f.protocol) ? 'udp' : 'tcp';
+    const checks = port > 0 ? states.services.find((x) => x.port === port && x.transport === transport)?.checks : states.hostChecks;
+    if (checks !== undefined) {
+      const m = measuredFor(checks, f.flagCid);
+      if (!m.ok || (!appeared && m.row.absenceProves === false)) {
+        const why = m.ok ? notComparedText('negotiated-only') : m.reason;
+        const said = why.endsWith(' this run') ? `${why.slice(0, -' this run'.length)} in ${names.theirs}` : `${why} (${names.theirs})`;
+        return { reason: SERVICE_CHECK_NOT_MEASURED_REASON,
+          detail: `${said}, so this finding is NOT reported as ${appeared ? 'new' : 'fixed'}.` };
+      }
+    }
   }
 
   // ⚠️ `theirs` ONLY, AND THE `?? mine.gaps` THAT USED TO SIT HERE WAS WRONG IN BOTH HALVES.

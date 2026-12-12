@@ -1,0 +1,218 @@
+// tests/service_flag_report_reach.test.mjs
+// Board (s1b), the fix (rides Community 1.6.0; the operator held the release for it, 2026-12-12). A finding the concluder
+// records as a FLAG on a service row (the MCP Critical `mcpAnonymousToolList`, a dangerous HTTP method, an anonymous FTP
+// login, an SMB null session, ...) was graded by `--fail-on`, SARIF, the Markdown report and the history line, and read by
+// nothing that builds the report rows: the executive report printed CRITICAL 0 over a host `--fail-on critical` failed
+// (driven, Enterprise Z/v541/bw-since). The rows now carry it. What is held here:
+//   THE SET IS DERIVED: every SERVICE_FLAGS row is shaped, or declared in FLAGS_REPORTED_BY_PRODUCER with a reason, and a
+//     declared row whose premise fails on a host is shaped there after all (noise, never silence).
+//   ONE SEVERITY SOURCE: a shaped row carries the grade `--fail-on` and SARIF read (conclusionFindings).
+//   ONE FINDING, ONE ROW: an analysis agent's queue entry that restates a flag the rows already carry is set aside, its
+//     remediation kept on the flag's row; an agent entry with no such flag row stays.
+//   THE COMPARISON reads both runs' saved flags: present in both reads unchanged; new only where the baseline measured
+//     the check; never new (not comparable, with the reason) where the baseline did not measure it or recorded no
+//     service checks at all; never resolved where this run did not measure it.
+//   THE HISTORY COUNT reads them too, so its basis moved (loader-shaped-v3) and a count across the bases is refused.
+// Runs are written by the real writers, loaded by the real loader, rendered by the real renderer.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import concluder from '../plugins/result_concluder.mjs';
+import { writeRunStart, appendHostWritten, finalizeRunRecord } from '../utils/run_record.mjs';
+import { sealRunRecord } from '../utils/run_chain.mjs';
+import { loadRun, countHostFindings, FINDINGS_COUNT_BASIS } from '../utils/report_inputs.mjs';
+import { renderExecutiveReport } from '../utils/executive_report.mjs';
+import { buildScanDelta } from '../utils/scan_delta.mjs';
+import { SERVICE_FLAGS, FLAGS_REPORTED_BY_PRODUCER, AGENT_FLAG_RESTATEMENTS, conclusionFindings } from '../utils/service_flags.mjs';
+import { computeDiff } from '../utils/scan_history.mjs';
+
+const HOST = '10.0.0.9';
+const RENDERED_AT = new Date('2026-12-12T12:00:00.000Z');
+
+const mcp = (flags) => ({ port: 8765, protocol: 'tcp', service: 'mcp', program: 'MCP Server', version: '2025-06-18', status: 'open',
+  source: 'mcp', ...flags });
+const ftp = (flags) => ({ port: 21, protocol: 'tcp', service: 'ftp', program: 'vsftpd', version: '3.0.3', status: 'open', source: 'ftp',
+  ...flags });
+const http006 = (fields) => ({ id: '006', name: 'HTTP Probe', result: { up: true, program: 'nginx', version: '1.18.0', ...fields,
+  data: [{ probe_protocol: 'http', probe_port: 80, probe_info: 'Server: nginx/1.18.0' }] } });
+const agentEntry = (source, raw, { port = 21, title = 'Anonymous FTP login', severity = 'MEDIUM', summary = 'Disable anonymous FTP.' } = {}) => ({
+  id: `F-${source}-${Object.keys(raw)[0]}-${port}`, category: 'AUTH', status: 'UNVERIFIED', severity, cvss: 5.3, title,
+  target: { host: HOST, port, protocol: 'tcp', service: 'svc', program: 'p', version: 'v' },
+  evidence: { source, cve: [], mitre: [], raw }, remediation: { summary, effort: 'low', references: [] } });
+
+let n = 0;
+async function writeRun({ services, results = [], plugins = ['070'], queue = null, tier = 'community', ceVersion = '1.6.0',
+  eeVersion = null, conclusion = true }) {
+  n += 1;
+  const outRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nsa-s1b-'));
+  const runId = `20261212T1100${String(n).padStart(2, '0')}Z-${String(n).padStart(6, '0')}`;
+  const startedAt = '2026-12-12T11:00:00.000Z';
+  await writeRunStart(outRoot, { runId, startedAt, hostsRequested: [HOST], pluginsRequested: plugins, portsRequested: null,
+    tier, ceVersion, eeVersion });
+  const dir = `d-${runId}`;
+  fs.mkdirSync(path.join(outRoot, dir), { recursive: true });
+  const raw = { runId, pluginStatus: plugins.map((id) => ({ id, name: `p${id}`, status: 'ran', reason: null })),
+    results: results.length ? results : plugins.map((id) => ({ id, name: `p${id}`, result: { up: true } })) };
+  if (conclusion) raw.conclusion = { result: { host: HOST, services, evidence: [] } };
+  fs.writeFileSync(path.join(outRoot, dir, 'scan_conclusion_raw.json'), JSON.stringify(raw), 'utf8');
+  if (queue) fs.writeFileSync(path.join(outRoot, dir, 'scan_finding_queue.json'), JSON.stringify(queue), 'utf8');
+  await appendHostWritten(outRoot, runId, { host: HOST, dir });
+  await finalizeRunRecord(outRoot, runId, { finishedAt: startedAt });
+  await sealRunRecord(outRoot, runId);
+  const run = await loadRun(outRoot, runId);
+  assert.equal(run.ok, true, `positive control: the run loads (${run.message ?? ''})`);
+  const record = JSON.parse(fs.readFileSync(path.join(outRoot, fs.readdirSync(outRoot).find((f) => f.startsWith('scan_run_') && f.endsWith('.json'))), 'utf8'));
+  fs.rmSync(outRoot, { recursive: true, force: true });
+  return { model: run.model, record, raw };
+}
+const side = ({ model, record }) => ({ record, findings: model.findings, pluginStatus: model.plugins.byHost });
+const bars = (html) => Object.fromEntries([...html.matchAll(/data-severity="([A-Z]+)" data-count="(\d+)"/g)].map((m) => [m[1], Number(m[2])]));
+const flagRows = (model) => model.findings.filter((f) => f.serviceFlag != null);
+
+// ── FOURTH QUADRANT FIRST: two identical runs compare quiet ─────────────────────────────────────────────────────────
+test('two identical runs carrying the MCP flags compare as unchanged — never new, never resolved', async () => {
+  const flags = { mcpAnonymousToolList: ['tool_0', 'tool_1'], mcpCleartextTransport: true };
+  const a = await writeRun({ services: [mcp(flags)] });
+  const b = await writeRun({ services: [mcp(flags)] });
+  const d = buildScanDelta({ baseline: side(a), current: side(b) });
+  assert.equal(d.comparable, true);
+  assert.deepEqual([d.newFindings.length, d.resolved.length, d.notComparable.length], [0, 0, 0]);
+  assert.equal(d.unchanged.filter((f) => f.serviceFlag != null).length, 2, 'both flag rows read unchanged');
+});
+
+test('the executive report lists and counts the MCP Critical: severity chart, Top Risks, findings table', async () => {
+  const { model } = await writeRun({ services: [mcp({ mcpAnonymousToolList: ['tool_0'], mcpCleartextTransport: true })] });
+  const html = renderExecutiveReport(model, {}, { renderedAt: RENDERED_AT });
+  const b = bars(html);
+  assert.equal(b.CRITICAL, 1, 'the severity chart counts the anonymous tool list');
+  assert.equal(b.HIGH, 1, 'and the cleartext transport');
+  assert.match(html, /MCP server lists its tools without authentication/);
+  const top = html.slice(html.indexOf('Top Risks'), html.indexOf('Top Risks') + 4000);
+  assert.match(top, /MCP server lists its tools without authentication/, 'a Top Risks row');
+  const row = flagRows(model).find((f) => f.serviceFlag === 'mcpAnonymousToolList');
+  assert.deepEqual([row.plugin, row.port, row.protocol, row.severity], ['070', 8765, 'tcp', 'CRITICAL']);
+});
+
+test('ONE SEVERITY SOURCE: each shaped flag row carries the grade --fail-on and SARIF read (conclusionFindings)', async () => {
+  const services = (await concluder.run([http006({ methodsTested: true, allowedMethods: ['GET', 'PUT'], dangerousMethods: ['PUT'] })])).services;
+  services.push(mcp({ mcpAnonymousAccess: true, mcpDeprecatedProtocol: '2024-11-05', mcpInspectorExposed: true }),
+    ftp({ anonymousLogin: true, anonymousLoginTested: true }));
+  const { model } = await writeRun({ services, plugins: ['006', '070', '004'] });
+  const graded = conclusionFindings({ result: { services } }, HOST)
+    .filter((f) => !(f.key in FLAGS_REPORTED_BY_PRODUCER))
+    .map((f) => `${f.key}|${f.port}|${f.title}|${String(f.severity).toUpperCase()}`).sort();
+  const rows = flagRows(model).map((f) => `${f.serviceFlag}|${f.port}|${f.title}|${f.severity}`).sort();
+  assert.ok(graded.length >= 5, 'positive control: the conclusion grades the planted flags');
+  assert.deepEqual(rows, graded);
+});
+
+// ── THE SET IS DERIVED ───────────────────────────────────────────────────────────────────────────────────────────
+test('UNIVERSE PIN: every SERVICE_FLAGS row is shaped, or declared reported by its producer with a written reason', () => {
+  const keys = SERVICE_FLAGS.map((r) => r.key);
+  for (const [k, reason] of Object.entries(FLAGS_REPORTED_BY_PRODUCER)) {
+    assert.ok(keys.includes(k), `${k} is a SERVICE_FLAGS row`);
+    assert.ok(typeof reason === 'string' && reason.length > 40, `${k} carries its reason`);
+  }
+  assert.deepEqual(Object.keys(FLAGS_REPORTED_BY_PRODUCER).sort(), ['certAudit', 'dnsSecurity', 'tribeHealth'],
+    'a new declaration is a decision: re-derive it from the producer, never add it here to make a row disappear');
+  for (const target of Object.values(AGENT_FLAG_RESTATEMENTS)) assert.ok(keys.includes(target), `${target} is a SERVICE_FLAGS row`);
+});
+
+test('a DECLARED row whose producer rows are absent on the host is shaped after all — noise, never silence', async () => {
+  const rec = { port: 443, protocol: 'tcp', service: 'https', status: 'open', source: 'tls-cert-auditor',
+    certAudit: { issues: [{ check: 'cert_expired', severity: 'high', detail: 'Certificate expired 2020-01-01' }] } };
+  const { model } = await writeRun({ services: [rec], plugins: ['040'] });
+  const rows = flagRows(model).filter((f) => f.serviceFlag === 'certAudit');
+  assert.equal(rows.length, 1, 'no 040 portResults row on the host, so the flag row is shaped');
+  assert.equal(rows[0].severity, 'HIGH');
+});
+
+test('a DECLARED row whose producer reached the rows is not shaped a second time', async () => {
+  const rec = { port: 443, protocol: 'tcp', service: 'https', status: 'open', source: 'tls-cert-auditor',
+    certAudit: { issues: [{ check: 'cert_expired', severity: 'high', detail: 'Certificate expired 2020-01-01' }] } };
+  const results = [{ id: '040', name: 'TLS Certificate Auditor', result: { up: true,
+    portResults: [{ port: 443, issues: [{ check: 'cert_expired', severity: 'high', detail: 'Certificate expired 2020-01-01' }] }] } }];
+  const { model } = await writeRun({ services: [rec], plugins: ['040'], results });
+  assert.equal(flagRows(model).length, 0);
+  assert.equal(model.findings.filter((f) => f.plugin === '040' && f.severity === 'HIGH').length, 1, 'one finding, one row');
+});
+
+// ── ONE FINDING, ONE ROW (Pro and Enterprise) ───────────────────────────────────────────────────────────────────────
+test('an agent entry that restates a flag the rows carry is set aside; its remediation rides the flag row', async () => {
+  const queue = [agentEntry('auth_agent', { anonymousLogin: true }),
+    agentEntry('auth_agent', { authMethods: 'password' }, { port: 22, title: 'SSH password authentication', summary: 'Use keys.' })];
+  const { model } = await writeRun({ services: [ftp({ anonymousLogin: true, anonymousLoginTested: true })], plugins: ['004'],
+    queue, tier: 'pro', eeVersion: '2.6.0' });
+  const ftpRows = model.findings.filter((f) => f.port === 21);
+  assert.equal(ftpRows.length, 1, 'one finding, one row');
+  assert.deepEqual([ftpRows[0].serviceFlag, ftpRows[0].severity, ftpRows[0].remediation], ['anonymousLogin', 'CRITICAL', 'Disable anonymous FTP.']);
+  assert.equal(model.findings.filter((f) => f.port === 22 && f.plugin === 'auth_agent').length, 1, 'an agent entry with no flag row stays');
+});
+
+test('two agents restating one default community (auth_agent and config_agent) are ONE row, at the table\'s grade', async () => {
+  const queue = [agentEntry('auth_agent', { community: 'public' }, { port: 161, title: 'SNMP default community', severity: 'HIGH',
+      summary: 'Restrict SNMP access.' }),
+    agentEntry('config_agent', { community: 'public' }, { port: 161, title: "SNMP community string is 'public'", severity: 'HIGH',
+      summary: 'Change SNMP community to a strong random string.' })];
+  for (const q of queue) q.target.protocol = 'udp';
+  const rec = { port: 161, protocol: 'udp', service: 'snmp', status: 'open', source: 'snmp', community: 'public', communitiesTried: ['public'] };
+  const { model } = await writeRun({ services: [rec], plugins: ['007'], queue, tier: 'pro', eeVersion: '2.6.0' });
+  assert.deepEqual(model.findings.map((f) => [f.serviceFlag, f.port, f.protocol, f.severity]), [['community', 161, 'udp', 'HIGH']]);
+  assert.equal(model.findings[0].remediation, 'Restrict SNMP access.', 'the first restating entry\'s remediation rides the row');
+});
+
+test('an agent entry whose flag did not grade a finding stays (it is not a restatement of a row the report carries)', async () => {
+  const queue = [agentEntry('auth_agent', { community: 'PUBLIC' }, { port: 161, title: 'SNMP default community', severity: 'HIGH' })];
+  const rec = { port: 161, protocol: 'udp', service: 'snmp', status: 'open', source: 'snmp', community: 'PUBLIC', communitiesTried: ['public'] };
+  const { model } = await writeRun({ services: [rec], plugins: ['007'], queue, tier: 'pro', eeVersion: '2.6.0' });
+  assert.equal(flagRows(model).length, 0, 'positive control: the table grades only the listed default communities');
+  assert.equal(model.findings.filter((f) => f.plugin === 'auth_agent').length, 1);
+});
+
+// ── THE COMPARISON ───────────────────────────────────────────────────────────────────────────────────────────────
+test('a dangerous method appearing where the baseline measured the methods reads NEW', async () => {
+  const conclude = async (fields) => (await concluder.run([http006(fields)])).services;
+  const a = await writeRun({ services: await conclude({ methodsTested: true, allowedMethods: ['GET'], dangerousMethods: [] }), plugins: ['006'] });
+  const b = await writeRun({ services: await conclude({ methodsTested: true, allowedMethods: ['GET', 'PUT'], dangerousMethods: ['PUT'] }), plugins: ['006'] });
+  const d = buildScanDelta({ baseline: side(a), current: side(b) });
+  assert.deepEqual(d.newFindings.map((f) => [f.serviceFlag, f.port]), [['dangerousMethods', 80]]);
+  const back = buildScanDelta({ baseline: side(b), current: side(a) });
+  assert.deepEqual(back.resolved.map((f) => [f.serviceFlag, f.port]), [['dangerousMethods', 80]], 'and RESOLVED the other way');
+});
+
+test('NEVER NEW where the baseline did not measure the check: not comparable, with the reason', async () => {
+  const conclude = async (fields) => (await concluder.run([http006(fields)])).services;
+  const a = await writeRun({ services: await conclude({ methodsTested: false, allowedMethods: [], dangerousMethods: [] }), plugins: ['006'] });
+  const b = await writeRun({ services: await conclude({ methodsTested: true, allowedMethods: ['GET', 'PUT'], dangerousMethods: ['PUT'] }), plugins: ['006'] });
+  const d = buildScanDelta({ baseline: side(a), current: side(b) });
+  assert.equal(d.newFindings.length, 0);
+  const nc = d.notComparable.find((f) => f.serviceFlag === 'dangerousMethods');
+  assert.ok(nc, 'the row is not comparable');
+  assert.match(nc.detail, /no Allow header was read/);
+  assert.match(nc.detail, /the baseline run/);
+  const back = buildScanDelta({ baseline: side(b), current: side(a) });
+  assert.equal(back.resolved.length, 0, 'and NEVER RESOLVED where this run did not measure it');
+  assert.match(back.notComparable.find((f) => f.serviceFlag === 'dangerousMethods')?.detail ?? '', /this run/);
+});
+
+test('NEVER NEW against a baseline that recorded no service checks for the host', async () => {
+  const a = await writeRun({ services: [], conclusion: false });
+  const b = await writeRun({ services: [mcp({ mcpAnonymousToolList: ['tool_0'] })] });
+  const d = buildScanDelta({ baseline: side(a), current: side(b) });
+  assert.equal(d.newFindings.length, 0);
+  assert.match(d.notComparable.find((f) => f.serviceFlag === 'mcpAnonymousToolList')?.detail ?? '', /recorded no service checks/);
+});
+
+// ── THE HISTORY COUNT ────────────────────────────────────────────────────────────────────────────────────────────
+test('the history count reads the flags, under a moved basis (loader-shaped-v3); a count across the bases is refused', async () => {
+  const services = [mcp({ mcpAnonymousToolList: ['tool_0'], mcpCleartextTransport: true })];
+  const raw = { results: [{ id: '070', name: 'p070', result: { up: true } }], conclusion: { result: { services, evidence: [] } } };
+  assert.equal(countHostFindings(HOST, raw), 2);
+  assert.equal(FINDINGS_COUNT_BASIS, 'loader-shaped-v3');
+  const line = (count, basis) => ({ findingsCount: count, findingsCountBasis: basis, tier: 'community', services: [] });
+  const d = computeDiff(line(2, FINDINGS_COUNT_BASIS), line(0, 'loader-shaped-v2'));
+  assert.deepEqual([d.findingsNotComparable, d.findingsNotComparableReason, d.newFindings], [true, 'basis-changed', null],
+    'a v2 line and a v3 line are not differenced');
+});
