@@ -17,7 +17,7 @@ NSAuditor AI is the open-source core of a privacy-first security intelligence pl
 
 ## What's New
 
-**Latest: CE 1.6.0 + Enterprise 2.6.0 — *the executive report and `report --since` read the findings a service check records on the service row; a `TLS_SCANNER_VERSIONS` name the runtime refuses no longer hides the host's TLS, and a weak TLS version is compared only where both scans measured it; the Port Scanner's refused ports passed to later plugins (`ctx.tcpClosed`) and `grc push --allow-unsigned`; an MCP tool list over 32 KB raises its Critical finding again, a port that refused Ping Checker's fallback no longer reads open, and the MCP Scanner is bounded in time; paired with Enterprise 2.6.0*.**
+**Latest: CE 1.6.0 + Enterprise 2.6.0 — *the executive report and `report --since` read the findings a service check records on the service row; a `TLS_SCANNER_VERSIONS` name the runtime refuses no longer hides the host's TLS, and a weak TLS version is compared only where both scans measured it; the Port Scanner's refused ports passed to later plugins (`ctx.tcpClosed`) and `grc push --allow-unsigned`; an MCP tool list over 32 KB now raises its Critical finding, a port that refused Ping Checker's fallback no longer reads open, and the MCP Scanner is bounded in time; paired with Enterprise 2.6.0*.**
 The executive report and `report --since` now list and count the findings a service check records as a flag on the
 service row (an MCP finding, a dangerous HTTP method, anonymous FTP, an SMB null session, a DNS zone transfer, an SNMP
 default community, weak SSH algorithms, weak TLS protocols or ciphers, a self-signed or expired certificate), at the grade
@@ -26,15 +26,18 @@ MCP finding. SSLv2 and SSLv3 grade High, graded and not detected: Node's TLS can
 reports a `TLS_SCANNER_VERSIONS` name Node's TLS refuses (SSLv2, SSLv3, a misspelt name) as not probed and probes the
 others, where through 1.5.0 one such name dropped its result for every TLS port; `report --since` compares a weak TLS
 protocol finding only where both scans offered its version and got an answer, so a version a later scan left out, or got
-no answer for, reads not comparable, never fixed. An MCP `tools/list` answer over 32 KB raises the anonymous tool list
-finding (Critical) again, a false clean through 1.5.0; the MCP Scanner (070) is bounded in time; a port that refused Ping
+no answer for, reads not comparable, never fixed; between two runs saved by Community 1.5.0 or earlier, which record no
+versions, a version left out still reads fixed. An MCP `tools/list` answer over 32 KB now raises the anonymous tool
+list finding (Critical), a false clean through 1.5.0; the MCP Scanner (070) is bounded in time; a port that refused Ping
 Checker's fallback connection no longer enters the open-port set; the Port Scanner's refused ports reach later plugins as
-`ctx.tcpClosed`; and `grc push --allow-unsigned` pushes a folder with no pack signature, which Enterprise 2.6.0 otherwise
-refuses when no key is given. Install both: `npm install -g nsauditor-ai @nsasoft/nsauditor-ai-ee`. Enterprise 2.6.0
-still accepts Community 1.3.0 or newer (`nsauditor-ai >= 1.3.0`), but `--allow-unsigned`, the Zero Trust refused-port
-reading and the Ping Checker fix are Community 1.6.0's: with Community 1.5.0, an unsigned folder cannot be pushed. The
-supported runtime is still Node.js 24.24.0 or newer. Plugin count UNCHANGED at 27 Community + 29 Enterprise; every
-coverage matrix UNCHANGED. The [CHANGELOG](./CHANGELOG.md) has this release's entries and what each does not cover.
+`ctx.tcpClosed`; and `grc push --allow-unsigned` pushes a folder with no pack signature, which Enterprise 2.6.0
+otherwise refuses when neither `--public-key` nor `--registry` is given.
+Install both: `npm install -g nsauditor-ai @nsasoft/nsauditor-ai-ee`. Enterprise 2.6.0 still accepts Community 1.3.0 or newer (`nsauditor-ai >= 1.3.0`), but
+`--allow-unsigned`, the Zero Trust refused-port reading, the Ping Checker fix and Enterprise's hold on a weak TLS
+version a later scan did not measure are Community 1.6.0's: with Community 1.5.0, an unsigned folder cannot be pushed,
+and MTTR counts such a version closed, as Enterprise 2.5.0 did. The supported runtime is still Node.js 24.24.0 or newer.
+Plugin count UNCHANGED at 27 Community + 29 Enterprise; every coverage matrix UNCHANGED. The [CHANGELOG](./CHANGELOG.md)
+has this release's entries and what each does not cover.
 Two limits from Enterprise 1.3.0 still hold in the Pro delta and Enterprise MTTR: a scan made before Enterprise 1.3.0
 could not record a plugin left out of it, so in a comparison with one an agent's row that scan lacks is not refused;
 and a scan that discovered ports with the Nmap plugin (024) alone records no port oracle, so an analysis agent's or the
