@@ -531,7 +531,9 @@ export function resolveFindingQueue(dir, raw) {
   }
 }
 
-export function shapeHostFindings(host, raw, queue = []) {
+// `now`: the run's recorded scan time, the clock the flag table grades a certificate's expiry against (s1b G1); the
+// loader passes the run record's startedAt. Omitted (the history count, called at scan time): the current time.
+export function shapeHostFindings(host, raw, queue = [], { now = null } = {}) {
   const out = [];
   const seen = new Set();
   // ⚠️ DE-DUPLICATE ONLY ON A PRODUCER-SUPPLIED ID, NEVER ON A CONTENT HASH.
@@ -610,7 +612,7 @@ export function shapeHostFindings(host, raw, queue = []) {
     }
   }
   // (s1b): the flags the concluder graded on this host's service records, shaped at the table's grade.
-  const flagRows = shapeFlagRows(host, raw, out);
+  const flagRows = shapeFlagRows(host, raw, out, now);
   out.push(...flagRows);
   for (const q of (Array.isArray(queue) ? queue : [])) {
     const e = shapeQueueEntry(host, q);
@@ -642,24 +644,31 @@ const sameServicePort = (r, e) => Number(r.port) > 0 && Number(r.port) === Numbe
  * (noise, never silence). The producer is the table row's plugin, the transport the record's own: the delta's port and
  * UDP rules then judge a flag row as they judge any row on that port. `serviceFlag` and `flagCid` are the table row and
  * its comparison identity, which the delta reads to decide comparability from the other run's saved checks.
- * Stated limit: an expired certificate is graded at load time, so a certificate that expired between the scan and the
- * report reads expired on the page while that run's SARIF, written at scan time, did not list it.
+ * GRADED AT THE RUN'S SCAN TIME (architect G1 on dec6a94): the one clock-dependent row, an expired certificate, is judged
+ * against `now`, the run's recorded start, as that run's SARIF and history line judged it. So a saved run prints one
+ * severity chart whatever day it is rendered, and each side of `--since` is graded at its own scan time. A run with no
+ * recorded time is graded when the report is made, and such a row says so.
  */
-function shapeFlagRows(host, raw, producerRows) {
+function shapeFlagRows(host, raw, producerRows, now = null) {
   const conclusion = raw?.conclusion;
   if (!conclusion || typeof conclusion !== 'object') return [];
   const names = new Map((Array.isArray(raw?.results) ? raw.results : []).map((e) => [envId(e), e?.name ?? null]));
-  const graded = conclusionFindings(conclusion, host);
+  const scanTime = validTime(now);
+  const graded = conclusionFindings(conclusion, host, { now: scanTime ?? new Date() });
   const out = [];
   for (const key of [...new Set(graded.map((f) => f.key))]) {
     const ofKey = graded.filter((f) => f.key === key);
     const plugin = rowOf(key)?.producer?.id ?? null;
-    if (key in FLAGS_REPORTED_BY_PRODUCER) {
-      const reached = producerRows.filter((r) => r.plugin === plugin && !isNotCounted(r)).length;
-      if (reached >= ofKey.length) continue;
-    }
-    for (const f of ofKey) {
-      const row = shapeFinding(host, { severity: f.severity, title: f.title, detail: f.evidence ?? null, port: f.port ?? null },
+    // A DECLARED row (FLAGS_REPORTED_BY_PRODUCER): each of its findings is matched to ONE counted row its producer wrote,
+    // at the same severity, saying the same thing (the text the flag graded: the producer's detail, else its check), and
+    // on the same port where that row carries one (040's rows do; 050's and 060's carry none on the plugin path, so the
+    // text decides). Only the unmatched findings are shaped (architect G2 on dec6a94: never a host-wide count).
+    const pending = key in FLAGS_REPORTED_BY_PRODUCER ? unmatchedByProducer(ofKey, producerRows.filter((r) => r.plugin === plugin && !isNotCounted(r))) : ofKey;
+    for (const f of pending) {
+      const detail = scanTime == null && rowOf(key)?.clockDependent === true
+        ? [f.evidence, 'Graded when this report was made: the run recorded no scan time.'].filter(Boolean).join(' ')
+        : (f.evidence ?? null);
+      const row = shapeFinding(host, { severity: f.severity, title: f.title, detail, port: f.port ?? null },
         plugin, names.get(plugin) ?? null);
       row.protocol = typeof f.protocol === 'string' ? f.protocol : null;
       row.serviceFlag = key;
@@ -671,19 +680,40 @@ function shapeFlagRows(host, raw, producerRows) {
   return out;
 }
 
+// The flag table titles a declared row's finding `<Label>: <detail or check>`; the producer's row carries that detail.
+const flaggedText = (f) => { const t = String(f.title ?? ''); const at = t.indexOf(': '); return at < 0 ? t : t.slice(at + 2); };
+function unmatchedByProducer(findings, rows) {
+  const used = new Set();
+  return findings.filter((f) => {
+    const sev = String(f.severity).toUpperCase();
+    const text = flaggedText(f);
+    const i = rows.findIndex((r, n) => !used.has(n) && r.severity === sev
+      && (r.port == null || f.port == null || Number(r.port) === Number(f.port))
+      && (r.detail ?? r.title) != null && String(r.detail ?? r.title) === text);
+    if (i < 0) return true;
+    used.add(i);
+    return false;
+  });
+}
+
 /**
  * (s1b) What this run's saved records say each service check measured — the oracle the delta reads to decide whether a
  * flag row's absence on one side is a fix, and its presence on the other new. Null when the raw carries no concluded
  * service set: no oracle, never "nothing flagged".
  */
-export function serviceFlagStatesOf(raw) {
+export function serviceFlagStatesOf(raw, { now = null } = {}) {
   const r = raw?.conclusion?.result;
   if (!r || !Array.isArray(r.services)) return null;
+  const opts = { now: validTime(now) ?? new Date() };
   return {
-    services: r.services.map((s) => ({ port: Number(s?.port), transport: transportOfLabel(s?.protocol), ...serviceFlagState(s) })),
-    ...hostFlagState(raw.conclusion),
+    services: r.services.map((s) => ({ port: Number(s?.port), transport: transportOfLabel(s?.protocol), ...serviceFlagState(s, opts) })),
+    ...hostFlagState(raw.conclusion, opts),
   };
 }
+const validTime = (t) => {
+  const d = t instanceof Date ? t : (typeof t === 'string' && t ? new Date(t) : null);
+  return d && !Number.isNaN(d.getTime()) ? d : null;
+};
 
 // What the PORT SCANNER recorded on this host (EE 1.1.0 build 12) — the delta's port-state oracle. Present only when
 // 003's status on the host reads exactly `ran` AND its result carries both TCP lists; otherwise null, which the delta
@@ -746,10 +776,10 @@ export function eeStageOf(raw) {
   return loadError || enrichmentError ? { loadError, enrichmentError } : null;
 }
 
-function shapeHost(host, dir, raw) {
+function shapeHost(host, dir, raw, { now = null } = {}) {
   const envelopes = Array.isArray(raw.results) ? raw.results : [];
   const up = envelopes.some((e) => e?.result?.up === true);
-  const findings = shapeHostFindings(host, raw, raw?.__findingQueue ?? []);
+  const findings = shapeHostFindings(host, raw, raw?.__findingQueue ?? [], { now });
   return {
     host, dir, up, findings,
     pluginStatus: Array.isArray(raw.pluginStatus) ? raw.pluginStatus : [],
@@ -765,7 +795,7 @@ function shapeHost(host, dir, raw) {
     portScan: portScanOf(raw),
     udpServices: udpServicesOf(raw),
     services: servicesOf(raw),
-    flagStates: serviceFlagStatesOf(raw),
+    flagStates: serviceFlagStatesOf(raw, { now }),
     eeStage: eeStageOf(raw),
   };
 }
@@ -876,7 +906,7 @@ async function finishLoadingRecord(outRoot, rec, allowPartial) {
     if (Object.keys(census.unread).length) {
       unreadByHost.push({ host, unread: census.unread, premiseFailures: census.premiseFailures });
     }
-    hosts.push(shapeHost(host, dir, { ...raw, __findingQueue: findingQueue }));
+    hosts.push(shapeHost(host, dir, { ...raw, __findingQueue: findingQueue }, { now: rec.startedAt ?? null }));
   }
 
   const requested = (rec.hostsRequested ?? []).length;

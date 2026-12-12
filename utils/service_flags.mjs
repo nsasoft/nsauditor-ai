@@ -88,7 +88,7 @@ const GRADED = [
   { key: 'certSelfSigned', label: 'a self-signed certificate', token: 'cert_self_signed',
     grade: (s) => once(s.certSelfSigned === true && s.certAudit == null, () => finding('Medium', 'Self-signed TLS certificate',
       'tls-self-signed-certificate')) },
-  { key: 'certExpiry', label: 'an expired certificate', token: 'cert_expired',
+  { key: 'certExpiry', label: 'an expired certificate', token: 'cert_expired', clockDependent: true,
     grade: (s, { now }) => once(Boolean(s.certExpiry) && s.certAudit == null && new Date(s.certExpiry) < now,
       () => finding('High', 'Expired TLS certificate', 'tls-expired-certificate', `The certificate expired ${s.certExpiry}.`)) },
   // provisional — operator ruling pending: High is this product's rung for anonymous ENUMERATION, one below anonymous access.

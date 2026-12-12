@@ -22,7 +22,7 @@ import path from 'node:path';
 import concluder from '../plugins/result_concluder.mjs';
 import { writeRunStart, appendHostWritten, finalizeRunRecord } from '../utils/run_record.mjs';
 import { sealRunRecord } from '../utils/run_chain.mjs';
-import { loadRun, countHostFindings, FINDINGS_COUNT_BASIS } from '../utils/report_inputs.mjs';
+import { loadRun, countHostFindings, FINDINGS_COUNT_BASIS, shapeHostFindings } from '../utils/report_inputs.mjs';
 import { renderExecutiveReport } from '../utils/executive_report.mjs';
 import { buildScanDelta } from '../utils/scan_delta.mjs';
 import { SERVICE_FLAGS, FLAGS_REPORTED_BY_PRODUCER, AGENT_FLAG_RESTATEMENTS, conclusionFindings } from '../utils/service_flags.mjs';
@@ -44,11 +44,10 @@ const agentEntry = (source, raw, { port = 21, title = 'Anonymous FTP login', sev
 
 let n = 0;
 async function writeRun({ services, results = [], plugins = ['070'], queue = null, tier = 'community', ceVersion = '1.6.0',
-  eeVersion = null, conclusion = true }) {
+  eeVersion = null, conclusion = true, startedAt = '2026-12-12T11:00:00.000Z' }) {
   n += 1;
   const outRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nsa-s1b-'));
   const runId = `20261212T1100${String(n).padStart(2, '0')}Z-${String(n).padStart(6, '0')}`;
-  const startedAt = '2026-12-12T11:00:00.000Z';
   await writeRunStart(outRoot, { runId, startedAt, hostsRequested: [HOST], pluginsRequested: plugins, portsRequested: null,
     tier, ceVersion, eeVersion });
   const dir = `d-${runId}`;
@@ -215,4 +214,83 @@ test('the history count reads the flags, under a moved basis (loader-shaped-v3);
   const d = computeDiff(line(2, FINDINGS_COUNT_BASIS), line(0, 'loader-shaped-v2'));
   assert.deepEqual([d.findingsNotComparable, d.findingsNotComparableReason, d.newFindings], [true, 'basis-changed', null],
     'a v2 line and a v3 line are not differenced');
+});
+
+// ── GRADED AT THE RUN'S SCAN TIME (architect G1 on dec6a94) ─────────────────────────────────────────────────────────
+const tlsRec = (certExpiry) => ({ port: 443, protocol: 'tcp', service: 'https', status: 'open', source: 'tls-scanner', tls: true, certExpiry });
+const EXPIRY = '2026-06-01T00:00:00.000Z';
+
+test('G1: a saved run is graded at its own scan time — a certificate that expired AFTER the scan is not expired on its page', async () => {
+  const { model } = await writeRun({ services: [tlsRec(EXPIRY)], plugins: ['011'], startedAt: '2026-01-01T00:00:00.000Z' });
+  assert.ok(new Date() > new Date(EXPIRY), 'positive control: graded at load time, the certificate would read expired');
+  assert.equal(flagRows(model).filter((f) => f.serviceFlag === 'certExpiry').length, 0);
+  const html = (at) => renderExecutiveReport(model, {}, { renderedAt: new Date(at) });
+  assert.deepEqual(bars(html('2026-01-02T00:00:00Z')), bars(html('2027-01-02T00:00:00Z')), 'one chart, whatever day it is rendered');
+});
+
+test('G1: a certificate that expired BETWEEN two runs reads NEW in --since (each side graded at its own scan time)', async () => {
+  const a = await writeRun({ services: [tlsRec(EXPIRY)], plugins: ['011'], startedAt: '2026-01-01T00:00:00.000Z' });
+  const b = await writeRun({ services: [tlsRec(EXPIRY)], plugins: ['011'], startedAt: '2026-07-01T00:00:00.000Z' });
+  assert.equal(flagRows(b.model).filter((f) => f.serviceFlag === 'certExpiry').length, 1, 'positive control: expired at B\'s scan');
+  const d = buildScanDelta({ baseline: side(a), current: side(b) });
+  assert.deepEqual(d.newFindings.map((f) => f.serviceFlag), ['certExpiry']);
+});
+
+test('G1: with no recorded scan time the row is graded when the report is made, and says so', () => {
+  const raw = { results: [{ id: '011', name: 'TLS Scanner', result: { up: true } }],
+    conclusion: { result: { services: [tlsRec('2001-01-01T00:00:00.000Z')], evidence: [] } } };
+  const [row] = shapeHostFindings(HOST, raw, [], { now: null }).filter((f) => f.serviceFlag === 'certExpiry');
+  assert.match(row.detail, /Graded when this report was made: the run recorded no scan time\./);
+  const [timed] = shapeHostFindings(HOST, raw, [], { now: '2026-12-12T00:00:00Z' }).filter((f) => f.serviceFlag === 'certExpiry');
+  assert.doesNotMatch(timed.detail, /Graded when this report was made/);
+});
+
+// ── THE DECLARED THREE, PER FINDING (architect G2 on dec6a94) ───────────────────────────────────────────────────────
+// Each producer's own result runs through the REAL concluder (its adapter) and the REAL loader: every finding its flag
+// carries is matched to one row the producer wrote, so none is shaped a second time. Result shapes as in
+// tests/concluder_reaches_every_adapter.test.mjs.
+const cert = { expired: false, daysToExpiry: 90, selfSigned: true, hostnameValid: false, subject: 'CN=x', issuer: 'CN=x', names: [],
+  validFrom: '', validTo: '', signatureAlgorithm: 'sha256', keyType: 'RSA', keyBits: 2048 };
+const auditor = (port, issues) => ({ up: true, portResults: [{ port, service: 'https', severity: 'high', certificate: cert,
+  negotiation: { protocol: 'TLSv1.2', cipher: 'X', forwardSecrecy: false }, chain: { depth: 1 }, authorized: false, issues }] });
+const TRIBE = { up: true, overallSeverity: 'critical', summary: { critical: 1, high: 1, medium: 0 }, serverInfo: { name: 'tribe' },
+  findings: { auth: [{ severity: 'critical', check: 'no_auth', detail: 'no auth on the API' }],
+    debug: [{ severity: 'high', check: 'debug_endpoint', detail: '/debug open' }],
+    health: [{ severity: 'pass', check: 'health_ok', detail: 'fine' }] } };
+const DNSSEC = { up: true, overallSeverity: 'high', summary: { actionable: 3 },
+  details: { spfRecord: null, dmarcRecord: null, dkimSelectors: [], dnssec: { hasDNSKEY: false } },
+  findings: { spf: [{ severity: 'high', check: 'missing_spf', detail: 'no SPF record' }],
+    dmarc: [{ severity: 'high', check: 'missing_dmarc', detail: 'no DMARC record' }],
+    ns: [{ severity: 'medium', check: 'single_ns', detail: 'one NS' }], mx: [{ severity: 'pass', check: 'mx_ok', detail: 'fine' }] } };
+const DNS_009 = { id: '009', name: 'dns_scanner', result: { up: true, program: 'BIND', version: '9.18',
+  data: [{ probe_port: 53, probe_protocol: 'udp', probe_info: 'version.bind' }] } };
+const through = async (results) => {
+  const c = await concluder.run(results);
+  const raw = { results, conclusion: { result: c } };
+  return { graded: conclusionFindings({ result: c }, HOST), rows: shapeHostFindings(HOST, raw, [], { now: '2026-12-12T00:00:00Z' }) };
+};
+for (const [label, key, results] of [
+  ['040 (TLS-certificate audit)', 'certAudit', [{ id: '040', name: 'TLS Certificate & Cipher Auditor', result: auditor(8443, [
+    { severity: 'high', check: 'hostname_mismatch', detail: 'hostname mismatch' }, { severity: 'info', check: 'not_tls13', detail: 'not actionable' }]) }]],
+  ['050 (debug-endpoint audit)', 'tribeHealth', [{ id: '050', name: 'TRIBE v2 Neural API Security Probe', result: TRIBE }]],
+  ['060 (DNS-security audit) on a 53/udp service', 'dnsSecurity', [DNS_009, { id: '060', name: 'DNS Security Auditor', result: DNSSEC }]],
+  ['060 (DNS-security audit) in evidence (no 53/udp service)', 'dnsSecurity', [{ id: '060', name: 'DNS Security Auditor', result: DNSSEC }]],
+]) {
+  test(`G2: ${label} — every finding its flag carries matches one row the producer wrote; zero shaped twice`, async () => {
+    const { graded, rows } = await through(results);
+    assert.ok(graded.filter((f) => f.key === key).length >= 1, 'positive control: the adapter landed the flag and the table grades it');
+    assert.deepEqual(rows.filter((f) => f.serviceFlag === key).map((f) => f.title), []);
+  });
+}
+
+test('G2: three unrelated 040 rows on 443 do NOT cover two flag findings on 8443 — those two are shaped', async () => {
+  const on443 = auditor(443, ['a', 'b', 'c'].map((x) => ({ severity: 'high', check: `other_${x}`, detail: `unrelated ${x}` })));
+  const rec8443 = { port: 8443, protocol: 'tcp', service: 'https', status: 'open', source: 'tls-cert-auditor',
+    certAudit: { issues: [{ severity: 'high', check: 'cert_expired', detail: 'expired' }, { severity: 'high', check: 'weak_key', detail: 'weak key' }] } };
+  const raw = { results: [{ id: '040', name: 'TLS Certificate & Cipher Auditor', result: on443 }],
+    conclusion: { result: { services: [rec8443], evidence: [] } } };
+  const rows = shapeHostFindings(HOST, raw, [], { now: '2026-12-12T00:00:00Z' });
+  assert.equal(rows.filter((f) => f.plugin === '040' && f.port === 443).length, 3, 'positive control: the three 443 rows');
+  assert.deepEqual(rows.filter((f) => f.serviceFlag === 'certAudit').map((f) => [f.port, f.title]).sort(),
+    [[8443, 'TLS certificate: expired'], [8443, 'TLS certificate: weak key']]);
 });
