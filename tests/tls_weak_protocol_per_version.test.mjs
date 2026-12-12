@@ -190,9 +190,12 @@ test('(co) reversed: a version the earlier run did not offer never reads NEW (no
 });
 
 // Measured before the fix (v543): with every listed name refused, 011 writes no service record for the port (an evidence
-// row, status unknown, and `failedPorts`), and `report --since` read the earlier run's weak-protocol and self-signed
-// findings there RESOLVED, with or without the Port Scanner's open-port reading; the history line read them not compared
-// ("the service is not in this scan"). The loader now reads 011's `failedPorts`: every 011 row at that port is
+// row, status unknown, and `failedPorts`). Where nothing else records the port, `report --since` read the earlier run's
+// weak-protocol and self-signed findings there RESOLVED (driven through the CLI with `--plugins 011`: record
+// Z/v543/tls-versions-since/drive-allrefused-011-only.out.txt); the history line read them not compared ("the service is
+// not in this scan"). The Port Scanner reading in this file is a stub with no data rows, so it leaves no record either. A
+// real Port Scanner's record stays on the port, and before the fix --since read "the check did not run on this service"
+// there (Z/v543/tls-versions-since-before/, R6). The loader now reads 011's `failedPorts`: every 011 row at that port is
 // `no-version-offered`. (A CLI scan whose Port Scanner reading gives the port a service record: the next leg and the
 // v543 record.)
 for (const withPortScanner of [false, true]) {
