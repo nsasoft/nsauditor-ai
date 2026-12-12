@@ -31,14 +31,17 @@ test('client-side refusals carry no information; the transport failures on the w
   assert.equal(await infoFor('client-side-then-reset'), 'ECONNRESET');
 });
 
-test('every attempt refused client-side → nothing reached the wire, no class is invented → "No TLS supported"', async () => {
-  assert.equal(await infoFor('all-client-side'), 'No TLS supported');
+// (cp) fold, architect [95530b] G1: no attempt got an answer, so the row names every version as not measured (Community
+// 1.6.0); the row read "No TLS supported" alone before. Still no transport class, and no code in the bit: Enterprise's
+// input-gap check reads this up:false row as it did (not a transport failure).
+test('every attempt refused client-side → nothing reached the wire, no class is invented → "No TLS supported", every version not measured', async () => {
+  assert.equal(await infoFor('all-client-side'), 'No TLS supported | no answer, not measured: TLSv1, TLSv1.1, TLSv1.2, TLSv1.3');
 });
 
 test('two transport classes across versions → both, in the order first seen', async () => {
   assert.equal(await infoFor('mixed-transport'), 'ECONNRESET, ETIMEDOUT');
 });
 
-test('an error with no code → no class is invented → "No TLS supported"', async () => {
-  assert.equal(await infoFor('codeless'), 'No TLS supported');
+test('an error with no code → no class is invented → "No TLS supported", every version not measured ((cp) G1)', async () => {
+  assert.equal(await infoFor('codeless'), 'No TLS supported | no answer, not measured: TLSv1, TLSv1.1, TLSv1.2, TLSv1.3');
 });
