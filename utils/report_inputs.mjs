@@ -26,7 +26,8 @@ import {
 import { CE_RETENTION_MS } from './scan_history.mjs';
 import { canonicalHost } from './cloud_providers.mjs';
 import { isUdpTransport, TRANSPORT_OF_LABEL, isScopeStatement, portBasisOf } from './scan_delta.mjs';
-import { conclusionFindings, rowOf, FLAGS_REPORTED_BY_PRODUCER, agentRestatement, serviceFlagState, hostFlagState }
+import { conclusionFindings, rowOf, FLAGS_REPORTED_BY_PRODUCER, agentRestatement, serviceFlagState, hostFlagState,
+  noTlsVersionOfferedChecks }
   from './service_flags.mjs';
 
 const refuse = (reason, message) => ({ ok: false, reason, message });
@@ -705,10 +706,20 @@ export function serviceFlagStatesOf(raw, { now = null } = {}) {
   const r = raw?.conclusion?.result;
   if (!r || !Array.isArray(r.services)) return null;
   const opts = { now: validTime(now) ?? new Date() };
-  return {
-    services: r.services.map((s) => ({ port: Number(s?.port), transport: transportOfLabel(s?.protocol), ...serviceFlagState(s, opts) })),
-    ...hostFlagState(raw.conclusion, opts),
-  };
+  const services = r.services.map((s) => ({ port: Number(s?.port), transport: transportOfLabel(s?.protocol), ...serviceFlagState(s, opts) }));
+  // (co) A TCP port where 011 offered no version (`failedPorts`, written since Community 1.6.0) has no 011 service record,
+  // so its checks are said here: not offered, never fixed or new. A service record another producer wrote on that port
+  // keeps its own checks; 011's rows are added where it has none.
+  const tls011 = (Array.isArray(raw?.results) ? raw.results : []).find((e) => String(e?.id) === '011')?.result;
+  for (const f of Array.isArray(tls011?.failedPorts) ? tls011.failedPorts : []) {
+    const port = Number(f?.port);
+    if (!Number.isInteger(port) || port <= 0) continue;
+    const none = noTlsVersionOfferedChecks();
+    const at = services.find((s) => s.port === port && s.transport === 'tcp');
+    if (at) at.checks = { ...none, ...at.checks };
+    else services.push({ port, transport: 'tcp', flags: [], checks: none });
+  }
+  return { services, ...hostFlagState(raw.conclusion, opts) };
 }
 const validTime = (t) => {
   const d = t instanceof Date ? t : (typeof t === 'string' && t ? new Date(t) : null);

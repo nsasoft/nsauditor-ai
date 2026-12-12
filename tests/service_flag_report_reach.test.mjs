@@ -314,28 +314,32 @@ test('G2: three unrelated 040 rows on 443 do NOT cover two flag findings on 8443
     [[8443, 'TLS certificate: expired'], [8443, 'TLS certificate: weak key']]);
 });
 
-// PINNED, NOT ENDORSED (architect [dc73f0] G1 on 1a58189, board (co)): weakProtocols is measured per ROW (`tls === true`,
-// tlsMeasured in utils/service_flags.mjs), not per version. Where the later run's list left a version unprobed — a
-// misspelt name in its place (011 now names it "not probed"), or a list narrowed on purpose — the earlier run's finding for
-// that version reads RESOLVED in `report --since` and CLEARED on the history line, though the version was never offered.
-// The 1.6.0 CHANGELOG states it. Records as the fixed 011 writes them, through its own concluder. When weakProtocols is
-// measured per version, this fails: re-state the CHANGELOG sentence, do not delete the leg.
-test('PINNED, NOT ENDORSED (co): a version the later run did not probe reads RESOLVED in --since and CLEARED on the history line', async () => {
+// (co), RE-STATED (it was PINNED, NOT ENDORSED: architect [dc73f0] G1 on 1a58189; operator ruling 2026-12-12 "Fix now in
+// 1.6.0"). weakProtocols was measured per ROW, so a version the later run's list left unprobed (a misspelt name in its
+// place, or a list narrowed on purpose) read RESOLVED in `report --since` and CLEARED on the history line. 011's record
+// now carries the versions it offered (`tlsVersionsOffered`) and the row is measured per version: that finding is NOT
+// COMPARABLE, with a reason that says the version was not offered. Records as 011 writes them, through its own concluder.
+// The other quadrants, against real servers: tests/tls_weak_protocol_per_version.test.mjs.
+test('(co) a version the later run did not offer reads NOT COMPARABLE in --since and NOT COMPARED on the history line, never resolved or cleared', async () => {
   const { conclude: c011 } = await import('../plugins/tls_scanner.mjs');
-  const rec = async (versions, notProbed) => (await c011({ host: HOST, result: { data: [{ probe_protocol: 'tcp', probe_port: 443,
+  const rec = async (versions, offered, notProbed) => (await c011({ host: HOST, result: { data: [{ probe_protocol: 'tcp', probe_port: 443,
     probe_service: 'https', probe_info: `TLS: ${versions.join(', ')}`, tlsEvidence: { tls: true, supportedVersions: versions, ciphers: {},
-      ...(notProbed ? { notProbed } : {}) } }] } }))[0];
-  const before = await rec(['TLSv1', 'TLSv1.1', 'TLSv1.2', 'TLSv1.3']);
-  const after = await rec(['TLSv1.1', 'TLSv1.2', 'TLSv1.3'], ['TLSv1.0']);
+      versionsOffered: offered, ...(notProbed ? { notProbed } : {}) } }] } }))[0];
+  const all = ['TLSv1', 'TLSv1.1', 'TLSv1.2', 'TLSv1.3'];
+  const before = await rec(all, all);
+  const after = await rec(['TLSv1.1', 'TLSv1.2', 'TLSv1.3'], ['TLSv1.1', 'TLSv1.2', 'TLSv1.3'], ['TLSv1.0']);
   assert.deepEqual([before.weakProtocols, after.weakProtocols], [['TLSv1', 'TLSv1.1'], ['TLSv1.1']], 'premise: the records 011 writes');
+  assert.deepEqual(after.tlsVersionsOffered, ['TLSv1.1', 'TLSv1.2', 'TLSv1.3']);
   const a = await writeRun({ services: [before], plugins: ['011'] });
   const b = await writeRun({ services: [after], plugins: ['011'] });
   const d = buildScanDelta({ baseline: side(a), current: side(b) });
-  assert.deepEqual(d.resolved.map((f) => f.title), ['Weak TLS protocol enabled: TLSv1'], 'report --since: RESOLVED');
-  assert.deepEqual(d.notComparable.filter((f) => f.serviceFlag === 'weakProtocols'), []);
+  assert.deepEqual(d.resolved.filter((f) => f.serviceFlag === 'weakProtocols'), [], 'report --since: not RESOLVED');
+  assert.deepEqual(d.notComparable.filter((f) => f.serviceFlag === 'weakProtocols').map((f) => f.detail),
+    ['the TLS scanner did not offer TLSv1 in this run, so this finding is NOT reported as fixed.']);
   const line = (svc) => ({ findingsCount: 0, findingsCountBasis: FINDINGS_COUNT_BASIS, tier: 'community', services: [historyServiceEntry(svc)],
     ...historyHostEntry({ result: { services: [svc], evidence: [] } }) });
   const h = computeDiff(line(after), line(before));
   const at443 = h.changedFlags.find((c) => c.port === 443);
-  assert.deepEqual(at443?.cleared, ['weakProtocols:TLSv1'], `history line: CLEARED: ${JSON.stringify(h.changedFlags)}`);
+  assert.deepEqual(at443?.cleared, [], `history line: not CLEARED: ${JSON.stringify(h.changedFlags)}`);
+  assert.deepEqual(at443?.notCompared, [{ id: 'weakProtocols:TLSv1', reason: 'the TLS scanner did not offer TLSv1 this run' }]);
 });

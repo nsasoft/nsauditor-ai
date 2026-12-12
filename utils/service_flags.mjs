@@ -162,6 +162,14 @@ function dnsChecksMeasured(s) {
   return { tried, notTried: 'check-not-measured' };
 }
 const tlsMeasured = (s) => (s.tls === true ? true : 'no-handshake');
+// (co), Community 1.6.0 (operator ruling 2026-12-12 "Fix now in 1.6.0"): a weak protocol is measured PER VERSION — only a
+// version 011 offered this run (`tlsVersionsOffered`) was measured, so a version a narrowed or misspelt
+// TLS_SCANNER_VERSIONS left out is NOT COMPARED, never resolved, cleared or new. A record without the field (saved by
+// Community 1.5.0 or earlier) reads per row, as it did.
+const tlsVersionsMeasured = (s) => {
+  if (s.tls !== true) return 'no-handshake';
+  return Array.isArray(s.tlsVersionsOffered) ? { tried: s.tlsVersionsOffered.map(String), notTried: 'not-offered' } : true;
+};
 const TLS_011 = { id: '011', source: 'tls-scanner', marker: 'tls' };
 const CERT_CID = { cert_expired: 'certificate:expired', self_signed: 'certificate:self_signed' };
 // 050 (EE Z-1 C-4, v388 3): an up probe that left a reply's body unread — `tribeHealth.notRead`, listed where a check would
@@ -183,7 +191,7 @@ const COMPARISON = {
     measured: (s) => (Array.isArray(s.communitiesTried) ? { tried: [...s.communitiesTried] } : 'not-recorded') },
   weakAlgorithms: { producer: { id: '002', source: 'ssh', marker: 'weakAlgorithms' }, cid: (i) => `weakAlgorithms:${i}`,
     owns: prefixed('weakAlgorithms'), measured: (s) => (s.algorithms != null ? true : 'no-algorithms') },
-  weakProtocols: { producer: TLS_011, cid: (i) => `weakProtocols:${i}`, owns: prefixed('weakProtocols'), measured: tlsMeasured },
+  weakProtocols: { producer: TLS_011, cid: (i) => `weakProtocols:${i}`, owns: prefixed('weakProtocols'), measured: tlsVersionsMeasured },
   weakCiphers: { producer: TLS_011, cid: (i) => `weakCiphers:${i}`, owns: prefixed('weakCiphers'), measured: tlsMeasured,
     absenceProves: false },
   dangerousMethods: { producer: { id: '006', source: 'http', marker: 'methodsTested' }, cid: (i) => `dangerousMethods:${i}`,
@@ -234,6 +242,8 @@ export const NOT_COMPARED_REASONS = Object.freeze({
   'no-allow-header': () => 'no Allow header was read this run',
   'no-algorithms': () => 'the SSH algorithms were not collected this run',
   'no-handshake': () => 'no TLS handshake was observed this run',
+  'not-offered': (item) => `the TLS scanner did not offer ${item} this run`,
+  'no-version-offered': () => 'the TLS scanner offered no TLS version on this port this run',
   'negotiated-only': () => 'the cipher each TLS version negotiated — an empty list is not proof that no weak cipher is accepted',
   'not-tried': (item) => `${item} was not tried this run`,
   'payload-down': () => 'the debug-endpoint probe did not complete this run',
@@ -244,6 +254,15 @@ export const NOT_COMPARED_REASONS = Object.freeze({
   // producer that records it today.
   'check-not-measured': () => 'the DNS check that produces it was not measured this run — its DNS lookup failed (a timeout, SERVFAIL or a refused resolver), or the check was off',
 });
+/**
+ * (co) The service-check state of a port where 011 offered NO version (every name on its list refused; its result's
+ * `failedPorts`): 011 writes no service record there, so without this a comparison read the port's earlier 011 findings
+ * as fixed. Every 011 row is not measured: the weak protocols per version (none offered), the rest as a row.
+ */
+export function noTlsVersionOfferedChecks() {
+  return Object.fromEntries(SERVICE_FLAGS.filter((r) => r.producer?.id === TLS_011.id)
+    .map((r) => [r.key, r.key === 'weakProtocols' ? { tried: [], notTried: 'not-offered' } : 'no-version-offered']));
+}
 /** The version of what a history line records about service checks. Absent on a line written before 1.3.0. v2 keys a
  *  DNS-security finding that fires once per object on that object as well: `dnsSecurity:<check>@<object>`. */
 export const FLAGS_BASIS = 'service-flags-v2';

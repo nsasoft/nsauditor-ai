@@ -185,6 +185,7 @@ export default {
         isTLSService: false,
         supportsOld: false,
         notProbed: [],
+        versionsOffered: [],
         hostname: hostname || null
       };
 
@@ -253,6 +254,9 @@ export default {
           continue;
         }
         attempts.push({ success: !!res.success, code: res.success ? null : (res.code ?? null) });
+        // (co), Community 1.6.0: the versions OFFERED — a name that reached the wire, whatever the server answered — so a
+        // weak-protocol finding is compared only where both runs offered its version (utils/service_flags.mjs).
+        if (!result.versionsOffered.includes(v)) result.versionsOffered.push(v);
         if (res.success) {
           const proto = res.protocol || v;
           result.supportedVersions.push(proto);
@@ -306,7 +310,7 @@ export default {
         return { probe_protocol: 'tcp', probe_port: r.port, probe_service: r.service, probe_info: `NOT MEASURED — ${notProbed}`,
           response_banner: JSON.stringify({ ciphers: {}, debug: debug ? r.errors : undefined }),
           tlsEvidence: { tls: false, measured: false, supportedVersions: [], ciphers: {}, certExpiry: null, certSelfSigned: false,
-            notProbed: r.notProbed.map((n) => n.version) } };
+            notProbed: r.notProbed.map((n) => n.version), versionsOffered: [] } };
       }
       const infoBits = [];
       if (r.transportClass) infoBits.push(r.transportClass);
@@ -328,7 +332,9 @@ export default {
           ciphers: r.ciphers,
           certExpiry: r.certExpiry || null,
           certSelfSigned: r.certSelfSigned === true,
-          ...(r.notProbed.length ? { notProbed: r.notProbed.map((n) => n.version) } : {})
+          // Absent on the debug row of a port whose probe threw (it offered nothing this code can name).
+          ...(Array.isArray(r.versionsOffered) ? { versionsOffered: [...r.versionsOffered] } : {}),
+          ...(r.notProbed?.length ? { notProbed: r.notProbed.map((n) => n.version) } : {})
         }
       };
     });
@@ -381,6 +387,9 @@ export async function conclude({ host, result }) {
       contract = {
         tls: true, // status === 'open' ⇒ a handshake was observed
         weakProtocols,
+        // (co): the versions this run offered, read by the weak-protocol comparison; absent on evidence written before
+        // Community 1.6.0, where that comparison reads the row as a whole, as it did.
+        ...(Array.isArray(ev.versionsOffered) ? { tlsVersionsOffered: ev.versionsOffered.map(String) } : {}),
         weakCiphers,
         certSelfSigned: ev.certSelfSigned === true,
         ...(ev.certExpiry ? { certExpiry: ev.certExpiry } : {})
