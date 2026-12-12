@@ -72,8 +72,9 @@ async function tryIcmpTimestamp(host, timeoutMs) {
 
 /**
  * TCP ACK probe on common ports (80, 443).
- * A successful connect OR ECONNREFUSED (RST) both mean the host is up.
- * Returns { alive, port, info }.
+ * A successful connect OR ECONNREFUSED (RST) both mean the host is up; only a successful connect means the PORT is open
+ * (N298: a reset is a closed port, and it never enters the open set).
+ * Returns { alive, open, port, info }.
  */
 function tryTcpAckProbe(host, port, timeoutMs) {
   return new Promise((resolve) => {
@@ -84,22 +85,22 @@ function tryTcpAckProbe(host, port, timeoutMs) {
 
     socket.on("connect", () => {
       cleanup();
-      resolve({ alive: true, port, info: `TCP connect to port ${port} — host up` });
+      resolve({ alive: true, open: true, port, info: `TCP connect to port ${port} — host up` });
     });
 
     socket.on("error", (err) => {
       cleanup();
       if (err.code === "ECONNREFUSED") {
-        // RST received — host is alive
-        resolve({ alive: true, port, info: `TCP RST on port ${port} — host up` });
+        // RST received — host is alive, the port is closed
+        resolve({ alive: true, open: false, port, info: `TCP RST on port ${port} — host up, port closed` });
       } else {
-        resolve({ alive: false, port, info: `TCP probe port ${port} — ${err.code || err.message}` });
+        resolve({ alive: false, open: false, port, info: `TCP probe port ${port} — ${err.code || err.message}` });
       }
     });
 
     socket.on("timeout", () => {
       cleanup();
-      resolve({ alive: false, port, info: `TCP probe port ${port} — timeout` });
+      resolve({ alive: false, open: false, port, info: `TCP probe port ${port} — timeout` });
     });
 
     socket.connect(port, host);
@@ -232,11 +233,12 @@ export default {
           if (tcpResult.alive) {
             up = true;
             probeMethod = "tcp-ack";
-            // Propagate confirmed port to shared context so downstream
+            // Propagate a port that ACCEPTED the connect to the shared context so downstream
             // plugins gated on tcp_open (HTTP Probe, Webapp Detector, etc.)
-            // can run without waiting for a full port scan.
+            // can run without waiting for a full port scan. A reset proves the host up and the
+            // port closed, so it is never added (N298: it was, and a closed port read open).
             const ctx = opts?.context;
-            if (ctx?.tcpOpen && typeof ctx.tcpOpen.add === "function") {
+            if (tcpResult.open === true && ctx?.tcpOpen && typeof ctx.tcpOpen.add === "function") {
               ctx.tcpOpen.add(port);
             }
             break; // No need to probe further

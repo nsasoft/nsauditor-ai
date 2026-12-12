@@ -212,9 +212,10 @@ test("Ping Checker: context.tcpOpen not mutated when echo succeeds (no fallback 
   }
 });
 
-test("Ping Checker: TCP ACK propagates confirmed port to context.tcpOpen on localhost", async () => {
+test("Ping Checker: TCP ACK propagates an ACCEPTED port to context.tcpOpen on localhost, never a reset one (N298)", async () => {
   // On localhost, port 80 will get ECONNREFUSED (RST) or connect (web server).
-  // Both mean alive=true in the TCP ACK path. We need echo to fail so
+  // Both mean alive=true in the TCP ACK path; only a connect means the port is open (N298, driven deterministically in
+  // tests/ping_checker_rst_is_not_open.test.mjs). We need echo to fail so
   // fallback fires. Use an IPv6 loopback alias (::1) which some systems
   // won't respond to ICMP for, or use the plugin against a local IP.
   //
@@ -241,8 +242,13 @@ test("Ping Checker: TCP ACK propagates confirmed port to context.tcpOpen on loca
       d => d.probe_protocol === "tcp-ack" && /connect|RST/i.test(d.probe_info)
     );
     assert.ok(confirmedRow, "Should have a TCP ACK evidence row confirming host up");
-    assert.ok(context.tcpOpen.has(confirmedRow.probe_port),
-      `context.tcpOpen should contain port ${confirmedRow.probe_port} after TCP ACK confirmed it`);
+    if (/RST/.test(confirmedRow.probe_info)) {
+      assert.equal(context.tcpOpen.has(confirmedRow.probe_port), false,
+        `a reset on port ${confirmedRow.probe_port} is a closed port: it must not enter context.tcpOpen`);
+    } else {
+      assert.ok(context.tcpOpen.has(confirmedRow.probe_port),
+        `context.tcpOpen should contain port ${confirmedRow.probe_port} after TCP connect accepted it`);
+    }
   } else {
     // Echo succeeded — covered by the previous test
     assert.equal(res.probeMethod, "echo");
