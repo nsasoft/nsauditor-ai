@@ -31,6 +31,7 @@
 
 import http from 'node:http';
 import https from 'node:https';
+import { mapLimit } from '../utils/concurrency.mjs';
 
 /* ------------------------------ constants ------------------------------ */
 
@@ -55,6 +56,22 @@ export const MCP_FLAG_SEVERITY = Object.freeze({
 
 // MCP RPC method paths (in priority order — try canonical mountpoints first)
 export const MCP_PROBE_PATHS = ['/', '/mcp', '/jsonrpc', '/sse', '/messages'];
+
+// Open TCP ports the port scan found in this range join the candidates (research §2.2: MCP servers' usual range).
+export const MCP_DYNAMIC_PORT_MIN = 3000;
+export const MCP_DYNAMIC_PORT_MAX = 9000;
+
+// A probe call ends when it makes no progress for the probe timeout (MCP_PROBE_TIMEOUT_MS overrides the default) —
+// connecting included — and MCP_PROBE_CAP_FACTOR × that timeout after it started, however the server keeps it going.
+// The SSE check's timeout is the smaller of the probe timeout and MCP_SSE_CHECK_MAX_MS.
+export const MCP_PROBE_TIMEOUT_MS_DEFAULT = 2000;
+export const MCP_PROBE_CAP_FACTOR = 3;
+export const MCP_SSE_CHECK_MAX_MS = 1000;
+
+// Candidate ports probed at once. A port's paths stay one after another, in priority order, so the first path that
+// answers still ends that port's probe; only the ports overlap (1.6.0, board (bh)). README's sentence on what 070's
+// budget covers is derived from this number by tests/mcp_scanner_budget.test.mjs.
+export const MCP_PORT_CONCURRENCY = 10;
 
 // Standard HTTPS-conventional ports — try TLS first on these
 const HTTPS_CONVENTIONAL = new Set([443, 8443]);
@@ -100,12 +117,30 @@ function httpRequest({ host, port, path, method, body, headers, timeoutMs, isHtt
       ...(body ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } : {}),
       ...(headers || {}),
     };
+    // TWO TIMERS, both armed from the call's start (1.6.0, board (bh)). Through 1.5.0 this was req.setTimeout, which Node
+    // arms only once the socket CONNECTS: a dropped connection waited for the operating system's connect timeout (more
+    // than 20 s, measured), and a server that sent a byte now and then held the call as long as it liked.
+    //   · QUIET: no progress for `timeoutMs` ends the call. Progress is the connection, the TLS handshake, the response
+    //     head and each chunk of its body — so a slow server that keeps answering is read to the end, as before.
+    //   · CAP: MCP_PROBE_CAP_FACTOR × `timeoutMs` after the start ends it, whatever arrives.
+    // The first of a timer, an error or the response's end settles the promise; the later ones are no-ops.
+    let settled = false;
+    let quiet = null;
+    let cap = null;
+    const finish = (v) => { if (settled) return; settled = true; clearTimeout(quiet); clearTimeout(cap); resolve(v); };
+    const cut = () => {
+      finish({ ok: false, status: 0, headers: {}, body: '', error: 'timeout' });
+      req.destroy();
+    };
+    const progress = () => { if (settled) return; clearTimeout(quiet); quiet = setTimeout(cut, timeoutMs); };
     const req = mod.request({ host, port, method, path, headers: reqHeaders, agent }, (res) => {
+      progress();
       let buf = '';
       let cancelled = false;
       // Cap response body to avoid OOM on a hostile server that streams forever
       const MAX_BODY = 32 * 1024;
       res.on('data', (chunk) => {
+        progress();
         if (cancelled) return;
         buf += chunk.toString('utf8');
         if (buf.length > MAX_BODY) {
@@ -115,14 +150,18 @@ function httpRequest({ host, port, path, method, body, headers, timeoutMs, isHtt
         }
       });
       res.on('end', () => {
-        resolve({ ok: true, status: res.statusCode, headers: res.headers, body: buf, error: null });
+        finish({ ok: true, status: res.statusCode, headers: res.headers, body: buf, error: null });
       });
-      res.on('error', (err) => resolve({ ok: false, status: 0, headers: {}, body: '', error: err.message }));
+      res.on('error', (err) => finish({ ok: false, status: 0, headers: {}, body: '', error: err.message }));
     });
-    req.setTimeout(timeoutMs, () => {
-      req.destroy(new Error('timeout'));
+    req.on('error', (err) => finish({ ok: false, status: 0, headers: {}, body: '', error: err.message }));
+    req.on('socket', (socket) => {
+      socket.once('connect', progress);
+      socket.once('secureConnect', progress);
     });
-    req.on('error', (err) => resolve({ ok: false, status: 0, headers: {}, body: '', error: err.message }));
+    // Armed once `req` exists, so a call that throws while being built leaves no timer behind.
+    progress();
+    cap = setTimeout(cut, timeoutMs * MCP_PROBE_CAP_FACTOR);
     if (body) req.write(body);
     req.end();
   });
@@ -199,7 +238,7 @@ function isLoopback(host) {
  * Probe one (host, port, isHttps) combination for MCP. Returns a detection
  * record or null if not MCP.
  */
-async function probePort({ host, port, isHttps, timeoutMs, allowInsecure }) {
+async function probePort({ host, port, isHttps, timeoutMs, allowInsecure, sseCheckMaxMs = MCP_SSE_CHECK_MAX_MS }) {
   const evidence = [];
   const scheme = isHttps ? 'https' : 'http';
 
@@ -256,7 +295,7 @@ async function probePort({ host, port, isHttps, timeoutMs, allowInsecure }) {
         const sseResp = await httpRequest({
           host, port, path, method: 'GET',
           headers: { Accept: 'text/event-stream' },
-          timeoutMs: Math.min(timeoutMs, 1000),
+          timeoutMs: Math.min(timeoutMs, sseCheckMaxMs),
           isHttps, allowInsecure,
         });
         const contentType = sseResp.headers?.['content-type'] || '';
@@ -374,7 +413,18 @@ export default {
   // the first) — and the environment witness could not see it, because the witness measures network latency, not
   // CPU. 120 000 ms is the ceiling. No `budgetBasisSince`: the code did not change, the measurement did, so the older
   // rows still bind.
+  // ── 1.6.0: THE COST WAS MADE BOUNDED, so the older rows measure code that no longer ships (board (bh)) ──────────────
+  // A calm 83 975 ms on the test router (Community 1.5.0, 2026-12-10) put 120 000 ms under 1.5 × its measured maximum,
+  // and the ceiling left no number to raise to. The cost itself was the defect: the probe timeout was armed only once a
+  // connection was made, so a dropped connection waited for the operating system's connect timeout (one port over 20 s
+  // against an unroutable address, measured), port after port; and a server that sent a byte now and then was never
+  // cut. From 1.6.0 a probe ends after the probe timeout without progress (connecting included) and at
+  // MCP_PROBE_CAP_FACTOR × it at the latest, and ports run MCP_PORT_CONCURRENCY at a time. A host's cost is therefore
+  // set by how many candidate ports it offers, not by the test estate: README's sentence on what this budget covers is
+  // DERIVED by tests/mcp_scanner_budget.test.mjs, and Enterprise's budget census keeps the declaration on that
+  // documented basis. `budgetBasisSince` makes only rows produced by Community 1.6.0 or later bind it.
   timeoutMs: 120_000,
+  budgetBasisSince: '1.6.0',
   name: 'MCP Scanner',
   description: 'Detects HTTP/SSE-transport MCP (Model Context Protocol) servers and audits them for cleartext transport, missing authentication, deprecated protocol versions, and Inspector exposure.',
   priority: 70,
@@ -385,7 +435,9 @@ export default {
 
   // run(host, _portIgnored, opts)
   async run(host, _port = 0, opts = {}) {
-    const timeoutMs = parseInt(opts.timeoutMs ?? process.env.MCP_PROBE_TIMEOUT_MS ?? 2000, 10);
+    const timeoutMs = parseInt(opts.timeoutMs ?? process.env.MCP_PROBE_TIMEOUT_MS ?? MCP_PROBE_TIMEOUT_MS_DEFAULT, 10);
+    // Test injection / programmatic override, like opts.candidatePorts: the SSE check's own limit.
+    const sseCheckMaxMs = Number.isFinite(opts.sseCheckMaxMs) && opts.sseCheckMaxMs > 0 ? opts.sseCheckMaxMs : MCP_SSE_CHECK_MAX_MS;
     const allowInsecure = !!(opts.insecureHttps ?? /^(1|true|yes|on)$/i.test(String(process.env.INSECURE_HTTPS || '')));
 
     // Build the candidate port list:
@@ -398,7 +450,7 @@ export default {
       candidatePorts = [...new Set(opts.candidatePorts.filter(Number.isInteger))];
     } else {
       const ctxOpen = (opts.context?.tcpOpen instanceof Set) ? [...opts.context.tcpOpen] : [];
-      const dynamicPorts = ctxOpen.filter(p => p >= 3000 && p <= 9000);
+      const dynamicPorts = ctxOpen.filter(p => p >= MCP_DYNAMIC_PORT_MIN && p <= MCP_DYNAMIC_PORT_MAX);
       candidatePorts = [...new Set([...MCP_CANDIDATE_PORTS, ...dynamicPorts])];
     }
 
@@ -407,10 +459,13 @@ export default {
     const detections = [];
     const data = [];
 
-    for (const port of candidatePorts) {
-      // Try HTTPS first on conventional HTTPS ports, otherwise HTTP
-      const isHttps = HTTPS_CONVENTIONAL.has(port);
-      const detection = await probePort({ host, port, isHttps, timeoutMs, allowInsecure });
+    // The ports run through a bounded pool (MCP_PORT_CONCURRENCY); the rows below are built in candidate-port order,
+    // whatever finished first. Try HTTPS first on conventional HTTPS ports, otherwise HTTP.
+    const probes = await mapLimit(candidatePorts, MCP_PORT_CONCURRENCY, (port) =>
+      probePort({ host, port, isHttps: HTTPS_CONVENTIONAL.has(port), timeoutMs, allowInsecure, sseCheckMaxMs }));
+
+    for (const [i, port] of candidatePorts.entries()) {
+      const detection = probes[i];
 
       // Always-record probe attempt evidence (even when no MCP found) to aid debugging
       data.push({

@@ -7,16 +7,21 @@
 // evidence tree it reads. What this file pins is what CE can derive on its own:
 //   · both declarations sit above the default and inside the ceiling, and resolve to themselves;
 //   · a caller wall still binds them;
-//   · 070's declaration covers the STRUCTURAL cost every target incurs — its static candidate ports ×
-//     its probe paths × its default probe timeout — read from the plugin's own exports and source, so
-//     a port or a path added without the budget growing fails here.
+//   · 070's declaration covers the STRUCTURAL cost every target incurs — its static candidate ports, in rounds of
+//     MCP_PORT_CONCURRENCY (1.6.0, board (bh): the ports overlap in a bounded pool), each round at most a port's worst
+//     case (every path a POST, plus tools/list, plus the SSE check, each held to MCP_PROBE_CAP_FACTOR × its timeout) —
+//     read from the plugin's own exports, so a port, a path or a timeout added without the budget growing fails here.
+//     tests/mcp_scanner_budget.test.mjs DRIVES the plugin to count those requests and derives README's sentence.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { PLUGIN_TIMEOUT_CEILING_MS, resolvePluginTimeoutMs } from '../plugin_manager.mjs';
 import upnp from '../plugins/upnp_scanner.mjs';
-import mcp, { MCP_CANDIDATE_PORTS, MCP_PROBE_PATHS } from '../plugins/mcp_scanner.mjs';
+import mcp, {
+  MCP_CANDIDATE_PORTS, MCP_PROBE_PATHS, MCP_PORT_CONCURRENCY, MCP_PROBE_TIMEOUT_MS_DEFAULT, MCP_SSE_CHECK_MAX_MS,
+  MCP_PROBE_CAP_FACTOR,
+} from '../plugins/mcp_scanner.mjs';
 
 const PM_SRC = fs.readFileSync(fileURLToPath(new URL('../plugin_manager.mjs', import.meta.url)), 'utf8');
 const DEFAULT = Number((/const PLUGIN_TIMEOUT_MS = Number\(process\.env\.PLUGIN_TIMEOUT_MS \|\| (\d+)\)/.exec(PM_SRC) ?? [])[1]);
@@ -36,12 +41,15 @@ for (const [label, plugin] of [['028 (UPnP)', upnp], ['070 (MCP)', mcp]]) {
 }
 
 test('070\'s declaration covers the structural cost every target incurs — derived from its exports', () => {
-  const src = fs.readFileSync(fileURLToPath(new URL('../plugins/mcp_scanner.mjs', import.meta.url)), 'utf8');
-  const probeMs = Number((/MCP_PROBE_TIMEOUT_MS \?\? (\d+)/.exec(src) ?? [])[1]);
-  assert.ok(Number.isFinite(probeMs) && probeMs > 0, 'could not read the default probe timeout from mcp_scanner.mjs');
-  const floor = MCP_CANDIDATE_PORTS.length * MCP_PROBE_PATHS.length * probeMs;
+  const probeMs = MCP_PROBE_TIMEOUT_MS_DEFAULT;
+  assert.ok(Number.isFinite(probeMs) && probeMs > 0, 'mcp_scanner.mjs exports no default probe timeout');
+  assert.ok(Number.isInteger(MCP_PORT_CONCURRENCY) && MCP_PORT_CONCURRENCY >= 1, 'mcp_scanner.mjs exports no port concurrency');
+  assert.ok(Number.isInteger(MCP_PROBE_CAP_FACTOR) && MCP_PROBE_CAP_FACTOR >= 1, 'mcp_scanner.mjs exports no probe cap factor');
+  const perPort = MCP_PROBE_CAP_FACTOR * ((MCP_PROBE_PATHS.length + 1) * probeMs + Math.min(probeMs, MCP_SSE_CHECK_MAX_MS));
+  const rounds = Math.ceil(MCP_CANDIDATE_PORTS.length / MCP_PORT_CONCURRENCY);
+  const floor = rounds * perPort;
   assert.ok(floor > 0);
   assert.ok(mcp.timeoutMs >= floor,
-    `the static candidate ports alone (${MCP_CANDIDATE_PORTS.length} × ${MCP_PROBE_PATHS.length} paths × ${probeMs} ms = ${floor} ms) `
+    `the static candidate ports alone (${rounds} round(s) of ${MCP_PORT_CONCURRENCY} × ${perPort} ms = ${floor} ms) `
     + `exceed the ${mcp.timeoutMs} ms declaration — a probe added without the budget growing`);
 });
