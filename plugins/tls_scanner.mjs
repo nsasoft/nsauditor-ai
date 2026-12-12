@@ -131,6 +131,13 @@ const CLIENT_SIDE_CODES = new Set(['ERR_SSL_NO_PROTOCOLS_AVAILABLE']);
 
 /** The transport class for a port where NO attempt completed a handshake (the only caller's condition), or null
  *  when any attempt that reached the wire was answered. */
+/** "not probed: SSLv3, TLSv1.0 (ERR_TLS_INVALID_PROTOCOL_VERSION: this runtime's TLS cannot offer them)", or '' for none. */
+function notProbedText(list) {
+  if (!list?.length) return '';
+  const codes = [...new Set(list.map((n) => n.code ?? 'error'))].join(', ');
+  return `not probed: ${list.map((n) => n.version).join(', ')} (${codes}: this runtime's TLS cannot offer ${list.length > 1 ? 'them' : 'it'})`;
+}
+
 function transportClassOf(attempts) {
   const informative = attempts.filter((a) => !CLIENT_SIDE_CODES.has(a.code));
   if (informative.length === 0) return null;
@@ -177,6 +184,7 @@ export default {
         errors: [],
         isTLSService: false,
         supportsOld: false,
+        notProbed: [],
         hostname: hostname || null
       };
 
@@ -200,16 +208,26 @@ export default {
           // Guarded by tests/tls_scanner_real_tls_integration.test.mjs against a real server.
           ciphers: cipherPolicy
         };
-        const socket = tlsApi.connect(options, () => {
-          if (settled) return;
+        // (cm), Community 1.6.0: Node's TLS refuses a version name it cannot offer (SSLv2, SSLv3, a misspelt name) with a
+        // SYNCHRONOUS throw. Inside this executor that rejected the Promise, and the port's whole result was dropped.
+        // The name is now NOT PROBED, with Node's code; the other names on the list are still probed.
+        let socket;
+        try {
+          socket = tlsApi.connect(options, () => {
+            if (settled) return;
+            settled = true;
+            const protocol = socket.getProtocol?.();
+            const cipher = socket.getCipher?.();
+            let cert = null;
+            try { cert = socket.getPeerCertificate?.(true) || null; } catch { cert = null; }
+            try { socket.end?.(); } catch {}
+            resolve({ success: true, protocol, cipher: cipher ? cipher.name : 'Unknown', cert });
+          });
+        } catch (err) {
           settled = true;
-          const protocol = socket.getProtocol?.();
-          const cipher = socket.getCipher?.();
-          let cert = null;
-          try { cert = socket.getPeerCertificate?.(true) || null; } catch { cert = null; }
-          try { socket.end?.(); } catch {}
-          resolve({ success: true, protocol, cipher: cipher ? cipher.name : 'Unknown', cert });
-        });
+          resolve({ success: false, notProbed: true, error: err?.message ?? 'error', code: err?.code ?? null });
+          return;
+        }
         socket.setTimeout?.(timeoutMs);
         socket.on?.('timeout', () => {
           if (settled) return;
@@ -228,6 +246,12 @@ export default {
       const attempts = [];
       for (const v of versions) {
         const res = await check(v);
+        if (res.notProbed) {
+          // Not an attempt: nothing reached the wire, so it is no evidence about the port (transportClassOf reads attempts).
+          result.notProbed.push({ version: v, code: res.code });
+          if (debug) result.errors.push({ version: v, success: false, error: `not probed: ${res.error}` });
+          continue;
+        }
         attempts.push({ success: !!res.success, code: res.success ? null : (res.code ?? null) });
         if (res.success) {
           const proto = res.protocol || v;
@@ -242,6 +266,8 @@ export default {
       }
 
       result.isTLSService = result.supportedVersions.length > 0;
+      // Every listed name refused by the runtime: no handshake was offered, so the port is NOT MEASURED (never "No TLS").
+      result.measured = attempts.length > 0;
       result.transportClass = result.isTLSService ? null : transportClassOf(attempts);
       result.supportsOld = result.supportedVersions.some(v => v === 'TLSv1' || v === 'TLSv1.1');
 
@@ -275,12 +301,19 @@ export default {
 
     // Build raw result.data rows for Evidence + Concluder
     const data = perPort.map(r => {
+      const notProbed = notProbedText(r.notProbed);
+      if (r.measured === false) {
+        return { probe_protocol: 'tcp', probe_port: r.port, probe_service: r.service, probe_info: `NOT MEASURED — ${notProbed}`,
+          response_banner: JSON.stringify({ ciphers: {}, debug: debug ? r.errors : undefined }),
+          tlsEvidence: { tls: false, measured: false, supportedVersions: [], ciphers: {}, certExpiry: null, certSelfSigned: false,
+            notProbed: r.notProbed.map((n) => n.version) } };
+      }
       const infoBits = [];
       if (r.transportClass) infoBits.push(r.transportClass);
       if (r.supportedVersions.length) infoBits.push(`TLS: ${r.supportedVersions.join(', ')}`);
       if (r.supportsOld) infoBits.push('OLD: yes');
       if (r.hostname && r.hostname !== r.ip) infoBits.push(`SNI: ${r.hostname}`);
-      const probe_info = infoBits.join(' | ') || 'No TLS supported';
+      const probe_info = (infoBits.join(' | ') || 'No TLS supported') + (notProbed ? ` | ${notProbed}` : '');
       const bannerObj = { ciphers: r.ciphers, debug: debug ? r.errors : undefined };
       return {
         probe_protocol: 'tcp',
@@ -294,18 +327,23 @@ export default {
           supportedVersions: r.supportedVersions,
           ciphers: r.ciphers,
           certExpiry: r.certExpiry || null,
-          certSelfSigned: r.certSelfSigned === true
+          certSelfSigned: r.certSelfSigned === true,
+          ...(r.notProbed.length ? { notProbed: r.notProbed.map((n) => n.version) } : {})
         }
       };
     });
 
     const up = perPort.some(r => r.isTLSService);
+    // A port where every listed name was refused is a FAILED port in 040's shape ({ port, error }), the shape Enterprise's
+    // not-measured-port gap reads; present only when one exists.
+    const failedPorts = perPort.filter((r) => r.measured === false).map((r) => ({ port: r.port, error: notProbedText(r.notProbed) }));
 
     return {
       up,
       program: 'TLS',
       version: null,
-      data
+      data,
+      ...(failedPorts.length ? { failedPorts } : {})
     };
   }
 };
@@ -322,7 +360,8 @@ export async function conclude({ host, result }) {
     const svc = r?.probe_service || ({ 443:'https', 465:'smtps', 563:'nntps', 993:'imaps', 995:'pop3s' }[port]) || 'tls';
     const info = r?.probe_info || null;
     const banner = r?.response_banner || null;
-    const status = /TLS: /.test(String(info||'')) ? 'open' : 'closed';
+    // A port where every listed version name was refused by the runtime was NOT MEASURED: unknown, never closed.
+    const status = /TLS: /.test(String(info||'')) ? 'open' : (r?.tlsEvidence?.measured === false ? 'unknown' : 'closed');
 
     // crypto_agent producer contract — attach the TLS-quality fields ONLY where a
     // handshake was observed (status === 'open'), so the consumer's "encrypted
