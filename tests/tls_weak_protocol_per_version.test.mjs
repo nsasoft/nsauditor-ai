@@ -23,8 +23,8 @@ import { writeRunStart, appendHostWritten, finalizeRunRecord } from '../utils/ru
 import { sealRunRecord } from '../utils/run_chain.mjs';
 import { loadRun, FINDINGS_COUNT_BASIS } from '../utils/report_inputs.mjs';
 import { buildScanDelta } from '../utils/scan_delta.mjs';
-import { computeDiff, historyServiceEntry, historyHostEntry } from '../utils/scan_history.mjs';
-import { FLAGS_BASIS, serviceFlagState } from '../utils/service_flags.mjs';
+import { computeDiff, historyServiceEntries, historyHostEntry } from '../utils/scan_history.mjs';
+import { FLAGS_BASIS, serviceFlagState, withNoTlsVersionOffered } from '../utils/service_flags.mjs';
 
 process.env.TLS_SCANNER_SNI = 'localhost';
 process.env.TLS_SCANNER_TIMEOUT_MS = '4000';
@@ -111,10 +111,10 @@ async function since(baseline, current, { baselineResults = null, currentResults
   return { d, newF: weak(d.newFindings), resolved: weak(d.resolved), unchanged: weak(d.unchanged),
     nc: d.notComparable.filter((f) => f.serviceFlag === 'weakProtocols' && f.port === pb) };
 }
-/** The history line as the CLI writes it, and computeDiff's reading at port B. */
-const line = (services) => ({ findingsCount: 0, findingsCountBasis: FINDINGS_COUNT_BASIS, tier: 'community',
-  services: services.map(historyServiceEntry), ...historyHostEntry({ result: { services, evidence: [] } }) });
-const historyAtB = (current, previous) => computeDiff(line(current), line(previous)).changedFlags.find((c) => c.port === pb) ?? null;
+/** The history line as the CLI writes it (with the run's plugin results), and computeDiff's reading at port B. */
+const line = (services, results = []) => ({ findingsCount: 0, findingsCountBasis: FINDINGS_COUNT_BASIS, tier: 'community',
+  services: historyServiceEntries(services, results), ...historyHostEntry({ result: { services, evidence: [] } }) });
+const historyAtB = (current, previous, cr = [], pr = []) => computeDiff(line(current, cr), line(previous, pr)).changedFlags.find((c) => c.port === pb) ?? null;
 const titleOf = (v) => `Weak TLS protocol enabled: ${v}`;
 const pick = (rows, v) => rows.filter((t) => t.endsWith(v) || t === v);
 
@@ -192,7 +192,9 @@ test('(co) reversed: a version the earlier run did not offer never reads NEW (no
 // Measured before the fix (v543): with every listed name refused, 011 writes no service record for the port (an evidence
 // row, status unknown, and `failedPorts`), and `report --since` read the earlier run's weak-protocol and self-signed
 // findings there RESOLVED, with or without the Port Scanner's open-port reading; the history line read them not compared
-// ("the service is not in this scan"). The loader now reads 011's `failedPorts`: every 011 row at that port is not offered.
+// ("the service is not in this scan"). The loader now reads 011's `failedPorts`: every 011 row at that port is
+// `no-version-offered`. (A CLI scan whose Port Scanner reading gives the port a service record: the next leg and the
+// v543 record.)
 for (const withPortScanner of [false, true]) {
   test(`(co) the all-refused later run${withPortScanner ? ' (Port Scanner: both ports open)' : ''}: every 011 finding at the port is NOT COMPARABLE, "not offered"`, async () => {
     const a = await scan(FULL, { withPortScanner });
@@ -202,18 +204,43 @@ for (const withPortScanner of [false, true]) {
     const opts = { baselineResults: withPortScanner ? a.results : null, currentResults: b.results };
     const r = await since(a.services, b.services, opts);
     assert.equal(r.d.resolved.filter((f) => f.port === pb || f.port === pa).length, 0, 'nothing at either port reads RESOLVED');
-    assert.deepEqual(r.nc.map((x) => x.detail).sort(), ['TLSv1', 'TLSv1.1'].map((v) =>
-      `the TLS scanner did not offer ${v} in this run, so this finding is NOT reported as fixed.`));
+    const none = (side, as) => `the TLS scanner offered no TLS version on this port in ${side}, so this finding is NOT reported as ${as}.`;
+    assert.deepEqual(r.nc.map((x) => x.detail), [none('this run', 'fixed'), none('this run', 'fixed')], 'TLSv1 and TLSv1.1');
     const cert = r.d.notComparable.filter((f) => f.port === pb && f.serviceFlag === 'certSelfSigned');
-    assert.deepEqual(cert.map((f) => f.detail), ['the TLS scanner offered no TLS version on this port in this run, so this finding is NOT reported as fixed.']);
+    assert.deepEqual(cert.map((f) => f.detail), [none('this run', 'fixed')]);
     const back = await since(b.services, a.services, { baselineResults: b.results, currentResults: withPortScanner ? a.results : null });
     assert.equal(back.d.newFindings.filter((f) => f.port === pb).length, 0, 'reversed: nothing at the port reads NEW');
-    assert.match(back.nc[0]?.detail ?? '', /did not offer TLSv1(\.1)? in the baseline run, so this finding is NOT reported as new/);
-    const h = historyAtB(b.services, a.services);
+    assert.deepEqual(back.nc.map((x) => x.detail), [none('the baseline run', 'new'), none('the baseline run', 'new')]);
+    const h = historyAtB(b.services, a.services, b.results, a.results);
     assert.deepEqual(h?.cleared, [], 'history line: never cleared');
-    assert.deepEqual([...new Set(h?.notCompared.map((x) => x.reason))], ['the service is not in this scan'], 'as before (stated)');
+    assert.deepEqual([...new Set(h?.notCompared.map((x) => x.reason))], ['the service is not in this scan'], 'no record on the port: as before (stated)');
   });
 }
+
+test('(co) the history line, where the all-refused port has a service record (a CLI scan\'s Port Scanner reading): every 011 row "offered no TLS version"', async () => {
+  const a = await scan(FULL);
+  const b = await scan(ALL_REFUSED);
+  // As the v543 CLI drive saved it: the Port Scanner's open record on the port, carrying no 011 field.
+  const portRecord = { port: pb, protocol: 'tcp', service: 'https', status: 'open', source: 'port-scanner' };
+  assert.equal(serviceFlagState(portRecord).checks.weakProtocols, undefined, 'premise: no 011 row applies to that record');
+  const h = historyAtB([portRecord], a.services, b.results, a.results);
+  assert.deepEqual(h?.cleared, []);
+  const reason = 'the TLS scanner offered no TLS version on this port this run';
+  assert.deepEqual(h?.notCompared, [{ id: 'certificate:self_signed', reason }, { id: 'weakProtocols:TLSv1', reason },
+    { id: 'weakProtocols:TLSv1.1', reason }, { id: 'weakCiphers', reason }, { id: 'certExpiry', reason }]);
+  const without = historyAtB([portRecord], a.services, [], a.results);
+  assert.match(without?.notCompared[0]?.reason ?? '', /the check did not run on this service this run/, 'without 011\'s results: as before');
+  assert.deepEqual(historyServiceEntries([portRecord], b.results)[0].checks, withNoTlsVersionOffered(),
+    'the entry gains the 011 rows; nothing is added beside it');
+  assert.equal(historyServiceEntries([], b.results).length, 0, 'no service record: no entry is invented');
+  const quic = { port: pb, protocol: 'udp', service: 'quic', status: 'open', source: 'udp' };
+  assert.deepEqual(historyServiceEntries([quic], b.results)[0].checks, {}, 'a UDP entry on the same port number is not 011\'s');
+  // Another plugin's failedPorts (040's TLS certificate audit writes the same shape) is not 011's: it says nothing of
+  // the versions 011 offered.
+  const cert040 = { id: '040', name: 'TLS Cert Auditor', result: { up: false, failedPorts: [{ port: pb, error: 'ETIMEDOUT' }] } };
+  assert.deepEqual(historyServiceEntries([portRecord], [cert040])[0].checks, {}, '040\'s failedPorts alone: nothing added');
+  assert.deepEqual(historyServiceEntries([portRecord], [cert040, ...b.results])[0].checks, withNoTlsVersionOffered(), '011\'s, read past 040\'s');
+});
 
 // ── A RECORD WITHOUT THE FIELD (saved by Community 1.5.0 or earlier) ──────────────────────────────────────────────
 const asSavedBy150 = (services) => services.map(({ tlsVersionsOffered, ...rest }) => rest);
@@ -259,7 +286,7 @@ test('(co) a service another producer recorded on the all-refused port keeps its
   assert.equal(at(443).checks.dangerousMethods, true, 'HTTP\'s own check stays');
   assert.equal(at(443).checks.weakProtocols, true, 'a state the record measured itself is not overwritten');
   assert.equal(at(443).checks.weakCiphers, true);
-  assert.deepEqual(at(8443), { port: 8443, transport: 'tcp', flags: [], checks: { weakProtocols: { tried: [], notTried: 'not-offered' },
+  assert.deepEqual(at(8443), { port: 8443, transport: 'tcp', flags: [], checks: { weakProtocols: 'no-version-offered',
     weakCiphers: 'no-version-offered', certSelfSigned: 'no-version-offered', certExpiry: 'no-version-offered' } });
   assert.equal(serviceFlagStatesOf({ ...raw, results: [] }).services.length, 1, 'no 011 result: nothing added');
 });

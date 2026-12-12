@@ -6,7 +6,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { serviceFlagState, hostFlagState, SERVICE_FLAGS, FLAGS_BASIS, FLAGS_BASIS_READ_PER_CHECK,
   measuredFor, notComparedText,
-  perCheckCid } from './service_flags.mjs';
+  perCheckCid, noTlsVersionOfferedPorts, withNoTlsVersionOffered } from './service_flags.mjs';
 
 export const HISTORY_FILE = 'scan_history.jsonl';
 
@@ -32,6 +32,20 @@ export function historyServiceEntry(svc) {
     // was measured — so computeDiff can tell a finding that APPEARED from one first observed, cleared or not compared.
     ...serviceFlagState(svc),
   };
+}
+
+/**
+ * The services part of a history line, as the CLI writes it. (co) On a TCP port where the TLS scanner (011) offered no
+ * version (its `failedPorts`), the entry's 011 rows read not measured — the same rule `report --since` reads
+ * (service_flags.mjs withNoTlsVersionOffered). Merged into that port's entry only: a new entry would read as a changed
+ * service, so a port with no service record keeps "the service is not in this scan".
+ */
+export function historyServiceEntries(services, results) {
+  const noTls = new Set(noTlsVersionOfferedPorts(results));
+  return (Array.isArray(services) ? services : []).map((s) => {
+    const e = historyServiceEntry(s);
+    return e.protocol === 'tcp' && noTls.has(Number(e.port)) ? { ...e, checks: withNoTlsVersionOffered(e.checks) } : e;
+  });
 }
 
 /** The host-level part of a history line: the basis stamp, and host-scope checks (a domain's DNS posture). */

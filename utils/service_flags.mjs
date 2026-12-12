@@ -255,13 +255,20 @@ export const NOT_COMPARED_REASONS = Object.freeze({
   'check-not-measured': () => 'the DNS check that produces it was not measured this run — its DNS lookup failed (a timeout, SERVFAIL or a refused resolver), or the check was off',
 });
 /**
- * (co) The service-check state of a port where 011 offered NO version (every name on its list refused; its result's
- * `failedPorts`): 011 writes no service record there, so without this a comparison read the port's earlier 011 findings
- * as fixed. Every 011 row is not measured: the weak protocols per version (none offered), the rest as a row.
+ * (co) A port where 011 offered NO version (every name on its list refused; its result's `failedPorts`, written since
+ * Community 1.6.0). 011 writes no TLS record there, so without this `report --since` read the port's earlier 011
+ * findings as fixed. Both comparisons read it through these two: the loader's service-check states (report_inputs.mjs
+ * serviceFlagStatesOf) and the CLI's history line. Every 011 row there is `no-version-offered`, a state another
+ * producer's record already holds for that row is kept.
  */
-export function noTlsVersionOfferedChecks() {
-  return Object.fromEntries(SERVICE_FLAGS.filter((r) => r.producer?.id === TLS_011.id)
-    .map((r) => [r.key, r.key === 'weakProtocols' ? { tried: [], notTried: 'not-offered' } : 'no-version-offered']));
+export function noTlsVersionOfferedPorts(results) {
+  const r = (Array.isArray(results) ? results : []).find((e) => String(e?.id) === TLS_011.id)?.result;
+  const ports = (Array.isArray(r?.failedPorts) ? r.failedPorts : []).map((f) => Number(f?.port));
+  return [...new Set(ports.filter((p) => Number.isInteger(p) && p > 0))];
+}
+export function withNoTlsVersionOffered(checks) {
+  const none = Object.fromEntries(SERVICE_FLAGS.filter((r) => r.producer?.id === TLS_011.id).map((r) => [r.key, 'no-version-offered']));
+  return { ...none, ...(checks ?? {}) };
 }
 /** The version of what a history line records about service checks. Absent on a line written before 1.3.0. v2 keys a
  *  DNS-security finding that fires once per object on that object as well: `dnsSecurity:<check>@<object>`. */

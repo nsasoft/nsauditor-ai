@@ -103,7 +103,9 @@ test('the CLI writes its history line through both builders — the line a test 
   const at = cli.indexOf('scanSummary = {');
   assert.ok(at > 0, 'the scan summary is found');
   const block = cli.slice(at, cli.indexOf('};', at));
-  assert.match(block, /services: services\.map\(historyServiceEntry\)/);
+  // (co), Community 1.6.0: through historyServiceEntries, which is historyServiceEntry per service plus 011's not-offered
+  // ports (tests/tls_weak_protocol_per_version.test.mjs drives it with the run's results).
+  assert.match(block, /services: historyServiceEntries\(services, results\)/);
   assert.match(block, /\.\.\.historyHostEntry\(conclusion\)/);
 });
 
