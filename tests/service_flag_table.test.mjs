@@ -43,7 +43,9 @@ const FIRES = {
   community: [{ community: 'public' }, [['High', 'public']], 'default_community:public'],
   weakAlgorithms: [{ weakAlgorithms: ['ssh-dss', { algorithm: 'diffie-hellman-group1-sha1' }] },
     [['Medium', 'ssh-dss'], ['Medium', 'diffie-hellman-group1-sha1']], 'weak_algorithms:ssh-dss;diffie-hellman-group1-sha1'],
-  weakProtocols: [{ weakProtocols: ['TLSv1', 'TLSv1.1'] }, [['Medium', 'TLSv1'], ['Medium', 'TLSv1.1']], 'weak_protocols:TLSv1;TLSv1.1'],
+  // R13/F2 (operator, 2026-12-12): SSLv2 and SSLv3 grade High, TLSv1 and TLSv1.1 stay Medium.
+  weakProtocols: [{ weakProtocols: ['SSLv2', 'SSLv3', 'TLSv1', 'TLSv1.1'] },
+    [['High', 'SSLv2'], ['High', 'SSLv3'], ['Medium', 'TLSv1'], ['Medium', 'TLSv1.1']], 'weak_protocols:SSLv2;SSLv3;TLSv1;TLSv1.1'],
   weakCiphers: [{ weakCiphers: ['RC4-SHA'] }, [['Medium', 'RC4-SHA']], 'weak_ciphers:RC4-SHA'],
   dangerousMethods: [{ methodsTested: true, allowedMethods: ['GET', 'PUT', 'DELETE'], dangerousMethods: ['PUT', 'DELETE'] },
     [['Medium', 'PUT'], ['Medium', 'DELETE']], 'dangerous_methods:PUT;DELETE'],
@@ -135,6 +137,41 @@ test('the MCP grades are the scanner\'s own declaration, and every flag it SETS 
   assert.ok(set.length >= 5, 'positive control: the flags are found');
   assert.deepEqual([...new Set(set)].sort(), Object.keys(MCP_FLAG_SEVERITY).sort());
   for (const [k, sev] of Object.entries(MCP_FLAG_SEVERITY)) assert.equal(FIRES[k][1][0][0], sev, `${k}: the oracle agrees with the declaration`);
+});
+
+// R13/F2 (operator ruling 2026-12-12, "raise SSLv2/SSLv3 to HIGH"): the weak-protocol grade is the TLS scanner's own
+// declaration, and the names it grades are the names 011 WRITES — driven through 011's concluder, never a typed list,
+// so a spelling the scanner writes and the table does not know cannot fall to the fallback grade unseen.
+test('(R13/F2) the weak-protocol grades are the TLS scanner\'s own declaration, over the names its concluder writes', async () => {
+  const { WEAK_TLS_PROTOCOL_SEVERITY, conclude } = await import('../plugins/tls_scanner.mjs');
+  const names = Object.keys(WEAK_TLS_PROTOCOL_SEVERITY);
+  assert.deepEqual(names.slice().sort(), ['SSLv2', 'SSLv3', 'TLSv1', 'TLSv1.1'], 'the declaration covers the four legacy names');
+  const raw = { data: [{ probe_protocol: 'tcp', probe_port: 443, probe_service: 'https', probe_info: 'TLS: all',
+    tlsEvidence: { supportedVersions: [...names, 'TLSv1.2', 'TLSv1.3'], ciphers: {} } }] };
+  const landed = (await conclude({ host: 'h', result: raw })).find((i) => i.port === 443);
+  assert.deepEqual(landed.weakProtocols.slice().sort(), names.slice().sort(), 'positive control: 011 writes every declared name, and no current one');
+  const got = graded({ weakProtocols: landed.weakProtocols });
+  assert.equal(got.length, names.length, 'one finding per name 011 wrote');
+  for (const f of got) assert.equal(f.severity, WEAK_TLS_PROTOCOL_SEVERITY[f.item], `${f.item}: graded by the scanner's declaration`);
+  // The declared oracle agrees with the declaration: High for SSLv2/SSLv3, Medium for TLSv1/TLSv1.1.
+  for (const [sev, item] of FIRES.weakProtocols[1]) assert.equal(WEAK_TLS_PROTOCOL_SEVERITY[item], sev, item);
+  const md = buildMarkdownReport({ host: 'h', conclusion: conclusionOf([rec({ weakProtocols: ['SSLv3'] })]) });
+  assert.match(md, /### \[High\] Weak TLS protocol enabled: SSLv3/, 'the Markdown report reads the grade');
+  // A name 011 never writes keeps the grade every weak protocol had before 1.6.0.
+  assert.deepEqual(graded({ weakProtocols: ['TLSv1.0'] }).map((f) => f.severity), ['Medium']);
+  // An own key only: a name that is a property every object inherits never lends the grade a function or an object.
+  assert.deepEqual(graded({ weakProtocols: ['constructor', 'toString', '__proto__'] }).map((f) => f.severity), ['Medium', 'Medium', 'Medium']);
+});
+
+// PINNED, a reach limit the 1.6.0 CHANGELOG states: Node's TLS refuses SSLv2 and SSLv3 as a protocol version, so a live
+// 011 probe cannot negotiate either and cannot write them; the High grade is reached by a record that carries the name.
+// If a Node release accepts one, this fails and the CHANGELOG's reach sentence is re-measured, not left standing.
+test('PINNED (R13/F2 reach): Node\'s TLS refuses SSLv2 and SSLv3 as a protocol version — a live 011 probe cannot write them', async () => {
+  const nodeTls = (await import('node:tls')).default;
+  for (const v of ['SSLv2', 'SSLv3']) {
+    assert.throws(() => nodeTls.connect({ host: '127.0.0.1', port: 9, minVersion: v, maxVersion: v }),
+      { code: 'ERR_TLS_INVALID_PROTOCOL_VERSION' }, v);
+  }
 });
 
 test('a certificate is graded ONCE: 011\'s two flags only where no 040 audit landed on the record', () => {

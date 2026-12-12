@@ -12,6 +12,7 @@
 
 import { DEFAULT_COMMUNITIES } from '../plugins/snmp_scanner.mjs';
 import { MCP_FLAG_SEVERITY } from '../plugins/mcp_scanner.mjs';
+import { WEAK_TLS_PROTOCOL_SEVERITY } from '../plugins/tls_scanner.mjs';
 import { ADAPTER_PAYLOAD_KEYS } from '../plugins/result_concluder.mjs';
 import { CHECK_IDS_BY_CATEGORY } from '../plugins/060_dns_sec_auditor.mjs';
 
@@ -74,7 +75,9 @@ const GRADED = [
     grade: (s) => list(s.weakAlgorithms).map(nameOf).filter(Boolean).map((a) => finding('Medium', `Weak SSH algorithm supported: ${a}`,
       `weak-algorithm-${ruleSafe(a)}`, null, a)) },
   { key: 'weakProtocols', label: 'weak TLS protocols', token: 'weak_protocols',
-    grade: (s) => list(s.weakProtocols).map(String).map((p) => finding('Medium', `Weak TLS protocol enabled: ${p}`,
+    // The scanner's own grade per name (SSLv2/SSLv3 High), read as an OWN key; a name 011 never writes keeps Medium.
+    grade: (s) => list(s.weakProtocols).map(String).map((p) => finding(Object.hasOwn(WEAK_TLS_PROTOCOL_SEVERITY, p)
+      ? WEAK_TLS_PROTOCOL_SEVERITY[p] : 'Medium', `Weak TLS protocol enabled: ${p}`,
       `tls-weak-protocol-${ruleSafe(p)}`, null, p)) },
   { key: 'weakCiphers', label: 'weak TLS ciphers (the cipher each version negotiated)', token: 'weak_ciphers',
     grade: (s) => list(s.weakCiphers).map(String).map((c) => finding('Medium', `Weak TLS cipher negotiated: ${c}`,

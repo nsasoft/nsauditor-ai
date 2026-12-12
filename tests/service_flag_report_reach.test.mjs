@@ -220,6 +220,24 @@ test('the history count reads the flags, under a moved basis (loader-shaped-v3);
 const tlsRec = (certExpiry) => ({ port: 443, protocol: 'tcp', service: 'https', status: 'open', source: 'tls-scanner', tls: true, certExpiry });
 const EXPIRY = '2026-06-01T00:00:00.000Z';
 
+// R13/F2 (operator ruling 2026-12-12): SSLv2/SSLv3 grade High. The loader grades BOTH runs of a --since with today's
+// table, so a run saved by 1.5.0 (whose report graded the protocol Medium) and one saved by 1.6.0 read the same row,
+// unchanged, at HIGH on both sides: the comparison shows no change, and the earlier page, re-rendered, reads HIGH too.
+test('(R13/F2) SSLv3 on a run saved by 1.5.0 and on one saved by 1.6.0: the row reads unchanged, HIGH on both sides', async () => {
+  const tls = { port: 443, protocol: 'tcp', service: 'https', status: 'open', source: 'tls-scanner', tls: true, weakProtocols: ['SSLv3', 'TLSv1'] };
+  const a = await writeRun({ services: [tls], plugins: ['011'], ceVersion: '1.5.0' });
+  const b = await writeRun({ services: [tls], plugins: ['011'] });
+  const grades = (m) => flagRows(m).map((f) => `${f.serviceFlag}|${f.item ?? f.title}|${f.severity}`).sort();
+  assert.deepEqual(flagRows(a.model).map((f) => f.severity).sort(), ['HIGH', 'MEDIUM'], 'positive control: both protocol rows shaped');
+  assert.deepEqual(grades(a.model), grades(b.model), 'the same rows at the same grades on both sides');
+  const d = buildScanDelta({ baseline: side(a), current: side(b) });
+  assert.equal(d.comparable, true);
+  assert.deepEqual([d.newFindings.length, d.resolved.length, d.notComparable.length], [0, 0, 0]);
+  assert.deepEqual(d.unchanged.filter((f) => f.serviceFlag === 'weakProtocols').map((f) => f.severity).sort(), ['HIGH', 'MEDIUM']);
+  const chart = bars(renderExecutiveReport(a.model, {}, { renderedAt: RENDERED_AT }));
+  assert.deepEqual([chart.HIGH, chart.MEDIUM], [1, 1], 'the 1.5.0 run, rendered again: the severity chart counts SSLv3 HIGH, TLSv1 MEDIUM');
+});
+
 test('G1: a saved run is graded at its own scan time — a certificate that expired AFTER the scan is not expired on its page', async () => {
   const { model } = await writeRun({ services: [tlsRec(EXPIRY)], plugins: ['011'], startedAt: '2026-01-01T00:00:00.000Z' });
   assert.ok(new Date() > new Date(EXPIRY), 'positive control: graded at load time, the certificate would read expired');

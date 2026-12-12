@@ -43,7 +43,18 @@ const DEFAULT_PORTS = {
 // so a real scan read clean over deprecated protocols / weak ciphers / expired /
 // self-signed certs. We emit only public handshake facts (versions, cipher names,
 // cert validity dates) — ZDE-safe, and only where a handshake was observed.
-const WEAK_TLS_PROTOCOLS = new Set(['TLSv1', 'TLSv1.1', 'SSLv3', 'SSLv2']);
+// The grade of each legacy protocol this scanner writes into weakProtocols, declared beside the code that writes it. The
+// shared service-flag table (utils/service_flags.mjs) reads this, so --fail-on, SARIF, the CSV and the report grade a
+// name the moment it is added here. SSLv2 and SSLv3 are High, TLSv1 and TLSv1.1 Medium (operator ruling R13/F2,
+// 2026-12-12). Node's TLS refuses SSLv2 and SSLv3 as a protocol version, so a live probe cannot negotiate either; a
+// record carries them only from elsewhere (pinned in tests/service_flag_table.test.mjs).
+export const WEAK_TLS_PROTOCOL_SEVERITY = Object.freeze({
+  SSLv2: 'High',
+  SSLv3: 'High',
+  TLSv1: 'Medium',
+  'TLSv1.1': 'Medium',
+});
+const WEAK_TLS_PROTOCOLS = new Set(Object.keys(WEAK_TLS_PROTOCOL_SEVERITY));
 
 // Weak cipher name fragments — mirrors plugins/040_tls_cert_auditor.mjs.
 const WEAK_CIPHER_FRAGMENTS = ['RC4', '3DES', 'DES', 'NULL', 'EXPORT', 'ADH', 'AECDH', 'ANON', 'SEED', 'IDEA', 'CAMELLIA128'];
