@@ -254,8 +254,10 @@ export default {
           continue;
         }
         attempts.push({ success: !!res.success, code: res.success ? null : (res.code ?? null) });
-        // (co), Community 1.6.0: the versions OFFERED — a name that reached the wire, whatever the server answered — so a
-        // weak-protocol finding is compared only where both runs offered its version (utils/service_flags.mjs).
+        // (co), Community 1.6.0: the versions OFFERED — a name Node's TLS accepted and this scan TRIED, whether the server
+        // answered, refused the connection or did not answer in time — so a weak-protocol finding is compared only where
+        // both runs offered its version (utils/service_flags.mjs). A probe with no answer counts as offered: a known limit
+        // (PINNED, NOT ENDORSED in tests/tls_weak_protocol_per_version.test.mjs).
         if (!result.versionsOffered.includes(v)) result.versionsOffered.push(v);
         if (res.success) {
           const proto = res.protocol || v;

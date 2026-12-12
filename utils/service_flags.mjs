@@ -164,8 +164,9 @@ function dnsChecksMeasured(s) {
 const tlsMeasured = (s) => (s.tls === true ? true : 'no-handshake');
 // (co), Community 1.6.0 (operator ruling 2026-12-12 "Fix now in 1.6.0"): a weak protocol is measured PER VERSION — only a
 // version 011 offered this run (`tlsVersionsOffered`) was measured, so a version a narrowed or misspelt
-// TLS_SCANNER_VERSIONS left out is NOT COMPARED, never resolved, cleared or new. A record without the field (saved by
-// Community 1.5.0 or earlier) reads per row, as it did.
+// TLS_SCANNER_VERSIONS left out is NOT COMPARED, never resolved, cleared or new. "Offered" is "tried": a probe that got
+// no answer in time, or could not connect, counts as offered (a known limit, stated in the 1.6.0 CHANGELOG). A record
+// without the field (saved by Community 1.5.0 or earlier) reads per row, as it did.
 const tlsVersionsMeasured = (s) => {
   if (s.tls !== true) return 'no-handshake';
   return Array.isArray(s.tlsVersionsOffered) ? { tried: s.tlsVersionsOffered.map(String), notTried: 'not-offered' } : true;

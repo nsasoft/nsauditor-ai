@@ -14,6 +14,7 @@ import './helpers/no_operator_home.mjs';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import tls from 'node:tls';
+import net from 'node:net';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -123,7 +124,7 @@ test('(fourth quadrant, first) the default list offers all four versions on both
   const s = await scan(FULL);
   const all = ['TLSv1', 'TLSv1.1', 'TLSv1.2', 'TLSv1.3'];
   assert.deepEqual([s.row(pa).tlsEvidence.versionsOffered, s.row(pb).tlsEvidence.versionsOffered], [all, all],
-    'A refuses TLS 1.0 and 1.1, but they were offered (they reached the wire)');
+    'A refuses TLS 1.0 and 1.1, but they were offered (tried: A answered with an alert)');
   assert.deepEqual([s.at(pa).tlsVersionsOffered, s.at(pb).tlsVersionsOffered], [all, all]);
   assert.deepEqual(s.at(pb).weakProtocols, ['TLSv1', 'TLSv1.1']);
   assert.deepEqual(serviceFlagState(s.at(pb)).checks.weakProtocols, { tried: all, notTried: 'not-offered' });
@@ -276,6 +277,55 @@ test('PINNED, NOT ENDORSED (co): a weak cipher seen only on a version the earlie
   assert.deepEqual(d.newFindings.filter((f) => f.serviceFlag === 'weakCiphers').map((f) => f.item ?? f.title).length, 1, 'NEW');
 });
 
+
+// ── "OFFERED" IS "TRIED", NOT "ANSWERED" ─────────────────────────────────────────────────────────────────────────
+// PINNED, NOT ENDORSED (architect [f40b1f] G1 on the (co) build): a version is offered when Node's TLS accepted the name
+// and 011 tried it, whatever came back — a probe that got NO answer in time (or could not connect) counts as offered, so
+// the version reads measured and an earlier finding for it reads RESOLVED in --since and CLEARED on the history line.
+// Community 1.5.0 read it the same way (per row). The 1.6.0 CHANGELOG states it. Driven: a TCP front before server B that
+// passes everything, then never answers a ClientHello of TLS 1.1 or lower (client_version 0x0301 / 0x0302).
+function swallowingFront(targetPort) {
+  let swallowOld = false;
+  const open = new Set();
+  const srv = net.createServer((c) => {
+    open.add(c); c.on('close', () => open.delete(c));
+    c.on('error', () => {});
+    c.once('data', (first) => {
+      const old = first[0] === 0x16 && first[5] === 0x01 && first[9] === 0x03 && first[10] < 0x03;
+      if (swallowOld && old) return; // never answered: the probe times out
+      const up = net.connect(targetPort, HOST, () => { up.write(first); c.pipe(up).pipe(c); });
+      open.add(up); up.on('close', () => open.delete(up));
+      up.on('error', () => c.destroy());
+    });
+  });
+  return { srv, swallow: () => { swallowOld = true; }, close: () => new Promise((r) => { for (const x of open) x.destroy(); srv.close(r); }) };
+}
+test('PINNED, NOT ENDORSED (co): a version whose probe got no answer counts as offered — its earlier finding reads RESOLVED and CLEARED', async () => {
+  const f = swallowingFront(pb);
+  await new Promise((r) => f.srv.listen(0, HOST, r));
+  const pf = f.srv.address().port;
+  const saved = { ports: process.env.TLS_SCANNER_PORTS, timeout: process.env.TLS_SCANNER_TIMEOUT_MS };
+  process.env.TLS_SCANNER_PORTS = `${pf}:https`;
+  process.env.TLS_SCANNER_TIMEOUT_MS = '1500';
+  try {
+    const a = await scan(FULL);
+    f.swallow();
+    const b = await scan(FULL);
+    const at = (s) => s.services.find((x) => x.port === pf);
+    assert.deepEqual([at(a).weakProtocols, at(b).weakProtocols], [['TLSv1', 'TLSv1.1'], []], 'premise: TLS 1.0 and 1.1 answered, then not');
+    assert.equal(b.row(pf).probe_info, 'TLS: TLSv1.2, TLSv1.3 | SNI: localhost');
+    assert.deepEqual(at(b).tlsVersionsOffered, ['TLSv1', 'TLSv1.1', 'TLSv1.2', 'TLSv1.3'], 'the two timed-out versions count as offered');
+    const d = buildScanDelta({ baseline: await writeRun(a.services), current: await writeRun(b.services) });
+    assert.deepEqual(d.resolved.filter((x) => x.port === pf && x.serviceFlag === 'weakProtocols').map((x) => x.title).sort(),
+      [titleOf('TLSv1'), titleOf('TLSv1.1')], 'report --since: RESOLVED');
+    assert.deepEqual(computeDiff(line(b.services), line(a.services)).changedFlags.find((c) => c.port === pf)?.cleared,
+      ['weakProtocols:TLSv1', 'weakProtocols:TLSv1.1'], 'history line: CLEARED');
+  } finally {
+    process.env.TLS_SCANNER_PORTS = saved.ports;
+    process.env.TLS_SCANNER_TIMEOUT_MS = saved.timeout;
+    await f.close();
+  }
+});
 
 // ── THE LOADER'S MERGE, AND 011'S DEBUG ROW ─────────────────────────────────────────────────────────────────────────
 test('(co) a service another producer recorded on the all-refused port keeps its own checks; 011\'s rows are added where it has none', async () => {
