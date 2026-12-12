@@ -298,21 +298,22 @@ test('PINNED, NOT ENDORSED (co): a weak cipher seen only on a version the earlie
 // (client_version 0x0301 / 0x0302).
 function front(targetPort) {
   let mode = null;
-  let swallowed = 0;
+  let oldSeen = 0; // the old ClientHellos seen since the mode was set, so one probe of a version listed twice can be swallowed
   const open = new Set();
   const srv = net.createServer((c) => {
     open.add(c); c.on('close', () => open.delete(c));
     c.on('error', () => {});
     c.once('data', (first) => {
       const old = first[0] === 0x16 && first[5] === 0x01 && first[9] === 0x03 && first[10] < 0x03;
-      if (old && (mode === 'swallow' || (mode === 'swallow-first' && !swallowed++))) return; // never answered: the probe times out
+      const k = old ? oldSeen++ : -1;
+      if (old && (mode === 'swallow' || (mode === 'swallow-first' && k === 0) || (mode === 'swallow-second' && k === 1))) return; // never answered: the probe times out
       if (mode === 'reset' && old) { c.resetAndDestroy(); return; } // the server refuses with a TCP reset
       const up = net.connect(targetPort, HOST, () => { up.write(first); c.pipe(up).pipe(c); });
       open.add(up); up.on('close', () => open.delete(up));
       up.on('error', () => c.destroy());
     });
   });
-  return { srv, set: (m) => { mode = m; }, close: () => new Promise((r) => { for (const x of open) x.destroy(); srv.close(r); }) };
+  return { srv, set: (m) => { mode = m; oldSeen = 0; }, close: () => new Promise((r) => { for (const x of open) x.destroy(); srv.close(r); }) };
 }
 async function viaFront(fn) {
   const f = front(pb);
@@ -379,7 +380,7 @@ test('(cp) re-stated: a version whose probe got NO answer is NOT COMPARABLE, "tr
   });
 });
 
-test('(cp) a version listed twice, its first probe unanswered and its second answered, was answered: it compares', async () => {
+test('(cp) a version listed twice and answered once, first or second, was answered: it compares', async () => {
   await viaFront(async ({ f, pf, at, delta }) => {
     const a = await scan('TLSv1,TLSv1,TLSv1.2');
     f.set('swallow-first');
@@ -387,6 +388,10 @@ test('(cp) a version listed twice, its first probe unanswered and its second ans
     assert.deepEqual([at(a).weakProtocols, at(b).weakProtocols], [['TLSv1', 'TLSv1'], ['TLSv1']], 'premise: the second TLS 1.0 probe answered');
     assert.deepEqual([b.row(pf).tlsEvidence.versionsUnanswered, at(b).tlsVersionsUnanswered], [[], undefined]);
     assert.deepEqual((await delta(a, b)).nc, [], 'TLS 1.0 compares');
+    f.set('swallow-second');
+    const c = await scan('TLSv1,TLSv1,TLSv1.2');
+    assert.deepEqual(at(c).weakProtocols, ['TLSv1'], 'premise: the first TLS 1.0 probe answered, the second did not');
+    assert.deepEqual([c.row(pf).tlsEvidence.versionsUnanswered, at(c).tlsVersionsUnanswered], [[], undefined], 'the order does not matter');
   });
 });
 
