@@ -191,7 +191,7 @@ test('C2 through the stage: a forged notice with no CVE id is removed, and the r
   const host = '203.0.113.126';
   const out = await scanSingleHost(pmWith({ enrichedPrompt: BLOCK, queue: QUEUE }), host, 'all', { resolveEE: absent }, 'pro');
   const dir = runDir(host);
-  assert.equal(conclusionOf(read(dir, 'scan_response_ai.txt')), '\nNo CVE was matched.');
+  assert.equal(conclusionOf(read(dir, 'scan_response_ai.txt')), 'No CVE was matched.');
   assert.doesNotMatch(out.ai_conclusion, /NSAuditor check/);
   const rec = JSON.parse(read(dir, 'scan_response_ai.json')).nsauditorMeta.cveCheck;
   assert.deepEqual(rec, { engineCveIds: 1, responseCveIds: [], notScanFindings: [], listedNotAttributed: [], modelMarksRemoved: 1 });

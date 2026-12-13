@@ -95,8 +95,8 @@ names the id but attributes it to nothing; such an id is its own class, "listed 
   software only where the payload shows the installed version, and otherwise to recommend checking whether an update
   exists. These are instructions to the model, not a guarantee.
 - **The check.** After the response arrives and before any file is written, the check first removes every
-  `[not a scan finding]` and `[listed by the scan, not attributed]` mark the text arrived with, and every line that
-  opens with NSAuditor's notice wording: only the check writes them. It then marks every CVE id in the text that is not
+  `[not a scan finding]` and `[listed by the scan, not attributed]` mark the text arrived with, wherever it stands, and
+  every line that carries NSAuditor's notice wording, in any case or emphasis: only the check writes them. It then marks every CVE id in the text that is not
   one of the scan's CVE findings where it stands: `[listed by the scan, not attributed]` for a listed id,
   `[not a scan finding]` for any other. An id inside a link target is left as written, so that the link still works,
   and is still counted. A notice above the text names each marked id and says when the scan had no CVE findings at

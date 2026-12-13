@@ -11,7 +11,7 @@
 export const NOT_IN_SCAN_MARK = '[not a scan finding]';
 /** The mark written after an id the scan listed without attributing it to a service (a listed-without-version note). */
 export const LISTED_MARK = '[listed by the scan, not attributed]';
-/** The words that open NSAuditor's notice. A line in the arriving text that starts with them is removed. */
+/** The words that open NSAuditor's notice. A line in the arriving text that carries them anywhere is removed. */
 export const NOTICE_PREFIX = 'NSAuditor check (not written by the model):';
 
 // Enterprise's coverage-gap class for a CVE NVD files against the product with no version: the engine names the id in a
@@ -25,9 +25,14 @@ const H = '[-\\u2010-\\u2014]';
 const ID_GROUP_SRC = `CVE${H}(\\d{4})${H}(\\d{4,})((?:/\\d{4,})*)`;
 const ID_SINGLE_SRC = `CVE${H}\\d{4}${H}\\d{4,}`;
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-// A mark the text arrived with, after an id; and a line of notice wording, quoted or not.
-const ARRIVED_MARK_RE = new RegExp(`(?<![A-Za-z0-9])(${ID_SINGLE_SRC}) (?:${esc(NOT_IN_SCAN_MARK)}|${esc(LISTED_MARK)})`, 'gi');
-const ARRIVED_NOTICE_RE = new RegExp(`^[ \\t]*(?:>[ \\t]*)?${esc(NOTICE_PREFIX)}[^\\n]*(?:\\r?\\n|$)`, 'gim');
+// A mark the text arrived with, WHEREVER it stands (after an id or not, in any case): only the check writes marks, and a
+// mark the check cannot attribute to an id it sees must not reach a renderer that reads marks by its own rules.
+const ARRIVED_MARK_RE = new RegExp(`[ \\t]?(?:${esc(NOT_IN_SCAN_MARK)}|${esc(LISTED_MARK)})`, 'gi');
+// The notice words, with any case, spacing or markdown emphasis between them: a LINE that carries them anywhere (a
+// heading, a table cell, mid-sentence) is removed, with one blank line after it.
+const SEP = '[\\s*_`~]';
+const NOTICE_WORDS_RE = new RegExp(['NSAuditor', 'check', '\\(', 'not', 'written', 'by', 'the', 'model', '\\)']
+  .join(`${SEP}*`), 'i');
 
 const normalise = (year, seq) => `CVE-${year}-${seq}`;
 
@@ -138,8 +143,14 @@ export function checkAiCveIds({ text, engineIds, listedIds = [] }) {
 
   // Remove what the text arrived with in NSAuditor's name, then decide from the sets alone.
   let removed = 0;
-  let clean = text.replace(ARRIVED_MARK_RE, (_m, id) => { removed += 1; return id; });
-  clean = clean.replace(ARRIVED_NOTICE_RE, () => { removed += 1; return ''; });
+  const lines = text.split(/(?<=\n)/);
+  const kept = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!NOTICE_WORDS_RE.test(lines[i])) { kept.push(lines[i]); continue; }
+    removed += 1;
+    if (i + 1 < lines.length && /^[ \t]*\r?\n$/.test(lines[i + 1])) i += 1;
+  }
+  const clean = kept.join('').replace(ARRIVED_MARK_RE, () => { removed += 1; return ''; });
   record.modelMarksRemoved = removed;
 
   record.responseCveIds = cveIdsIn(clean);

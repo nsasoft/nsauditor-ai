@@ -94,7 +94,8 @@ export async function buildHtmlReport({ host, whenIso, model, md }) {
   // B0) (eo) An id the AI stage marked (utils/ai_cve_check.mjs): not one of the scan's CVE findings (red), or listed by
   // the scan without attribution (amber). Neither is linked. Every text node is rewritten whole, so a node holding several
   // marked ids marks them all; must run BEFORE bare CVE linkification, which skips an id already inside these spans.
-  const idSrc = 'CVE[-\\u2010-\\u2014]\\d{4}[-\\u2010-\\u2014]\\d{4,}';
+  // The same left boundary as utils/ai_cve_check.mjs: a mark after an id the check could not see is not rendered.
+  const idSrc = '(?<![A-Za-z0-9])CVE[-\\u2010-\\u2014]\\d{4}[-\\u2010-\\u2014]\\d{4,}';
   const escRe = (t) => t.replace(/[[\]]/g, '\\$&');
   const MARKED = [
     { re: new RegExp(`(${idSrc}) ${escRe(NOT_IN_SCAN_MARK)}`, 'gi'), cls: 'cve-unverified',
