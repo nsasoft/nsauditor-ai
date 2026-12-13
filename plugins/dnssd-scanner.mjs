@@ -67,15 +67,36 @@ const SERVICE_TYPES = [
   '_googlecast._tcp'
 ];
 
+// (dx) dnssd shares one NetworkInterface across browsers and gives it once-only listeners from each browser. When two
+// failed sends are in flight together, the first stops the interface and spends those listeners; the second is emitted on
+// the interface with no listener, and Node throws it. One persistent listener per interface, reached through the
+// browser's `_interface` (dnssd 0.4.1 exposes no other handle), keeps that from ending the scan.
+const GUARDED_INTERFACES = new WeakSet();
+function guardInterface(browser) {
+  const iface = browser?._interface;
+  if (!iface || typeof iface.on !== 'function' || GUARDED_INTERFACES.has(iface)) return;
+  GUARDED_INTERFACES.add(iface);
+  iface.on('error', err => dlog('Interface error after its browsers stopped:', err?.message || err));
+}
+
 async function discoverServices(targetHost, timeoutMs) {
   return new Promise((resolve) => {
     const services = new Map();
     const browsers = [];
     const dataRows = [];
+    const errors = new Set();
 
     for (const type of SERVICE_TYPES) {
       try {
         const browser = dnssd.createBrowser(type);
+
+        // (dx) dnssd re-emits a failed socket send (ENETUNREACH on a network with no route) as 'error' on the browser.
+        // An 'error' with no listener is thrown by Node, and that ended the whole scan. Record it; run() reports it.
+        browser.on('error', err => {
+          errors.add(err?.message || String(err));
+          dlog(`Browser error for ${type}:`, err?.message || err);
+        });
+        guardInterface(browser);
 
         browser.on('serviceUp', service => {
           const addresses = service.addresses || [];
@@ -152,7 +173,7 @@ async function discoverServices(targetHost, timeoutMs) {
         });
       }
 
-      resolve(dataRows);
+      resolve({ rows: dataRows, errors: [...errors] });
     }, timeoutMs);
   });
 }
@@ -173,7 +194,7 @@ export default {
     const includeNonMatched = /^(1|true|yes|on)$/i.test(String(process.env.DNSSD_INCLUDE_NON_MATCHED || ""));
 
     try {
-        const discoveries = await discoverServices(host, timeoutMs);
+        const { rows: discoveries, errors } = await discoverServices(host, timeoutMs);
         let matched = false;
         const matchedRows = [];
         const otherRows = [];
@@ -214,6 +235,16 @@ export default {
         // Add other rows only if includeNonMatched is true
         if (includeNonMatched) {
         data.push(...otherRows);
+        }
+
+        // (dx) Discovery that could not run is said, once per distinct error, never left to read as "no services".
+        for (const message of errors) {
+        data.push({
+            probe_protocol: "dnssd",
+            probe_port: 5353,
+            probe_info: `DNS-SD discovery failed: ${message}`,
+            response_banner: null
+        });
         }
 
         return {
