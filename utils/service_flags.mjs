@@ -169,18 +169,23 @@ const tlsMeasured = (s) => (s.tls === true ? true : 'no-handshake');
 // either, with its own reason (`notTriedBy`); a version the server refused (an alert, a reset) was answered and compares.
 // A record without `tlsVersionsOffered` (saved by Community 1.5.0 or earlier) reads per row, as it did; one without
 // `tlsVersionsUnanswered` compares every offered version.
-// F1, same release (operator ruling 2026-12-12 "Fix now in 1.6.0 / 2.6.0"): a record where the port refused every offered
-// version IN TLS (`tlsNoHandshake`, 011) measured those versions — refused, so not accepted — and every row a handshake
-// decides (the certificate, the ciphers) reads `no-handshake` (tlsMeasured: no `tls: true`).
+// F1, same release (operator ruling 2026-12-12 "Fix now in 1.6.0 / 2.6.0"): a record where the port answered every offered
+// version IN TLS and completed no handshake (`tlsNoHandshake`, 011) reads every row a handshake decides (the certificate,
+// the ciphers) `no-handshake` (tlsMeasured: no `tls: true`). C1 (architect [09c0ff] on 1aa2541, measured): on that record a
+// weak version was measured only where the server refused it BY NAMING THE VERSION (`tlsVersionsRefused`: refused, so not
+// accepted); every other offered version reads `version-not-named` — a handshake_failure alert or a reset says nothing
+// about the version. A no-handshake record without the field measured no version (the hold direction).
 const tlsVersionsMeasured = (s) => {
   if (s.tls !== true && s.tlsNoHandshake !== true) return 'no-handshake';
-  if (!Array.isArray(s.tlsVersionsOffered)) return true;
+  if (!Array.isArray(s.tlsVersionsOffered)) return s.tls === true ? true : 'no-handshake';
   const offered = s.tlsVersionsOffered.map(String);
-  const unanswered = new Set((Array.isArray(s.tlsVersionsUnanswered) ? s.tlsVersionsUnanswered : []).map(String));
-  const missed = offered.filter((v) => unanswered.has(v));
+  const unanswered = new Set(list(s.tlsVersionsUnanswered).map(String));
+  const named = s.tls === true ? null : new Set(list(s.tlsVersionsRefused).map(String));
+  const why = (v) => (unanswered.has(v) ? 'version-unanswered' : named && !named.has(v) ? 'version-not-named' : null);
+  const missed = offered.filter(why);
   if (missed.length === 0) return { tried: offered, notTried: 'not-offered' };
-  return { tried: offered.filter((v) => !unanswered.has(v)), notTried: 'not-offered',
-    notTriedBy: Object.fromEntries(missed.map((v) => [v, 'version-unanswered'])) };
+  return { tried: offered.filter((v) => !why(v)), notTried: 'not-offered',
+    notTriedBy: Object.fromEntries(missed.map((v) => [v, why(v)])) };
 };
 const TLS_011 = { id: '011', source: 'tls-scanner', marker: 'tls' };
 const CERT_CID = { cert_expired: 'certificate:expired', self_signed: 'certificate:self_signed' };
@@ -256,6 +261,7 @@ export const NOT_COMPARED_REASONS = Object.freeze({
   'no-handshake': () => 'no TLS handshake was observed this run',
   'not-offered': (item) => `the TLS scanner did not offer ${item} this run`,
   'version-unanswered': (item) => `the TLS scanner tried ${item} and got no answer this run`,
+  'version-not-named': (item) => `the TLS scanner offered ${item}, got no handshake, and the answer did not name the version this run`,
   'no-version-offered': () => 'the TLS scanner offered no TLS version on this port this run',
   'negotiated-only': () => 'the cipher each TLS version negotiated — an empty list is not proof that no weak cipher is accepted',
   'not-tried': (item) => `${item} was not tried this run`,

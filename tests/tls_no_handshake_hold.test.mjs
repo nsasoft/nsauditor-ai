@@ -15,6 +15,12 @@
 // FOURTH QUADRANT, FIRST: a port that answers in something other than TLS (plain HTTP, an SSH banner:
 // ERR_SSL_WRONG_VERSION_NUMBER on every version) and a closed port (ECONNREFUSED) gain no such record — a hold that fired
 // there would turn every retired TLS port into a gap that never clears.
+// C1 (architect [09c0ff] on 1aa2541, measured): a refusal that names no version measures no version. A port that answers
+// every hello with a handshake_failure alert (ERR_SSL_SSL/TLS_ALERT_HANDSHAKE_FAILURE on all four versions, Node 24.24.0 /
+// OpenSSL 3.5.10) is identified as TLS as above, but a front end can answer so for a reason that is not the version (a
+// name it does not serve, no shared cipher) while the server behind it still accepts TLS 1.0. On a no-handshake port a
+// version is measured only where ITS OWN attempt's code names a version refusal (`tlsVersionsRefused`); every other
+// offered version reads NOT COMPARABLE, "the answer did not name the version". On a handshake port nothing changes.
 // REAL node:tls / node:http / node:net servers, the REAL Port Scanner (003) and TLS Scanner (011), the concluder, runs
 // written by the real writers and loaded by the real loader, the history line built the way the CLI builds it.
 import './helpers/no_operator_home.mjs';
@@ -34,6 +40,7 @@ import { sealRunRecord } from '../utils/run_chain.mjs';
 import { loadRun, FINDINGS_COUNT_BASIS } from '../utils/report_inputs.mjs';
 import { buildScanDelta } from '../utils/scan_delta.mjs';
 import { computeDiff, historyServiceEntries, historyHostEntry } from '../utils/scan_history.mjs';
+import { serviceFlagState, NOT_COMPARED_REASONS } from '../utils/service_flags.mjs';
 
 process.env.TLS_SCANNER_SNI = 'localhost';
 process.env.TLS_SCANNER_TIMEOUT_MS = '4000';
@@ -61,7 +68,9 @@ async function serve(kind) {
     : kind === 'tls13-only' ? tls.createServer({ ...creds, minVersion: 'TLSv1.3' }, (s) => s.end())
       : kind === 'http' ? http.createServer((q, r) => r.end('ok'))
         : kind === 'ssh-banner' ? net.createServer((s) => { s.on('error', () => {}); s.write('SSH-2.0-OpenSSH_9.6\r\n'); })
-          : null);
+          // C1: a fatal handshake_failure alert (level 2, description 40) to every ClientHello — a refusal naming no version.
+          : kind === 'alert-hf' ? net.createServer((c) => { c.on('error', () => {}); c.once('data', () => c.end(Buffer.from([0x15, 0x03, 0x01, 0x00, 0x02, 0x02, 0x28]))); })
+            : null);
   await new Promise((r) => srv.listen(port, HOST, r));
 }
 before(async () => {
@@ -177,6 +186,8 @@ test('(F1) the weak-only server, later list TLSv1.2,TLSv1.3: 011 records the ref
   assert.equal(s?.source, 'tls-scanner');
   assert.equal(s?.tlsNoHandshake, true);
   assert.deepEqual(s?.tlsVersionsOffered, ['TLSv1.2', 'TLSv1.3']);
+  // C1: each refusal named the version (ERR_SSL_UNSUPPORTED_PROTOCOL, ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION): both measured.
+  assert.deepEqual([b.row.tlsEvidence.versionsRefused, s?.tlsVersionsRefused], [['TLSv1.2', 'TLSv1.3'], ['TLSv1.2', 'TLSv1.3']]);
   for (const k of ['tls', 'weakProtocols', 'weakCiphers', 'certSelfSigned', 'certExpiry', 'tlsVersionsUnanswered']) {
     assert.equal(k in s, false, `no ${k}: nothing a handshake decides is written`);
   }
@@ -206,6 +217,7 @@ test('(F1) weak versions OFFERED and refused in TLS compare: a TLS 1.3-only serv
   await serve('tls13-only');
   const b = await scan('TLSv1,TLSv1.1,TLSv1.2');
   assert.equal(b.at?.tlsNoHandshake, true, 'premise: every offered version refused in TLS');
+  assert.deepEqual(b.at?.tlsVersionsRefused, ['TLSv1', 'TLSv1.1', 'TLSv1.2'], 'premise (C1): each refusal named the version (a protocol_version alert)');
   const r = await since(a, b);
   assert.deepEqual(r.resolved, [V10, V11], 'offered and refused: not accepted, so fixed');
   assert.deepEqual(Object.keys(r.ncBy), [SELF]);
@@ -218,4 +230,62 @@ test('(F1) the same server under the default list: a handshake, as before — no
   assert.equal(b.at?.tls, true);
   assert.equal(b.at?.tlsNoHandshake, undefined);
   assert.equal(b.row.tlsEvidence.tlsAnsweredNoHandshake, undefined);
+});
+
+// ── C1 (architect [09c0ff] on 1aa2541): A REFUSAL THAT NAMES NO VERSION MEASURES NO VERSION ─────────────────────────────
+const ALL = ['TLSv1', 'TLSv1.1', 'TLSv1.2', 'TLSv1.3'];
+test('(C1) a port that answers every hello with a handshake_failure alert: identified (open, tlsNoHandshake), no version refused by name; the row never says "refused"', async () => {
+  await serve('alert-hf');
+  for (const [versions, offered] of [[null, ALL], [STRONG_LIST, ['TLSv1.2', 'TLSv1.3']]]) {
+    const b = await scan(versions);
+    assert.equal(b.row.tlsEvidence.tlsAnsweredNoHandshake, true, 'the port answered in TLS (an alert record)');
+    assert.deepEqual(b.row.tlsEvidence.versionsRefused, [], 'no attempt named a version refusal');
+    assert.equal(b.row.probe_info, `TLS answered, no handshake: no version named for ${offered.join(', ')} | SNI: localhost`);
+    assert.doesNotMatch(b.row.probe_info, /refused/, 'the row says "refused" only for a version the answer named');
+    const s = b.at;
+    assert.deepEqual([s?.status, s?.source, s?.tlsNoHandshake, s?.tlsVersionsOffered, s?.tlsVersionsRefused],
+      ['open', 'tls-scanner', true, offered, []], 'identified as TLS, no handshake: the certificate and cipher hold stands');
+    assert.equal('tls' in s, false);
+  }
+});
+
+for (const withPortScanner of [true, false]) {
+  test(`(C1) report --since and the history line over the handshake_failure port: NOTHING resolved, all three held — the weak versions "did not name the version"${withPortScanner ? '' : ' (011 alone, no Port Scanner record)'}`, async () => {
+    const a = await baseline();
+    await serve('alert-hf');
+    const b = await scan(null, { withPortScanner });
+    const r = await since(a, b);
+    assert.deepEqual(r.resolved, [], 'nothing at the port reads RESOLVED (the 1aa2541 build read both weak versions RESOLVED)');
+    assert.deepEqual(Object.keys(r.ncBy).sort(), [SELF, V10, V11]);
+    for (const [t, v] of [[V10, 'TLSv1'], [V11, 'TLSv1.1']]) {
+      assert.match(r.ncBy[t], new RegExp(`the TLS scanner offered ${v.replace('.', '\\.')}, got no handshake, and the answer did not name the version in this run`));
+    }
+    assert.match(r.ncBy[SELF], /no TLS handshake was observed/);
+    const h = historyAt(b, a);
+    assert.deepEqual(h?.cleared, [], 'history line: never cleared');
+    assert.deepEqual(h?.notCompared.filter((x) => x.id.startsWith('weakProtocols:')),
+      ['TLSv1', 'TLSv1.1'].map((v) => ({ id: `weakProtocols:${v}`, reason: NOT_COMPARED_REASONS['version-not-named'](v) })));
+  });
+}
+
+test('(C1) the record table: on a no-handshake record only a version in tlsVersionsRefused is measured; a handshake record reads as (cp) did', () => {
+  const noHs = (extra) => ({ port: 443, protocol: 'tcp', service: 'https', status: 'open', source: 'tls-scanner', tlsNoHandshake: true,
+    tlsVersionsOffered: ALL, ...extra });
+  const wp = (rec) => serviceFlagState(rec).checks.weakProtocols;
+  const notNamed = (vs) => Object.fromEntries(vs.map((v) => [v, 'version-not-named']));
+  assert.deepEqual(wp(noHs({ tlsVersionsRefused: ALL })), { tried: ALL, notTried: 'not-offered' }, 'every refusal named the version');
+  assert.deepEqual(wp(noHs({ tlsVersionsRefused: [] })), { tried: [], notTried: 'not-offered', notTriedBy: notNamed(ALL) });
+  assert.deepEqual(wp(noHs({})), { tried: [], notTried: 'not-offered', notTriedBy: notNamed(ALL) },
+    'a no-handshake record without the field measures no version (the hold direction)');
+  assert.deepEqual(wp(noHs({ tlsVersionsRefused: ['TLSv1.2', 'TLSv1.3'], tlsVersionsUnanswered: ['TLSv1'] })),
+    { tried: ['TLSv1.2', 'TLSv1.3'], notTried: 'not-offered', notTriedBy: { TLSv1: 'version-unanswered', 'TLSv1.1': 'version-not-named' } });
+  assert.equal(wp(noHs({ tlsVersionsOffered: undefined, tlsVersionsRefused: ALL })), 'no-handshake',
+    'a no-handshake record that names no offer measures nothing (never "true")');
+  // Fourth quadrant: a handshake record compares every answered offered version, as (cp) did — the completed version anchors it.
+  const hs = { port: 443, protocol: 'tcp', service: 'https', status: 'open', tls: true, weakProtocols: [], tlsVersionsOffered: ALL };
+  assert.deepEqual(wp(hs), { tried: ALL, notTried: 'not-offered' });
+  assert.deepEqual(wp({ ...hs, tlsVersionsRefused: [] }), { tried: ALL, notTried: 'not-offered' }, 'the field is read on a no-handshake record only');
+  const said = NOT_COMPARED_REASONS['version-not-named']('TLSv1');
+  assert.equal(said, 'the TLS scanner offered TLSv1, got no handshake, and the answer did not name the version this run');
+  assert.ok(said.endsWith(' this run'), 'the delta re-phrases " this run" to " in this run"');
 });

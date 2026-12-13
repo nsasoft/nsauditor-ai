@@ -160,13 +160,24 @@ export function answeredByServer(code) {
 // a ServerHello naming a version outside the offer (ERR_SSL_UNSUPPORTED_PROTOCOL) — and that says the port speaks TLS though
 // no handshake completed. A port that speaks something else answers bytes that are not a TLS record:
 // ERR_SSL_WRONG_VERSION_NUMBER (measured on Node 24.24.0 / OpenSSL 3.5.10 against plain HTTP and an SSH banner). Any other
-// answer in the ERR_SSL_ family reads as TLS: the direction that holds a finding NOT COMPARABLE, never one that clears it.
+// answer in the ERR_SSL_ family IDENTIFIES the port as TLS: its certificate and cipher rows are held (no handshake), the
+// direction that holds, never one that clears. Identifying the port measures no version: see refusedByVersion below.
 // A reset or a close (ECONNRESET, EPIPE) is an answer but not one in TLS: a port reset on every version is a transport
 // class, as before.
 const NOT_TLS_ANSWER_CODES = new Set(['ERR_SSL_WRONG_VERSION_NUMBER']);
 export function answeredInTls(code) {
   return answeredByServer(code) && code.startsWith('ERR_SSL_') && !NOT_TLS_ANSWER_CODES.has(code);
 }
+
+// C1 (architect [09c0ff] on 1aa2541, measured): did a failed probe's answer NAME the version as the reason it was refused?
+// Only these two codes do (measured on Node 24.24.0 / OpenSSL 3.5.10): a protocol_version alert, and a ServerHello naming
+// a version outside the offer. A handshake_failure alert (ERR_SSL_SSL/TLS_ALERT_HANDSHAKE_FAILURE), a reset or any code
+// this build does not name says no such thing — a front end refuses so for a name it does not serve, or no shared cipher,
+// while the server behind it may still accept TLS 1.0. On a port where NO version completed a handshake, a version is
+// measured only where its own attempt's code is one of these (`versionsRefused`, written as `tlsVersionsRefused`); on a
+// handshake port the completed version anchors (cp)'s "answered = measured", as before.
+const VERSION_REFUSAL_CODES = new Set(['ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION', 'ERR_SSL_UNSUPPORTED_PROTOCOL']);
+export const refusedByVersion = (code) => VERSION_REFUSAL_CODES.has(code);
 
 function transportClassOf(attempts) {
   const informative = attempts.filter((a) => !CLIENT_SIDE_CODES.has(a.code));
@@ -277,6 +288,9 @@ export default {
       let leafCert = null;
       const attempts = [];
       const answered = new Set();
+      // C1: the versions an attempt was refused by naming the version — the server's own statement that it does not accept
+      // it (a name listed twice: either attempt, as (cp) reads "answered").
+      const namedRefusal = new Set();
       for (const v of versions) {
         const res = await check(v);
         if (res.notProbed) {
@@ -292,6 +306,7 @@ export default {
         // answer (answeredByServer) is also listed as unanswered, below, and is not compared either.
         if (!result.versionsOffered.includes(v)) result.versionsOffered.push(v);
         if (res.success || answeredByServer(res.code)) answered.add(v);
+        if (!res.success && refusedByVersion(res.code)) namedRefusal.add(v);
         if (res.success) {
           const proto = res.protocol || v;
           result.supportedVersions.push(proto);
@@ -312,6 +327,8 @@ export default {
       // F1: no handshake, but the port answered in TLS — the versions offered were refused, so the port is identified as TLS
       // and nothing a handshake decides (the certificate, the ciphers) was measured.
       result.tlsAnsweredNoHandshake = !result.isTLSService && attempts.some((a) => answeredInTls(a.code));
+      // C1: of those, the versions refused BY NAME — the only ones a no-handshake port measured.
+      result.versionsRefused = result.versionsOffered.filter((v) => namedRefusal.has(v));
       result.supportsOld = result.supportedVersions.some(v => v === 'TLSv1' || v === 'TLSv1.1');
 
       // An anonymous (aNULL) suite presents NO certificate, so if the probe negotiated one
@@ -353,11 +370,15 @@ export default {
       }
       const infoBits = [];
       if (r.transportClass) infoBits.push(r.transportClass);
-      // F1: never the "TLS: " form (011's concluder reads that as a handshake). The refused versions are the offered ones
-      // that got an answer; the unanswered ones follow in their own clause below.
+      // F1: never the "TLS: " form (011's concluder reads that as a handshake). C1: "refused" only for the versions whose
+      // refusal named the version; the other answered ones read "no version named"; the unanswered ones follow in their
+      // own clause below.
       if (r.tlsAnsweredNoHandshake) {
-        const refused = r.versionsOffered.filter((v) => !r.versionsUnanswered.includes(v));
-        infoBits.push(`TLS answered, no handshake: ${refused.join(', ')} refused`);
+        const refused = r.versionsRefused ?? [];
+        const notNamed = r.versionsOffered.filter((v) => !r.versionsUnanswered.includes(v) && !refused.includes(v));
+        const said = [...(refused.length ? [`${refused.join(', ')} refused`] : []),
+          ...(notNamed.length ? [`no version named for ${notNamed.join(', ')}`] : [])];
+        infoBits.push(`TLS answered, no handshake: ${said.join('; ')}`);
       }
       if (r.supportedVersions.length) infoBits.push(`TLS: ${r.supportedVersions.join(', ')}`);
       if (r.supportsOld) infoBits.push('OLD: yes');
@@ -386,7 +407,7 @@ export default {
           ...(Array.isArray(r.versionsOffered) ? { versionsOffered: [...r.versionsOffered] } : {}),
           ...(Array.isArray(r.versionsUnanswered) ? { versionsUnanswered: [...r.versionsUnanswered] } : {}),
           ...(r.notProbed?.length ? { notProbed: r.notProbed.map((n) => n.version) } : {}),
-          ...(r.tlsAnsweredNoHandshake ? { tlsAnsweredNoHandshake: true } : {})
+          ...(r.tlsAnsweredNoHandshake ? { tlsAnsweredNoHandshake: true, versionsRefused: [...(r.versionsRefused ?? [])] } : {})
         }
       };
     });
@@ -434,6 +455,8 @@ export async function conclude({ host, result }) {
       contract = {
         tlsNoHandshake: true,
         ...(Array.isArray(ev.versionsOffered) ? { tlsVersionsOffered: ev.versionsOffered.map(String) } : {}),
+        // C1: the versions refused BY NAME, always written here (an empty list is a measurement: none was).
+        tlsVersionsRefused: Array.isArray(ev.versionsRefused) ? ev.versionsRefused.map(String) : [],
         ...(Array.isArray(ev.versionsUnanswered) && ev.versionsUnanswered.length
           ? { tlsVersionsUnanswered: ev.versionsUnanswered.map(String) } : {}),
       };
