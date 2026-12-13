@@ -2253,6 +2253,11 @@ Docs: https://www.nsauditor.com/ai/   |   Pricing: https://www.nsauditor.com/ai/
     });
     Object.assign(process.env, patch.set);          // override-on
     for (const k of patch.unset) delete process.env[k];
+    // (cy), Community 1.6.0 (operator ruling 2026-12-12: "if in command line client is specified output it just go there"):
+    // an --out on a scan's command line is where its output goes, whatever the --env file or the exported environment says.
+    // parseArgs stored it as SCAN_OUT_PATH, and the file applied above used to replace it. With no --out, the file's
+    // SCAN_OUT_PATH, then the exported one, apply as before. Scan only: `report --out` names a report file, not a folder.
+    if (cmd === 'scan' && typeof args.out === 'string' && args.out !== '') process.env.SCAN_OUT_PATH = args.out;
   } catch (err) {
     console.error(`Error: ${err.message}`);
     process.exit(1);
@@ -3824,6 +3829,13 @@ Docs: https://www.nsauditor.com/ai/   |   Pricing: https://www.nsauditor.com/ai/
     if (getTierFromEnv() === 'ce') await pruneRunRecordsForCE(outRoot);
   } catch (err) {
     console.warn('[RunRecord] Failed to finalize/prune run record:', err?.message || err);
+  }
+  // (cy), Community 1.6.0: say where the scan wrote — the folder appeared only inside the JSON dump above. stderr, after it,
+  // as absolute paths: the output folder (run record, scan history), then each host's folder.
+  console.error(`[scan] output folder: ${path.resolve(outRoot)}`);
+  for (const o of scanOutputs) {
+    const folder = o?.ai_file_paths?.folder;
+    if (o?.host && typeof folder === 'string' && folder) console.error(`[scan] ${o.host}: ${path.resolve(folder)}`);
   }
   // The record is sealed; now the abort takes its original course.
   if (scanAbort) throw scanAbort;
