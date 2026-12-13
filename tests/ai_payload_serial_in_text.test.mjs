@@ -159,12 +159,21 @@ const S = 'ZQ7MADEUP991';
 const sentObject = (svc) => JSON.stringify(buildAIPayload({ host: '203.0.113.9', summary: '', results: [],
   conclusion: { result: { services: [{ port: 1900, ...svc }], evidence: [] } }, env: {}, redact: true }));
 const deepen = (text, k) => { let t = text; for (let i = 0; i < k; i += 1) t = JSON.stringify(t).slice(1, -1); return t; };
-// [label, input as a service's evidence text, 'masked' | 'sent', the words both not-masked lists carry for a sent row]
+// [label, input as a service's evidence text, 'masked' | 'sent', the words docs/openai.md's not-masked list carries for a
+// sent row]. Architect [f756bb] C6 on 2fea618 (MEASURED, /Volumes/T9/dev/v549/architect/probe_c5.mjs): a serial key in
+// JSON text whose value is a list or an object is sent, inside the masked claim — rows added, and the forms its probe
+// found sent besides. The README and the CHANGELOG carry the CLASS ("a serial in any form other than those … is sent")
+// with examples and point at docs/openai.md, which lists every row: an unmeasured form cannot make the class false.
 const TEXT_FORMS = [
   ['a Serial: label', `Serial: ${S}`, 'masked'],
   ['a Serial= label', `Serial=${S}`, 'masked'],
   ['a lower-case serial: label', `serial: ${S}`, 'masked'],
   ['a serialNumber key in JSON text', `{"serialNumber":"${S}"}`, 'masked'],
+  ['a serial key in JSON text, a value with spaces', `{"serial":"${S} REV B"}`, 'masked'],
+  ['a Device Serial: label (Serial: after a word)', `Device Serial: ${S}`, 'masked'],
+  ['an XML element with a child element', `<serialNumber><v>${S}</v></serialNumber>`, 'masked'],
+  ['an XML element whose quoted attribute value ends in /', `<serialNumber xmlns="urn:a/">${S}</serialNumber>`, 'masked'],
+  ['a self-closing serial element, then a real one', `<serialNumber /><serialNumber>${S}</serialNumber>`, 'masked'],
   ['an sn element in XML text', `<sn>${S}</sn>`, 'masked'],
   ['a Serial Number: label', `Serial Number: ${S}`, 'sent', '`Serial Number:`'],
   ['a Serial No. label', `Serial No. ${S}`, 'sent', '`Serial No.`'],
@@ -175,6 +184,23 @@ const TEXT_FORMS = [
   ['serialNumber: in plain text', `serialNumber: ${S}`, 'sent', '`serialNumber: …`'],
   ['a serial_number key in JSON text', `{"serial_number":"${S}"}`, 'sent', '`serial_number`'],
   ['a SerialNo key in JSON text', `{"SerialNo":"${S}"}`, 'sent', '`SerialNo`'],
+  ['a serial key in JSON text, a list value', `{"serial":["${S}"]}`, 'sent', 'a serial key in JSON text whose value is a list or an object'],
+  ['a serial key in JSON text, an object value', `{"serialNumber":{"value":"${S}"}}`, 'sent', 'a serial key in JSON text whose value is a list or an object'],
+  ['a serial key in JSON text escaped once, a list value', `{\\"serial\\":[\\"${S}\\"]}`, 'sent', 'a serial key in JSON text whose value is a list or an object'],
+  ['JSON text whose quotes are written \\u0022', `{\\u0022serial\\u0022:\\u0022${S}\\u0022}`, 'sent', 'whose quotes are written `\\u0022` or percent-encoded'],
+  ['percent-encoded JSON text', `%22serial%22%3A%22${S}%22`, 'sent', 'whose quotes are written `\\u0022` or percent-encoded'],
+  ['a Serial: value in double quotes', `Serial: "${S}"`, 'sent', 'a `Serial:` value in quotes, in brackets or after `#` (sent whole)'],
+  ["a Serial: value in single quotes", `Serial: '${S}'`, 'sent', 'a `Serial:` value in quotes, in brackets or after `#` (sent whole)'],
+  ['a Serial: value in brackets', `Serial: [${S}]`, 'sent', 'a `Serial:` value in quotes, in brackets or after `#` (sent whole)'],
+  ['a Serial: value after #', `Serial: #${S}`, 'sent', 'a `Serial:` value in quotes, in brackets or after `#` (sent whole)'],
+  ['a Serial label without a colon', `Serial ${S}`, 'sent', '`Serial X`'],
+  ['a Serial - label', `Serial - ${S}`, 'sent', '`Serial - X`'],
+  ['a Serial# label', `Serial# ${S}`, 'sent', '`Serial#`'],
+  ['a Serial#: label', `Serial#: ${S}`, 'sent', '`Serial#`'],
+  ['a device_serial: label', `device_serial: ${S}`, 'sent', '`device_serial:`'],
+  ['a Seriennummer: label', `Seriennummer: ${S}`, 'sent', '`Seriennummer:`'],
+  ['an HTML table cell', `<td>Serial Number</td><td>${S}</td>`, 'sent', 'an HTML table cell'],
+  ['an XML opening tag whose unquoted attribute value ends in /', `<serialNumber a=b/>${S}</serialNumber>`, 'sent', 'an XML opening tag whose unquoted attribute value ends in `/`'],
   ['single-quoted JSON', `{'serialNumber': '${S}'}`, 'sent', 'single-quoted JSON'],
   ['an XML attribute', `<device serialNumber="${S}"/>`, 'sent', 'an XML attribute'],
   ['entity-escaped XML', `&lt;serialNumber&gt;${S}&lt;/serialNumber&gt;`, 'sent', 'entity-escaped XML'],
@@ -188,6 +214,8 @@ const OBJECT_FORMS = [
   ['the key serial_number', { serial_number: S }, 'sent', '`serial_number`'],
   ['the key SerialNo', { SerialNo: S }, 'sent', '`SerialNo`'],
   ['the key deviceSerial', { deviceSerial: S }, 'sent', '`deviceSerial`'],
+  ['the key serial-number', { 'serial-number': S }, 'sent', '`serial-number`'],
+  ['the key "serial " (a trailing space)', { 'serial ': S }, 'sent', 'a key name with a trailing space'],
 ];
 const leaked = (out, input) => (input.startsWith('uuid:') ? out.includes('0017885a6b7c') : out.includes(S));
 
@@ -218,23 +246,31 @@ test('(C5) the words: every surface names the forms the rule masks, and both not
   const caps = fs.readFileSync(path.join(ROOT, 'utils', 'capabilities.mjs'), 'utf8');
   const log = fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8');
   // What is masked, scoped to the rule.
-  assert.match(doc, /a serial number under a `Serial:` \(or `Serial=`\) label or a `serial` \/ `serialNumber` \/ `sn` key — a field, or the same key inside text \(a JSON object kept as a string, its quotes escaped up to five levels deep, or an XML element such as a UPnP device description's `<serialNumber>`\) — becomes `\[REDACTED_HIDDEN\]`/);
+  assert.match(doc, /a serial number under a `Serial:` \(or `Serial=`\) label or a `serial` \/ `serialNumber` \/ `sn` key — a field, or the same key inside text \(a JSON object kept as a string, the key's value a string, a number or a bare word and its quotes escaped up to five levels deep, or an XML element such as a UPnP device description's `<serialNumber>`\) — becomes `\[REDACTED_HIDDEN\]`/);
   assert.doesNotMatch(doc, /become `\[REDACTED_HIDDEN\]`, always/, 'docs/openai.md: "always" is wider than the rule');
   assert.match(readme, /full-form IPv6 addresses, serial numbers under a `Serial:` label or a `serial` \/ `serialNumber` \/ `sn` key \(in JSON and XML text too\), a scanned service's/);
   assert.match(caps, /serial numbers under a Serial: label or a serial, serialNumber or sn key \(in JSON and XML text too\)/);
   assert.doesNotMatch(caps, /in banner text too/);
+  assert.ok(caps.includes('— not hostnames, e-mail addresses, resource names, a serial in any other form, or a UPnP device'), 'the capability text names the class it does not mask');
   assert.match(log, /\*\*AI payload: a serial key inside text is masked, so a UPnP device's serial no longer reaches the AI provider/);
   assert.doesNotMatch(log, /a serial number inside text is masked/);
-  // The not-masked lists, read against the rows.
-  const lists = [['docs/openai.md', notMasked(doc, '**Not masked**', '**Inspect the payload file')],
-    ['README.md', notMasked(readme, '**It does not mask**', 'inspect `scan_response_ai_payload.json`')]];
+  // docs/openai.md's not-masked list, read against EVERY sent row.
+  const docList = notMasked(doc, '**Not masked**', '**Inspect the payload file');
   const sent = [...TEXT_FORMS, ...OBJECT_FORMS].filter((r) => r[2] === 'sent');
-  assert.ok(sent.length >= 15, `premise: the sent rows are read (${sent.length})`);
-  for (const [name, list] of lists) {
-    assert.match(list, /a UPnP device's UUID \(UDN, USN\) and its friendly, manufacturer and model names/, name);
-    for (const [label, , , words] of sent) assert.ok(list.includes(words), `${name}'s not-masked list names ${words} (${label})`);
-  }
-  // The CHANGELOG's still-sent bullet names them too.
+  assert.ok(sent.length >= 30, `premise: the sent rows are read (${sent.length})`);
+  for (const [label, , , words] of sent) assert.ok(docList.includes(words), `docs/openai.md's not-masked list names ${words} (${label})`);
+  // The README (frozen at publish) and the CHANGELOG entry carry the CLASS, examples, and docs/openai.md as the full list.
   const entry = notMasked(log, "**AI payload: a serial key inside text is masked", '\n- **');
-  for (const [label, , , words] of sent) assert.ok(entry.includes(words), `the CHANGELOG entry names ${words} (${label})`);
+  for (const [name, text] of [['docs/openai.md', docList], ['README.md', notMasked(readme, '**It does not mask**', 'inspect `scan_response_ai_payload.json`')], ['the CHANGELOG entry', entry]]) {
+    assert.match(text, /UUID \(UDN, USN\)/, name);
+    assert.ok(text.includes('the MAC address a UPnP UUID can end in'), `${name}: the UUID's MAC`);
+    assert.ok(text.includes('a serial in any form other than those masked'), `${name}: the class sentence`);
+    for (const words of ['`Serial Number:`', '`S/N:`', '`sn=', '`serial_number`', 'an XML attribute', 'a serial key in JSON text whose value is a list or an object']) {
+      assert.ok(text.includes(words), `${name} names ${words}`);
+    }
+  }
+  for (const [name, text] of [['README.md', readme], ['the CHANGELOG entry', entry]]) {
+    assert.ok(text.includes('docs/openai.md lists every form measured'), `${name} points at the full list`);
+  }
+  assert.ok(log.includes('docs/openai.md said, through 1.5.0, that serial numbers become'), 'the CHANGELOG quotes the old claim in the past tense');
 });

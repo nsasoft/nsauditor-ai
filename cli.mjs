@@ -146,7 +146,8 @@ export function redactSensitiveForAI(input, targetHost) {
     // measured quadratic before: a run of backslashes, many `<sn a` with no `>`): every repeat is bounded or stops at
     // a character the next match starts after. NOT covered, and published as not masked (architect [675432] C5, measured):
     // a serial under another label or key name (`Serial Number:`, `S/N:`, `serial_number`), a key in plain text (`sn=`),
-    // single-quoted JSON, an XML attribute, entity-escaped XML, an escape deeper than five levels — board (dd).
+    // a serial key whose JSON value is a list or an object (architect [f756bb] C6), single-quoted JSON, an XML attribute,
+    // entity-escaped XML, an escape deeper than five levels; docs/openai.md lists every form measured — board (dd).
     s = s.replace(/("(?:serial(?:number)?|sn)"\s*:\s*")(?:[^"\\]|\\[\s\S])*/gi, '$1[REDACTED_HIDDEN]');
     s = s.replace(/((\\{1,31})"(?:serial(?:number)?|sn)\2"\s*:\s*\2")[\s\S]*?(?=(?<!\\)\2"|$)/gi, '$1[REDACTED_HIDDEN]');
     s = s.replace(/((\\{0,31})"(?:serial(?:number)?|sn)\2"\s*:\s*)(?=[-0-9A-Za-z])[^\s,}\]"\\]+/gi, '$1[REDACTED_HIDDEN]');
