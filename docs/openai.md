@@ -50,7 +50,7 @@ With `OPENAI_REDACT=true` (the default), before the payload is sent:
 - public IPv4 addresses anywhere in the payload are replaced with `[IP]`;
 - private-range IPv4 addresses (10/8, 172.16/12, 192.168/16) in service and evidence strings are replaced with `[REDACTED_IP]`;
 - colon-separated MAC addresses become `[MAC]`, full-form IPv6 addresses `[IPv6]`, and link-local IPv6 `[FE80::/64]`;
-- serial numbers — a `Serial: …` string or a `serial` / `serialNumber` / `sn` field — become `[REDACTED_HIDDEN]`, always;
+- serial numbers — a `Serial: …` string, a `serial` / `serialNumber` / `sn` field, or the same key inside text (a JSON object kept as a string, an XML element such as a UPnP device description's `<serialNumber>`) — become `[REDACTED_HIDDEN]`, always. The key inside text is masked from Community 1.6.0: through 1.5.0 a UPnP device's serial reached the payload in the UPnP Scanner's banner and in its device description;
 - a scanned service's Set-Cookie value (its session token) is redacted;
 - the fields `ip6`, `deviceWebPage`, `deviceWebPageInstruction`, `hardwareVersion` and `firmwareVersion` are dropped;
 - any field whose key matches `CONFIDENTIAL_KEYWORDS` (for example `serial,password,token,secret`) is replaced with `[REDACTED_HIDDEN]`.
@@ -65,7 +65,7 @@ themselves — bucket, queue, topic and user names stay, with any account ID ins
 GCP project IDs and numbers (not measured — a GCP project number is 12 digits and falls under the `[REDACTED_ID]` rule, a
 GCP project ID is free text and cannot be masked by shape); AWS access-key IDs (`AKIA…`, `ASIA…` — on the measured run they were not sent, but only because they
 sit in the scan's findings rather than in the evidence the payload carries); hostnames, e-mail addresses and certificate
-subjects in service banners and certificate details; compressed IPv6 addresses; dash- and dot-form MAC addresses. **Inspect the payload file below before using the AI stage on
+subjects in service banners and certificate details; compressed IPv6 addresses; dash- and dot-form MAC addresses; a UPnP device's UUID (UDN, USN) and its friendly, manufacturer and model names (measured 2026-12-12 against a local UPnP responder). **Inspect the payload file below before using the AI stage on
 production data**, extend `CONFIDENTIAL_KEYWORDS` for fields you do not want to leave the host, and use a local Ollama
 model where none of this may leave it.
 
