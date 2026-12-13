@@ -36,8 +36,9 @@ const CTEM = (() => {
 //    source tripwires on the loop's two ends. RE-POINTED at items 4 + 11: this leg used to rebuild scanSingleHost's
 //    return shape from its source — a model of the defect, not a drive of it.
 async function watchBehaviour() {
-  assert.match(CLI, /scanFn:\s*async \(h\) => \{\s*const out = await scanSingleHost\([^)]*\);\s*return out;/,
-    'TRIPWIRE: scanFn no longer returns scanSingleHost output unmapped — re-derive this leg');
+  // (cx) C9, Community 1.6.0: scanFn notes a refusal and RE-THROWS the same error; the output is still returned unmapped.
+  assert.match(CLI, /scanFn:\s*async \(h\) => \{\s*try \{\s*return await scanSingleHost\([^)]*\);\s*\} catch \(err\) \{[^}]*throw err;\s*\}/,
+    'TRIPWIRE: scanFn no longer returns scanSingleHost output unmapped (or no longer re-throws its error) — re-derive this leg');
   assert.match(CLI, /watchCycle\(results, previousCycleResults,\s*\{[^}]*everyCycle: alertEveryCycle\s*\}\)/,
     'TRIPWIRE: the watch loop no longer hands its cycle results, and the --alert-every-cycle choice, to watchCycle');
   // EE 2.0.0: the call carries `{ payload: alertPayload }` (--alert-payload, default full) — the payload's SHAPE, never

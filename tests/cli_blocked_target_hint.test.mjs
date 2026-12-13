@@ -23,10 +23,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { parseArgs, refusalHint, exitOnMainRejection, assertScanTargetAllowed } from '../cli.mjs';
+import { parseArgs, refusalHint, exitOnMainRejection, assertScanTargetAllowed, main } from '../cli.mjs';
 import { describeBlockedAddress, classifyAddress } from '../utils/net_validation.mjs';
 
-const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'cli.mjs');
+// The bin wrapper npm installs (it imports main()): the hint's command word is `nsauditor-ai` there (C8).
+const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'nsauditor-ai.mjs');
 const base = () => { const e = { ...process.env }; delete e.NSA_ALLOW_ALL_HOSTS; delete e.SCAN_OUT_PATH; return e; };
 const run = (args, extra = {}) => spawnSync(process.execPath, [CLI, ...args], { env: withNoDotenv({ ...base(), ...extra }), encoding: 'utf8', timeout: 120000 });
 const tmp = (t) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'nsa-cx-')); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
@@ -261,4 +262,66 @@ test('(S3) a stray setting\'s value is not echoed unless it is a boolean word or
   assert.match(err.message, /^OPENAI_API_KEY=<value> and AI_ENABLED=true were read as arguments/);
   assert.match(text, /\n {2}OPENAI_API_KEY=<value> AI_ENABLED=true nsauditor-ai scan --host 203\.0\.113\.9\n/);
   assert.match(text, /write it as \.\/OPENAI_API_KEY=<value>/);
+});
+
+// ── ARCHITECT [f756bb] C8 + C9 on 83f609b ─────────────────────────────────────────────────────────────────────────────
+// C8 (measured): under npx the hint printed `nsauditor-ai …`, not on PATH with no global install. The command word is
+// `npx nsauditor-ai` under npx (npm sets npm_command=exec), `node [node flags] <path>/cli.mjs` from source, else
+// `nsauditor-ai`. C9 (measured): `--watch` printed "[CTEM] Scan complete" and "Scanned 1 host(s)" for a REFUSED host,
+// stderr empty. A failed scan now prints "[CTEM] Scan FAILED: <host>: <reason>" on stderr, the cycle line counts it, and
+// the first cycle prints the hint once over its refusals.
+test('(C8) the command word: npx under npx, node <path>/cli.mjs from source (node flags kept), else nsauditor-ai', () => {
+  const at = (argv, seams) => refusalHint(refused('10.0.0.5'), { argv, platform: 'darwin', ...seams }).find((l) => l.startsWith('  NSA_ALLOW_ALL_HOSTS=1 '));
+  assert.equal(at(argvOf('scan', '--host', '10.0.0.5'), { env: { npm_command: 'exec' } }), '  NSA_ALLOW_ALL_HOSTS=1 npx nsauditor-ai scan --host 10.0.0.5');
+  assert.equal(at(['node', '/repo/cli.mjs', 'scan', '--host', '10.0.0.5'], { env: {}, execArgv: ['--env-file=.env'], cwd: '/repo' }),
+    '  NSA_ALLOW_ALL_HOSTS=1 node --env-file=.env cli.mjs scan --host 10.0.0.5');
+  assert.equal(at(argvOf('scan', '--host', '10.0.0.5'), { env: {}, execArgv: [] }), '  NSA_ALLOW_ALL_HOSTS=1 nsauditor-ai scan --host 10.0.0.5');
+  const err = Object.assign(new Error('x'), { code: 'EFLAGSHAPE', strayAssignments: ['NSA_ALLOW_ALL_HOSTS=1'] });
+  assert.ok(refusalHint(err, { argv: argvOf('--host', 'h', 'NSA_ALLOW_ALL_HOSTS=1'), platform: 'darwin', env: { npm_command: 'exec' } })
+    .includes('  NSA_ALLOW_ALL_HOSTS=1 npx nsauditor-ai --host h'), 'the stray hint too');
+});
+
+async function watchCycles(host, cycles) {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'nsa-cx-watch-'));
+  const saved = { argv: process.argv, log: console.log, error: console.error, S: process.env.SCAN_OUT_PATH, N: process.env.NSA_ALLOW_ALL_HOSTS };
+  const logs = []; const errs = [];
+  const before = { int: process.listeners('SIGINT').slice(), term: process.listeners('SIGTERM').slice() };
+  let done = Promise.resolve();
+  // The scheduler's own catch (utils/scheduler.mjs): a thrown scan becomes { error: message } for both callbacks.
+  const fake = (cfg) => ({ hosts: cfg.hosts, duplicatesDropped: 0, async stop() {}, start() {
+    done = (async () => { for (let c = 0; c < cycles; c += 1) {
+      const results = new Map();
+      for (const h of cfg.hosts) {
+        const r = await cfg.scanFn(h).then((x) => x, (e) => ({ error: e?.message || String(e) }));
+        results.set(h, r); cfg.onScanComplete(h, r, null);
+      }
+      await cfg.onCycleComplete(results);
+    } })();
+  } });
+  try {
+    process.env.SCAN_OUT_PATH = out; delete process.env.NSA_ALLOW_ALL_HOSTS;
+    process.argv = ['node', '/usr/local/bin/nsauditor-ai', 'scan', '--host', host, '--plugins', '001', '--watch', '--interval', '1'];
+    console.log = (...a) => { logs.push(a.join(' ')); }; console.error = (...a) => { errs.push(a.join(' ')); };
+    await main({ importEE: async () => { throw new Error('injected: EE not installed'); },
+      resolveEE: () => { throw Object.assign(new Error("Cannot find package '@nsasoft/nsauditor-ai-ee'"), { code: 'ERR_MODULE_NOT_FOUND' }); },
+      _createScheduler: fake });
+    await done;
+  } finally {
+    process.argv = saved.argv; console.log = saved.log; console.error = saved.error;
+    if (saved.S == null) delete process.env.SCAN_OUT_PATH; else process.env.SCAN_OUT_PATH = saved.S;
+    if (saved.N != null) process.env.NSA_ALLOW_ALL_HOSTS = saved.N;
+    for (const l of process.listeners('SIGINT')) if (!before.int.includes(l)) process.removeListener('SIGINT', l);
+    for (const l of process.listeners('SIGTERM')) if (!before.term.includes(l)) process.removeListener('SIGTERM', l);
+    fs.rmSync(out, { recursive: true, force: true });
+  }
+  return { logs, errs };
+}
+test('(C9) --watch with a refused host: "Scan FAILED" on stderr, never "Scan complete"; the cycle counts it; the hint once', async () => {
+  const { logs, errs } = await watchCycles('192.168.1.1', 2);
+  assert.ok(!logs.some((l) => /Scan complete: 192\.168\.1\.1/.test(l)), logs.join('\n'));
+  assert.equal(errs.filter((l) => l === '[CTEM] Scan FAILED: 192.168.1.1: Scanning blocked address range is not allowed: 192.168.1.1').length, 2, errs.join('\n'));
+  assert.equal(logs.filter((l) => l === '[CTEM] Cycle complete. Scanned 0 host(s), failed 1.').length, 2, logs.join('\n'));
+  assert.ok(logs.includes('[CTEM] First cycle complete — no host was scanned (every scan failed).'), logs.join('\n'));
+  assert.equal(errs.filter((l) => l.startsWith('192.168.1.1 is a private address (RFC 1918).')).length, 1, 'the hint is printed once, in the first cycle');
+  assert.ok(errs.includes('  NSA_ALLOW_ALL_HOSTS=1 nsauditor-ai scan --host 192.168.1.1 --plugins 001 --watch --interval 1'), errs.join('\n'));
 });

@@ -3683,24 +3683,42 @@ Docs: https://www.nsauditor.com/ai/   |   Pricing: https://www.nsauditor.com/ai/
     opts.watch = true;
 
     // `testHooks._createScheduler`: a test seam, absent in every real invocation — it lets a leg run one watch cycle.
+    const cycleRefusals = [];
+    let watchHintShown = false;
     const scheduler = (testHooks?._createScheduler ?? createScheduler)({
       intervalMs,
       hosts,
       parallel,
+      // Architect [f756bb] C9 on 83f609b (measured): the scheduler turns a thrown scan into { error }, and this printed
+      // "[CTEM] Scan complete" and "Scanned N host(s)" for a REFUSED host, stderr empty. A failed scan is said to have
+      // failed, the cycle line counts it, and the first cycle prints the refusal hint once over its refusals.
       scanFn: async (h) => {
-        const out = await scanSingleHost(pm, h, plugins, opts, promptMode);
-        return out;
+        try {
+          return await scanSingleHost(pm, h, plugins, opts, promptMode);
+        } catch (err) {
+          if (err?.code === 'ETARGETREFUSED') cycleRefusals.push(err);
+          throw err;
+        }
       },
       onScanComplete: (h, result) => {
-        console.log(`[CTEM] Scan complete: ${h}`);
+        if (result?.error) console.error(`[CTEM] Scan FAILED: ${h}: ${result.error}`);
+        else console.log(`[CTEM] Scan complete: ${h}`);
       },
       onCycleComplete: async (results) => {
-        console.log(`[CTEM] Cycle complete. Scanned ${results.size} host(s).`);
+        const failed = [...results.values()].filter((r) => r?.error).length;
+        console.log(`[CTEM] Cycle complete. Scanned ${results.size - failed} host(s)${failed ? `, failed ${failed}` : ''}.`);
+        if (!watchHintShown) {
+          watchHintShown = true;
+          for (const l of refusalHint(cycleRefusals)) console.error(l);
+        }
+        cycleRefusals.length = 0;
 
         // What stdout says and whom the webhook alerts, both from ONE predicate (utils/watch_cycle.mjs, 1.3.0 items 4 + 11).
         const { text, alerts } = watchCycle(results, previousCycleResults,
           { alertRank: SEVERITY_RANK[alertSeverity] ?? SEVERITY_RANK.high, everyCycle: alertEveryCycle });
-        console.log(text ?? '[CTEM] First cycle complete — it establishes the baseline. Delta reporting begins on the next cycle.');
+        console.log(text ?? (failed === results.size && results.size > 0
+          ? '[CTEM] First cycle complete — no host was scanned (every scan failed).'
+          : '[CTEM] First cycle complete — it establishes the baseline. Delta reporting begins on the next cycle.'));
         if (webhookUrl) {
           for (const { host: h, findings } of alerts) {
             const payload = buildAlertPayload(h, findings, alertSeverity, { payload: alertPayload });
@@ -4033,7 +4051,16 @@ export function pluginSelectionRefusal(plugins, pm) {
 const HINT_HIDDEN_VALUE_FLAGS = new Set(['--webhook-url', '--webhook_url', '--notify-webhook']);
 const SQ = "'";   // POSIX single-quoting: ' becomes '\'' (split/join, so no quote sits inside a regex literal)
 const shellWord = (s) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : SQ + String(s).split(SQ).join(SQ + '\\' + SQ + SQ) + SQ);
-function hintCommand(argv, drop = []) {
+// Architect [f756bb] C8 on 83f609b (measured): the command word is the one that runs where the user ran it — `npx
+// nsauditor-ai` under npx (npm sets npm_command=exec; a bare `nsauditor-ai` is not on PATH without a global install),
+// `node [node flags] <path>/cli.mjs` from source, else `nsauditor-ai`.
+function hintCommandWord(argv, { env = process.env, execArgv = process.execArgv, cwd = process.cwd() } = {}) {
+  if (env?.npm_command === 'exec') return ['npx', 'nsauditor-ai'];
+  const script = String(argv[1] ?? '');
+  if (path.basename(script) === 'cli.mjs') return ['node', ...execArgv, path.relative(cwd, script) || script];
+  return ['nsauditor-ai'];
+}
+function hintCommand(argv, drop = [], seams = {}) {
   const a = argv.slice(2);
   const out = [];
   for (let i = 0; i < a.length; i += 1) {
@@ -4041,7 +4068,7 @@ function hintCommand(argv, drop = []) {
     out.push(a[i]);
     if (HINT_HIDDEN_VALUE_FLAGS.has(a[i]) && i + 1 < a.length) { out.push('<webhook URL>'); i += 1; }
   }
-  return ['nsauditor-ai', ...out].map(shellWord).join(' ');
+  return [...hintCommandWord(argv, seams), ...out].map(shellWord).join(' ');
 }
 function hintEnvFile(argv, drop = []) {
   const a = argv.slice(2);
@@ -4052,8 +4079,10 @@ function hintEnvFile(argv, drop = []) {
 // Security review on eb0991a: the command is offered only when EVERY refused address — every blocked answer of a name
 // (S1), every refused host of a host file (S2: its command admits the whole file) — is in a class that gets it; else the
 // addresses that get none are named and no command is printed. Takes one refusal or a run's refusals.
-export function refusalHint(errOrErrs, { argv = process.argv, platform = process.platform } = {}) {
+export function refusalHint(errOrErrs, { argv = process.argv, platform = process.platform, env, execArgv, cwd } = {}) {
   const posix = platform !== 'win32';
+  const seams = { env, execArgv, cwd };
+  for (const k of Object.keys(seams)) if (seams[k] === undefined) delete seams[k];
   const errs = (Array.isArray(errOrErrs) ? errOrErrs : [errOrErrs]).filter(Boolean);
   const err = errs[0];
   if (err?.code === 'EFLAGSHAPE' && Array.isArray(err.strayAssignments) && err.strayAssignments.length) {
@@ -4061,7 +4090,7 @@ export function refusalHint(errOrErrs, { argv = process.argv, platform = process
     const shown = stray.map(strayShown);
     const file = hintEnvFile(argv, stray);
     const lines = posix
-      ? ['Run it with the setting before the command:', `  ${shown.join(' ')} ${hintCommand(argv, stray)}`]
+      ? ['Run it with the setting before the command:', `  ${shown.join(' ')} ${hintCommand(argv, stray, seams)}`]
       : [file ? `Add the line${stray.length > 1 ? 's' : ''} ${shown.join(', ')} to the file you pass with --env (${file}).`
         : `Put the line${stray.length > 1 ? 's' : ''} ${shown.join(', ')} in a file and add --env <file> to the command.`];
     lines.push(`If you meant a file or folder name of that shape: write it as ./${shown[0]}.`);
@@ -4083,7 +4112,7 @@ export function refusalHint(errOrErrs, { argv = process.argv, platform = process
   const why = `${what} A scan of an address on a private network or of this machine is refused unless NSA_ALLOW_ALL_HOSTS=1 is set,`
     + ' so that no scan reaches an internal network by accident.';
   return posix
-    ? [why, 'To scan a host on your own network, set it before the command:', `  NSA_ALLOW_ALL_HOSTS=1 ${hintCommand(argv)}`, `or ${fileRoute}`]
+    ? [why, 'To scan a host on your own network, set it before the command:', `  NSA_ALLOW_ALL_HOSTS=1 ${hintCommand(argv, [], seams)}`, `or ${fileRoute}`]
     : [why, `To scan a host on your own network, ${fileRoute}`];
 }
 
