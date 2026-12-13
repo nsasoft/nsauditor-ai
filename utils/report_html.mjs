@@ -2,6 +2,7 @@
 // HTML report builder for AI conclusion text (markdown -> styled HTML with badges & safe CVE/URL links)
 
 import { attackUrl } from './attack_map.mjs';
+import { NOT_IN_SCAN_MARK } from './ai_cve_check.mjs';
 
 /** Escape characters that can break HTML attribute values. */
 function escAttr(s) {
@@ -90,6 +91,17 @@ export async function buildHtmlReport({ host, whenIso, model, md }) {
       (_m, id) => `<a href="https://nvd.nist.gov/vuln/detail/${id}" target="_blank" rel="noopener noreferrer">${id}</a>`
     );
 
+  // B0) (eo) An id the AI stage marked as not one of the scan's CVE findings (utils/ai_cve_check.mjs): rendered as
+  // unverified and never linked. Every text node is rewritten whole, so a node holding several marked ids marks them all;
+  // must run BEFORE bare CVE linkification, which skips an id already inside a cve-unverified span.
+  const markRe = new RegExp(`(CVE[-\\u2010-\\u2014]\\d{4}[-\\u2010-\\u2014]\\d{4,}) ${NOT_IN_SCAN_MARK.replace(/[[\]]/g, '\\$&')}`, 'g');
+  const NOT_IN_SCAN_TITLE = "The AI named this CVE id; it is not among this scan's CVE findings";
+  const renderNotInScanCves = (html) =>
+    html.replace(/>([^<]+)/g, (_m, txt) => '>' + txt.replace(markRe, (_x, id) =>
+      `<span class="cve-unverified" title="${NOT_IN_SCAN_TITLE}">${id} <sup>not a scan finding</sup></span>`))
+      // A link the model wrote around a marked id is removed: the report links no marked id to NVD.
+      .replace(new RegExp(`<a\\b[^>]*>(<span class="cve-unverified" title="${NOT_IN_SCAN_TITLE}">[^<]*<sup>not a scan finding</sup></span>)</a>`, 'g'), '$1');
+
   // B1) Linkify unverified CVEs (⚠CVE-XXXX-XXXXX) — must run BEFORE bare CVE linkification:
   const linkifyUnverifiedCves = (html) =>
     html.replace(/(>[^<]*?)\u26A0(CVE-\d{4}-\d{4,7})/g, (_m, pre, id) =>
@@ -128,6 +140,7 @@ export async function buildHtmlReport({ host, whenIso, model, md }) {
 
   body = normalizeExistingNvdAnchors(body);
   body = stripEscapedAnchorsInHtml(body);
+  body = renderNotInScanCves(body);
   body = linkifyUnverifiedCves(body);
   body = linkifyBareCveTokens(body);
   body = linkifyBareUrls(body);

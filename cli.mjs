@@ -19,6 +19,7 @@ import { buildMarkdownReport } from './utils/report_md.mjs';
 import { conclusionFindings, maxRank, severityRank as flagSeverityRank, OPEN_SERVICE_SEVERITY } from './utils/service_flags.mjs';
 import { recordScan, getLastScan, computeDiff, formatDiffReport, pruneForCE, HISTORY_FILE, historyServiceEntries, historyHostEntry } from './utils/scan_history.mjs';
 import { aiBailMessage, computeAiTimeoutMs, aiFailureStubText, aiSummaryLine, aiInputCoverage, aiTruncationCaveat, aiProviderFetch, classifyAiFailure, fetchErrorCodes } from './utils/ai_stage.mjs';
+import { checkAiCveIds, engineCveIds } from './utils/ai_cve_check.mjs';
 import { getTierFromEnv, loadLicense } from './utils/license.mjs';
 import { resolveCapabilities, hasCapability, inferRequiredTier, CAPABILITIES } from './utils/capabilities.mjs';
 import { createScheduler } from './utils/scheduler.mjs';
@@ -599,13 +600,28 @@ async function maybeSendToOpenAI({ host, results, conclusion, promptMode = 'basi
       clearTimeout(aiTimer);
     }
 
+    // (eo) The text may name only the scan's CVE findings. Checked HERE, after every provider branch has set the text and
+    // before any file is written, so the TXT, the HTML and the printed `ai_conclusion` all carry the same marked text. The
+    // findings are read from what the engine sent (the intelligence block, a service's CVE field), never from the
+    // response. The raw response in scan_response_ai.json stays the record of what the model said; its
+    // `nsauditorMeta.cveCheck` names what was marked. A response that names no CVE id is left exactly as it was.
+    const cveCheck = checkAiCveIds({ text: aiConclusionText, engineIds: engineCveIds({ payload: payloadForAI, enrichedPrompt: eeBlock }) });
+    if (cveCheck.notice) {
+      aiConclusionText = `> ${cveCheck.notice}\n\n${cveCheck.text}`;
+      console.warn(`[${providerLabel}] ${cveCheck.record.notScanFindings.length} CVE id(s) in the AI text are not among this scan's CVE findings; marked ${cveCheck.record.notScanFindings.join(', ')}`);
+    }
+
     // B113a: what share of the input the provider says it read. Written BESIDE the raw response, never into it.
     const inputCoverage = aiInputCoverage({ resp, promptText, userContent });
     const truncationCaveat = inputCoverage?.inputTruncated ? aiTruncationCaveat(inputCoverage) : null;
 
     // Write full AI response
     try {
-      const recorded = inputCoverage ? { ...JSON.parse(JSON.stringify(resp)), nsauditorMeta: { inputCoverage } } : resp;
+      const meta = {
+        ...(inputCoverage ? { inputCoverage } : {}),
+        ...(cveCheck.record.responseCveIds.length ? { cveCheck: cveCheck.record } : {}),
+      };
+      const recorded = Object.keys(meta).length ? { ...JSON.parse(JSON.stringify(resp)), nsauditorMeta: meta } : resp;
       await fsp.writeFile(aiResponsePath, JSON.stringify(recorded, null, 2), 'utf8');
       console.log(`[${providerLabel}] Wrote AI response:`, aiResponsePath);
     } catch (e) {
