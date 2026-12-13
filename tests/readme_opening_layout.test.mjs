@@ -108,3 +108,17 @@ test('limits the old What\'s New runs carried stay in What\'s New or move to the
   // Architect C1: the what-to-do from the 1.4.1 run exists nowhere else (not in the CHANGELOG entry).
   assert.match(section('## AI Analysis'), /Community 1\.4\.0 or earlier[^.]*rotate the provider key and treat the scan data of those runs as disclosed to that host/);
 });
+
+// 2026-12-13, review of the pushed README by the Desktop seat, each point measured by the developer seat:
+// offline CVE matching is Pro and Enterprise (row 76, row 105, cli.mjs feed needs only the private package);
+// the OpenSSL route proves the envelope was signed and never re-hashes the evidence (Enterprise
+// docs/evidence-pack-verification.md), and needs OpenSSL 3.0+ (macOS /usr/bin/openssl, LibreSSL 3.3.6,
+// cannot load an Ed25519 key: measured); the Marketplace image has no offline bundle.
+test('claims the Desktop review measured false or unscoped stay scoped', () => {
+  assert.doesNotMatch(README, /Enterprise adds offline CVE matching/);
+  assert.match(README, /Pro and Enterprise add offline CVE matching from a local NVD store/);
+  assert.doesNotMatch(README, /Verifiable offline with `openssl` alone/);
+  assert.match(README, /OpenSSL 3\.0 or later \(the `openssl` that ships with macOS is LibreSSL and cannot load the Ed25519 key\)/);
+  assert.match(README, /does not re-hash the evidence files, which `compliance verify-pack` does/);
+  assert.match(section('### Prefer to buy through AWS Marketplace?'), /No offline image bundle ships/);
+});
