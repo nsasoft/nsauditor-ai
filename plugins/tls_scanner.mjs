@@ -364,7 +364,10 @@ export default {
       const notProbed = notProbedText(r.notProbed);
       if (r.measured === false) {
         return { probe_protocol: 'tcp', probe_port: r.port, probe_service: r.service, probe_info: `NOT MEASURED — ${notProbed}`,
-          response_banner: JSON.stringify({ ciphers: {}, debug: debug ? r.errors : undefined }),
+          // (ep) census, architect ruling v558: nothing was received, so there is no banner. It was the plugin's own
+          // `{"ciphers":{}}`, which attachUnidentified carried onto a program-Unknown service as if the peer had sent it.
+          response_banner: null,
+          ...(debug ? { debug: r.errors } : {}),
           tlsEvidence: { tls: false, measured: false, supportedVersions: [], ciphers: {}, certExpiry: null, certSelfSigned: false,
             notProbed: r.notProbed.map((n) => n.version), versionsOffered: [], versionsUnanswered: [] } };
       }
@@ -389,13 +392,17 @@ export default {
       // a row's text (service_set_input_gap.mjs TRANSPORT_FAILURE_FORMS), and the unanswered versions are not a port gap.
       const unanswered = !r.transportClass && r.versionsUnanswered?.length ? ` | no answer, not measured: ${r.versionsUnanswered.join(', ')}` : '';
       const probe_info = (infoBits.join(' | ') || 'No TLS supported') + unanswered + (notProbed ? ` | ${notProbed}` : '');
-      const bannerObj = { ciphers: r.ciphers, debug: debug ? r.errors : undefined };
+      // (ep) census, architect ruling v558: the banner is what the peer negotiated, the ciphers per version, and only when
+      // it negotiated one. With none it is null, never the plugin's `{"ciphers":{}}` placeholder (conclusion_utils: a
+      // non-empty banner is bytes the port sent). The debug errors are the plugin's words: their own field, `debug`.
+      const negotiated = r.ciphers && Object.keys(r.ciphers).length > 0;
       return {
         probe_protocol: 'tcp',
         probe_port: r.port,
         probe_service: r.service,
         probe_info,
-        response_banner: JSON.stringify(bannerObj),
+        response_banner: negotiated ? JSON.stringify({ ciphers: r.ciphers }) : null,
+        ...(debug ? { debug: r.errors } : {}),
         // Structured evidence for the crypto_agent producer contract (see conclude()).
         tlsEvidence: {
           tls: r.isTLSService,

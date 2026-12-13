@@ -361,7 +361,10 @@ export async function conclude({ host, result }){
   const pick = rows.find(r => /version\.bind|example\.com/i.test(String(r?.probe_info||''))) || rows[0] || null;
   const port = Number(pick?.probe_port ?? 53);
   const info = pick?.probe_info || (result?.up ? 'DNS reply' : 'No DNS response');
-  const banner = pick?.response_banner || null;
+  // (ep) census, architect ruling v558: the AXFR row's `response_banner` is this plugin's own text (`axfrRes.info`), not
+  // bytes the port sent, so when that row is the one picked the record carries no banner. Its text stays in `info` and in
+  // the evidence row (conclusion_utils: a non-empty banner is bytes the port sent).
+  const banner = /^AXFR /.test(String(pick?.probe_info || '')) ? null : (pick?.response_banner || null);
   // G2 (architect ruling v495): with no answer, no row here carries bytes the port sent, and the AXFR row's banner is this
   // plugin's own text (`axfrRes.info`: "ECONNREFUSED", "AXFR refused (rcode=N)") — a banner would read `open`, a UDP
   // measurement. So statusFrom gets no banner; the record keeps it for display.

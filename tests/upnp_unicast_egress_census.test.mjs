@@ -41,6 +41,7 @@ const TESTS = join(ROOT, 'tests');
 
 const TABLE = {
   'tests/ai_payload_serial_in_text.test.mjs': ['test-library', '(cz): every 028 run under the key, without the seam port; target 127.0.0.1, the description from a local server'],
+  'tests/banner_write_site_census.test.mjs': ['no-run', 'reads 028\'s source text (the banner write-site census, (ep) v558)'],
   'tests/concluder_reaches_every_adapter.test.mjs': ['no-run', 'imports 028 for its name; the concluder reads a crafted result'],
   'tests/concluder_upnp_name_target.test.mjs': ['test-library', 'N202: every 028 run under the key, without the seam port; the concluder reads the rows 028 built'],
   'tests/fetch_redirect_policy_census.test.mjs': ['no-run', 'reads 028\'s source text'],

@@ -88,9 +88,10 @@ export function parseNmapXml(xml) {
 }
 
 /**
- * Build the nmap argument list.
+ * Build the nmap argument list. Exported for tests/syn_scanner_no_version_detection.test.mjs: no `-sV` and no `-A`, so
+ * nmap's XML carries no product/version, and conclude()'s `banner` (p.version) stays null ((ep) census, v558).
  */
-function buildNmapArgs(host) {
+export function buildNmapArgs(host) {
   const args = ["-sS", "-Pn", "-T4", "--min-rate", "100", "-oX", "-"];
 
   const portRange = process.env.SYN_SCAN_PORTS;

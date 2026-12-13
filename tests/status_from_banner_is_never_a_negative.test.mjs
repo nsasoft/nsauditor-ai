@@ -124,7 +124,10 @@ test('G2, dns: with no answer, the AXFR row\'s banner (the plugin\'s own "ECONNR
   const res = { up: false, data: [{ probe_protocol: 'tcp', probe_port: 53, probe_service: 'dns',
     probe_info: 'AXFR example.com not measured — ECONNREFUSED', response_banner: 'ECONNREFUSED' }] };
   const recs = await conclude({ host: 'h', result: res });
-  assert.equal(recs[0].banner, 'ECONNREFUSED', 'positive control: the AXFR row was picked and the record keeps its banner');
+  assert.equal(recs[0].info, 'AXFR example.com not measured — ECONNREFUSED', 'positive control: the AXFR row was picked');
+  // (ep) census, architect ruling v558: the record no longer keeps that plugin text as its banner (it was "kept for
+  // display"); tests/dns_scanner_axfr_row_no_banner.test.mjs.
+  assert.equal(recs[0].banner, null);
   assert.notEqual(recs[0].status, 'open', 'a UDP `open` is a measurement (udpPortMeasurement)');
   assert.deepEqual((await conclude({ host: 'h', result: { ...res, up: true } })).map((r) => r.status), ['open'], 'fourth quadrant: an answer');
 });

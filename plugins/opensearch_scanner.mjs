@@ -212,18 +212,17 @@ export default {
       if (r.osKernel) bits.push(`Linux: ${r.osKernel}`);
       if (r.nodeVersion) bits.push(`Node.js: v${r.nodeVersion}`);
       const probe_info = bits.join(' | ') || (r.error ? `No banner (${r.error})` : 'No banner');
-      const bannerObj = {
-        headers: r.headers,
-        body: r.body,
-        scheme: r.scheme,
-        debug: debug ? { error: r.error } : undefined
-      };
+      // (ep) census, architect ruling v558: the banner is what the peer answered (headers, body, scheme), and only when it
+      // answered. With no answer it is null, never the plugin's `{"headers":{},"body":null,...}` placeholder, which
+      // attachUnidentified carried onto a program-Unknown service as if the peer had sent it (conclusion_utils: a non-empty
+      // banner is bytes the port sent). The debug error is the plugin's words: its own field, `debug`.
       return {
         probe_protocol: 'tcp',
         probe_port: r.port,
         probe_service: r.service,
         probe_info,
-        response_banner: JSON.stringify(bannerObj)
+        response_banner: r.success ? JSON.stringify({ headers: r.headers, body: r.body, scheme: r.scheme }) : null,
+        ...(debug ? { debug: { error: r.error } } : {})
       };
     });
 
