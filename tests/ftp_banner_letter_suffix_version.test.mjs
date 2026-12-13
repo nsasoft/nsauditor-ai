@@ -3,7 +3,8 @@
 // letter suffix (ProFTPD 1.3.4b, the live router banner below) read "No recognizable FTP banner": program and
 // version Unknown, no CPE, no CVE lookup. The rows below are DECLARED, not computed: each names the banner a
 // server sends and what the plugin must report, and the CPE the consumer (utils/cpe.mjs generateCpe, which the
-// Enterprise engine calls with the plugin's program and version) must then build.
+// Enterprise engine calls with the plugin's program and version) then builds: version and update split. That is
+// the form NVD's CPE dictionary files for 1.3.4b and 1.3.6rc4, not for every letter release (see the 1.3.5e row).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import net from "node:net";
@@ -23,13 +24,16 @@ async function runAgainst(banner) {
   try { return await ftp.run("127.0.0.1", port); } finally { server.close(); }
 }
 
-// Recognised: [banner sent, program, version, probe_info, CPE the consumer must build]
+// Recognised: [banner sent, program, version, probe_info, CPE the consumer builds]
 const RECOGNISED = [
   // The live banner of the ProFTPD router (192.168.0.1), byte for byte but for the address.
   ["220 ProFTPD 1.3.4b Server (TP-Share) [192.0.2.1]\r\n", "ProFTPD", "1.3.4b",
     "Detected FTP server: ProFTPD 1.3.4b", "cpe:2.3:a:proftpd:proftpd:1.3.4:b:*:*:*:*:*:*"],
   ["220 ProFTPD 1.3.5a Server (Debian) [192.0.2.1]\r\n", "ProFTPD", "1.3.5a",
     "Detected FTP server: ProFTPD 1.3.5a", "cpe:2.3:a:proftpd:proftpd:1.3.5:a:*:*:*:*:*:*"],
+  // NVD's CPE dictionary files this one as `proftpd:1.3.5e:*` (letter inside the version field); `1.3.5:e` is not in
+  // it. Asked with the split form, NVD's CVE API returned every CVE it returned for the dictionary form (measured
+  // 2026-12-13). The row pins what Community builds, not NVD's spelling.
   ["220 ProFTPD 1.3.5e Server (ProFTPD Default Installation) [192.0.2.1]\r\n", "ProFTPD", "1.3.5e",
     "Detected FTP server: ProFTPD 1.3.5e", "cpe:2.3:a:proftpd:proftpd:1.3.5:e:*:*:*:*:*:*"],
   // A release candidate: two letters and a number.
@@ -62,6 +66,9 @@ const UNRECOGNISED = [
   "220 ProFTPD Server ready.\r\n",
   "220 ProFTPD 1.3.4bServer ready\r\n",
   "220 ProFTPD 1.3.4-b ready\r\n",
+  // A suffix longer than two letters is a word, not a release letter.
+  "220 ProFTPD 1.3.4beta ready\r\n",
+  "220 FTP 2.0beta ready\r\n",
 ];
 
 for (const banner of UNRECOGNISED) {
