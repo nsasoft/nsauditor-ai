@@ -743,6 +743,14 @@ function webhookSchemeRefusal(flag, value, schemes) {
   return schemes.includes(protocol) ? null : `${flag} must be ${wanted}; got ${protocol}`;
 }
 
+// (cx), security review on eb0991a (S3): a stray setting is named with its VALUE only when the value is a boolean word or
+// a number of at most three digits — `OPENAI_API_KEY=sk-…` written after the command is printed `OPENAI_API_KEY=<value>`,
+// so a refusal never copies a secret into a log.
+function strayShown(t) {
+  const i = t.indexOf('=');
+  return /^(?:\d{1,3}|true|false|yes|no|on|off)$/i.test(t.slice(i + 1)) ? t : `${t.slice(0, i)}=<value>`;
+}
+
 export async function parseArgs(argv) {
   const args = { cmd: 'scan', host: undefined, plugins: 'all', insecureHttps: false };
   const a = argv.slice(2);
@@ -814,7 +822,8 @@ export async function parseArgs(argv) {
     const stray = a.filter((t) => typeof t === 'string' && /^[A-Z_][A-Z0-9_]*=/.test(t));
     if (stray.length) {
       const one = stray.length === 1;
-      const names = one ? stray[0] : `${stray.slice(0, -1).join(', ')} and ${stray[stray.length - 1]}`;
+      const shown = stray.map(strayShown);
+      const names = one ? shown[0] : `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}`;
       const afterEnv = stray.some((s) => a[a.indexOf(s) - 1] === '--env');
       const err = new Error(`${names} ${one ? 'was read as an argument, not as a setting' : 'were read as arguments, not as settings'}`
         + ': an environment variable goes before the command'
@@ -1187,14 +1196,15 @@ export async function assertScanTargetAllowed(host, env = process.env) {
   // (cx): the refused address rides on the error, so the entry point can say what it is and how to admit it
   // (refusalHint). The MESSAGE is unchanged: the run record's abortReason and the [ERROR] line quote it.
   if (isBlockedIp(host)) {
-    throw Object.assign(refuse(`Scanning blocked address range is not allowed: ${host}`), { refusedAddress: host });
+    throw Object.assign(refuse(`Scanning blocked address range is not allowed: ${host}`), { refusedAddress: host, refusedAddresses: [host] });
   }
   if (!canonicalIp(host)) {
     try {
       return await resolveAndValidateAll(host);
     } catch (err) {
       if (err?.message === BLOCKED_ANSWER) {
-        throw Object.assign(refuse(`Host rejected by SSRF guard: ${err.message}`), { refusedAddress: err.address, refusedName: host });
+        throw Object.assign(refuse(`Host rejected by SSRF guard: ${err.message}`),
+          { refusedAddress: err.address, refusedAddresses: err.addresses, refusedName: host });
       }
       throw notAName(err) || unresolved(err);
     }
@@ -3808,7 +3818,7 @@ Docs: https://www.nsauditor.com/ai/   |   Pricing: https://www.nsauditor.com/ai/
   } else {
     // Multi-host with concurrency semaphore
     const concurrency = parallel;
-    let refusalHintShown = false;
+    const refusals = [];
     const allResults = [];
     let running = 0;
     let idx = 0;
@@ -3827,11 +3837,8 @@ Docs: https://www.nsauditor.com/ai/   |   Pricing: https://www.nsauditor.com/ai/
             })
             .catch((err) => {
               allResults.push({ host: h, error: err?.message || String(err) });
-              // (cx): a refused host stays an entry; the hint (what, why, the command that works) is printed once.
-              if (!refusalHintShown) {
-                const hint = refusalHint(err);
-                if (hint.length) { refusalHintShown = true; console.error(`[scan] ${h}: ${err.message}`); for (const l of hint) console.error(l); }
-              }
+              // (cx): a refused host stays an entry; the hint is built over EVERY refusal once the run ends (below).
+              if (err?.code === 'ETARGETREFUSED') refusals.push(err);
               running--;
               if (allResults.length === hosts.length) return resolve();
               tryNext();
@@ -3840,6 +3847,14 @@ Docs: https://www.nsauditor.com/ai/   |   Pricing: https://www.nsauditor.com/ai/
       };
       tryNext();
     });
+
+    // (cx), security review on eb0991a (S2): one hint over every refused host — the command it prints admits the whole
+    // file, so it is printed only when no refused host is in a class that gets none.
+    const hint = refusalHint(refusals);
+    if (hint.length) {
+      console.error(`[scan] ${refusals.length} of ${hosts.length} host(s) refused by the address guard (each is an entry in the output)`);
+      for (const l of hint) console.error(l);
+    }
 
     scanOutputs.push(...allResults);
 
@@ -4034,23 +4049,34 @@ function hintEnvFile(argv, drop = []) {
   const f = i >= 0 ? a[i + 1] : undefined;
   return f && !f.startsWith('--') && !drop.includes(f) ? f : null;
 }
-export function refusalHint(err, { argv = process.argv, platform = process.platform } = {}) {
+// Security review on eb0991a: the command is offered only when EVERY refused address — every blocked answer of a name
+// (S1), every refused host of a host file (S2: its command admits the whole file) — is in a class that gets it; else the
+// addresses that get none are named and no command is printed. Takes one refusal or a run's refusals.
+export function refusalHint(errOrErrs, { argv = process.argv, platform = process.platform } = {}) {
   const posix = platform !== 'win32';
+  const errs = (Array.isArray(errOrErrs) ? errOrErrs : [errOrErrs]).filter(Boolean);
+  const err = errs[0];
   if (err?.code === 'EFLAGSHAPE' && Array.isArray(err.strayAssignments) && err.strayAssignments.length) {
     const stray = err.strayAssignments;
+    const shown = stray.map(strayShown);
     const file = hintEnvFile(argv, stray);
     const lines = posix
-      ? ['Run it with the setting before the command:', `  ${stray.join(' ')} ${hintCommand(argv, stray)}`]
-      : [file ? `Add the line${stray.length > 1 ? 's' : ''} ${stray.join(', ')} to the file you pass with --env (${file}).`
-        : `Put the line${stray.length > 1 ? 's' : ''} ${stray.join(', ')} in a file and add --env <file> to the command.`];
-    lines.push(`If you meant a file or folder name of that shape: write it as ./${stray[0]}.`);
+      ? ['Run it with the setting before the command:', `  ${shown.join(' ')} ${hintCommand(argv, stray)}`]
+      : [file ? `Add the line${stray.length > 1 ? 's' : ''} ${shown.join(', ')} to the file you pass with --env (${file}).`
+        : `Put the line${stray.length > 1 ? 's' : ''} ${shown.join(', ')} in a file and add --env <file> to the command.`];
+    lines.push(`If you meant a file or folder name of that shape: write it as ./${shown[0]}.`);
     return lines;
   }
-  if (err?.code !== 'ETARGETREFUSED' || !err.refusedAddress) return [];
-  const d = describeBlockedAddress(err.refusedAddress);
-  if (!d) return [];
-  const what = err.refusedName ? `${err.refusedName} resolves to ${err.refusedAddress}, ${d.phrase}.` : `${err.refusedAddress} is ${d.phrase}.`;
-  if (!d.fix) return [what];
+  const entries = errs.filter((e) => e?.code === 'ETARGETREFUSED' && e.refusedAddress).map((e) => {
+    const addrs = Array.isArray(e.refusedAddresses) && e.refusedAddresses.length ? e.refusedAddresses : [e.refusedAddress];
+    return { e, parts: addrs.map((a) => ({ a, d: describeBlockedAddress(a) })).filter((p) => p.d) };
+  }).filter((x) => x.parts.length);
+  if (!entries.length) return [];
+  const say = ({ e, parts }) => (e.refusedName
+    ? `${e.refusedName} resolves to ${parts.map((p) => `${p.a}, ${p.d.phrase}`).join('; ')}.` : `${parts[0].a} is ${parts[0].d.phrase}.`);
+  const named = entries.filter((x) => x.parts.some((p) => !p.d.fix));
+  if (named.length) return named.map(say);
+  const what = say(entries[0]);
   const file = hintEnvFile(argv);
   const fileRoute = file ? `add the line NSA_ALLOW_ALL_HOSTS=1 to the file you pass with --env (${file}).`
     : 'put the line NSA_ALLOW_ALL_HOSTS=1 in a file and add --env <file> to the command.';

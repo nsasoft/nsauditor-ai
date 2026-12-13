@@ -223,3 +223,42 @@ test('(cx 4, the census can fail) a sample without the variable, after it, or on
   assert.deepEqual(blockedHostSamples([f]).map((s) => [s.host, s.set]),
     [['192.168.1.1', false], ['10.0.0.0', true], ['10.0.0.5', false], ['localhost', true], ['10.1.2.3', true]]);
 });
+
+// ── SECURITY REVIEW on eb0991a (three findings, each folded) ───────────────────────────────────────────────────────────
+// S1: a name with SEVERAL blocked answers was described by its FIRST; a private first answer offered the command, which
+// would admit a metadata answer beside it. Every blocked answer rides on the error, and the command is offered only when
+// every one is in a class that gets it.
+// S2: a host file printed the hint for its FIRST refused host; its command (the whole file) would admit a metadata host
+// later in the file. The hint is built over every refused host, after the run.
+// S3: a stray `OPENAI_API_KEY=sk-…` was echoed to stderr (a CI log). A value is shown only when it is a boolean word or a
+// number of at most three digits.
+test('(S1) a name with a private AND a metadata answer: both named, no command', () => {
+  const err = Object.assign(new Error('Host rejected by SSRF guard: Host resolves to blocked IP range'),
+    { code: 'ETARGETREFUSED', refusedAddress: '192.168.1.1', refusedAddresses: ['192.168.1.1', '169.254.169.254'], refusedName: 'mixed.example' });
+  const text = refusalHint(err, { argv: argvOf('scan', '--host', 'mixed.example'), platform: 'darwin' }).join('\n');
+  assert.match(text, /^mixed\.example resolves to 192\.168\.1\.1, a private address \(RFC 1918\); 169\.254\.169\.254, a cloud metadata endpoint\./);
+  assert.doesNotMatch(text, /NSA_ALLOW_ALL_HOSTS/);
+});
+test('(S1) the resolver\'s refusal carries EVERY blocked answer, not the first only', async () => {
+  const dns = await import('node:dns/promises');
+  const answers = (await dns.lookup('localhost', { all: true, verbatim: true })).map((a) => a.address);
+  const err = await assertScanTargetAllowed('localhost', {}).catch((e) => e);
+  assert.deepEqual([...err.refusedAddresses].sort(), [...answers].sort(), 'every answer localhost resolved to is carried');
+  assert.equal(err.refusedAddress, err.refusedAddresses[0]);
+});
+test('(S2) a host file with a private and a metadata host: the metadata host is named, no command is printed', (t) => {
+  const d = tmp(t);
+  fs.writeFileSync(path.join(d, 'hosts.txt'), '10.255.255.1\n169.254.169.254\n');
+  const r = run(['scan', '--host-file', path.join(d, 'hosts.txt'), '--plugins', '001', '--out', path.join(d, 'out')]);
+  assert.match(r.stderr, /^169\.254\.169\.254 is a cloud metadata endpoint\.$/m, r.stderr.slice(-800));
+  assert.doesNotMatch(r.stderr, /NSA_ALLOW_ALL_HOSTS=1 nsauditor-ai|add the line NSA_ALLOW_ALL_HOSTS/, r.stderr.slice(-800));
+});
+test('(S3) a stray setting\'s value is not echoed unless it is a boolean word or a short number', async () => {
+  const argv = argvOf('scan', '--host', '203.0.113.9', 'OPENAI_API_KEY=sk-SECRETVALUE', 'AI_ENABLED=true');
+  const err = await parseArgs(argv).then(() => null, (e) => e);
+  const text = [err.message, ...refusalHint(err, { argv, platform: 'darwin' })].join('\n');
+  assert.doesNotMatch(text, /SECRETVALUE/);
+  assert.match(err.message, /^OPENAI_API_KEY=<value> and AI_ENABLED=true were read as arguments/);
+  assert.match(text, /\n {2}OPENAI_API_KEY=<value> AI_ENABLED=true nsauditor-ai scan --host 203\.0\.113\.9\n/);
+  assert.match(text, /write it as \.\/OPENAI_API_KEY=<value>/);
+});

@@ -280,13 +280,13 @@ export async function resolveAndValidateAll(hostname, { allowPrivate = false, ch
   const list = (Array.isArray(answers) ? answers : [answers]).filter((a) => a && typeof a.address === 'string');
   if (list.length === 0) throw new Error(`Host did not resolve`);
   if (checkAnswers) {
-    for (const { address } of list) {
+    const blocked = list.map(({ address }) => address).filter((address) => {
       const cls = classifyAddress(address);
-      if (cls === 'always' || (cls === 'private' && !allowPrivate)) {
-        // (cx): the answer rides on the error (the message is unchanged — callers compare it), so a refusal can name it.
-        throw Object.assign(new Error(`Host resolves to blocked IP range`), { address });
-      }
-    }
+      return cls === 'always' || (cls === 'private' && !allowPrivate);
+    });
+    // (cx): EVERY blocked answer rides on the error (the message is unchanged — callers compare it), so a refusal names
+    // them all and offers no command when any is in a class that gets none (security review on eb0991a, S1).
+    if (blocked.length) throw Object.assign(new Error(`Host resolves to blocked IP range`), { address: blocked[0], addresses: blocked });
   }
   return list.map(({ address, family }) => ({ address, family: family === 6 || net.isIP(address) === 6 ? 6 : 4 }));
 }
