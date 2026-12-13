@@ -1,8 +1,10 @@
 # NSAuditor AI
 
+**NSAuditor AI** is an open-source (MIT) network security audit platform: 27 scanning plugins probe your hosts, a concluder fuses their results into one view, and an optional AI step, with your own API keys or a local Ollama model, writes the vulnerability assessment. Scanning, analysis, license verification and report generation run on your machine, and no scan data is sent to Nsasoft US LLC.
+
 **Security Intelligence Without Data Exposure.**
 
-A modular, AI-assisted network security audit platform that scans, understands, prioritizes, and tracks vulnerabilities — without ever requiring your data to leave your infrastructure.
+[npm](https://www.npmjs.com/package/nsauditor-ai) · [Website](https://www.nsauditor.com/ai/) · [Docs](https://www.nsauditor.com/ai/docs/) · [CHANGELOG](./CHANGELOG.md)
 
 [![npm](https://img.shields.io/npm/v/nsauditor-ai.svg)](https://www.npmjs.com/package/nsauditor-ai)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -11,124 +13,17 @@ A modular, AI-assisted network security audit platform that scans, understands, 
 
 ---
 
-NSAuditor AI is the open-source core of a privacy-first security intelligence platform built by [Nsasoft US LLC](https://www.nsauditor.com/ai/). It orchestrates 27 specialized scanning plugins against target hosts, fuses their results through an intelligent concluder, and optionally produces AI-powered vulnerability reports — all running entirely on your machine.
+<p align="center"><img width="100%" src="docs/img/scan-demo.gif" alt="A recorded terminal session: Community 1.6.0 scans a test container and prints what it found"></p>
+
+---
+
+## Description
+
+NSAuditor AI is the open-source core of a privacy-first security intelligence platform built by [Nsasoft US LLC](https://www.nsauditor.com/ai/). It orchestrates 27 specialized scanning plugins against target hosts, fuses their results through an intelligent concluder, and optionally produces AI-powered vulnerability reports. **Pro** adds CVE matching and exploit-first triage, and **Enterprise** adds cloud auditors, compliance evidence for eight frameworks and air-gapped delivery as a dependency-complete offline installation tarball, distributed restricted.
 
 **Zero Data Exfiltration by design — and stated precisely.** We never see your scan data: no customer data is collected, transmitted, or stored by Nsasoft US LLC, and the product has no telemetry or phone-home endpoint. Scanning, analysis, license verification and report generation all run on your machine. Two clarifications that matter operationally: AI enrichment is **opt-in** and uses your own API keys (point it at a local Ollama and nothing leaves the host), while **CVE correlation queries NIST's public NVD API by default** — set `NSAUDITOR_OFFLINE_ONLY=1` with a local NVD store to make it fully local, which reports an explicit coverage gap in the scan instead of a silent clean (from Enterprise 1.3.0 that gap fails, as an evidence gap, the compliance controls the CVE rows map to).
 
-## What's New
-
-**Latest: CE 1.6.0 + Enterprise 2.6.0 — *the executive report and `report --since` read the findings a service check records on the service row; a `TLS_SCANNER_VERSIONS` name the runtime refuses no longer hides the host's TLS, and a weak TLS version is compared only where both scans measured it; the Port Scanner's refused ports passed to later plugins (`ctx.tcpClosed`) and `grc push --allow-unsigned`; an MCP tool list over 32 KB now raises its Critical finding, a port that refused Ping Checker's fallback no longer reads open, and the MCP Scanner is bounded in time; paired with Enterprise 2.6.0*.**
-The executive report and `report --since` now list and count the findings a service check records as a flag on the
-service row (an MCP finding, a dangerous HTTP method, anonymous FTP, an SMB null session, a DNS zone transfer, an SNMP
-default community, weak SSH algorithms, weak TLS protocols or ciphers, a self-signed or expired certificate), at the grade
-`--fail-on` and SARIF read; through 1.5.0 they were in neither, so the severity chart could read CRITICAL 0 over a Critical
-MCP finding. SSLv2 and SSLv3 grade High, graded and not detected: Node's TLS cannot offer either. The TLS Scanner (011)
-reports a `TLS_SCANNER_VERSIONS` name Node's TLS refuses (SSLv2, SSLv3, a misspelt name) as not probed and probes the
-others, where through 1.5.0 one such name dropped its result for every TLS port; `report --since` compares a weak TLS
-protocol finding only where both scans offered its version and got an answer, so a version a later scan left out, or got
-no answer for, reads not comparable, never fixed, and on a port that refused in TLS every version offered (no handshake
-completed) the certificate and cipher findings read not comparable too; between two runs saved by Community 1.5.0 or
-earlier, which record no versions, a version left out still reads fixed. An MCP `tools/list` answer over 32 KB now raises the anonymous tool
-list finding (Critical), a false clean through 1.5.0; the MCP Scanner (070) is bounded in time; a port that refused Ping
-Checker's fallback connection no longer enters the open-port set; the Port Scanner's refused ports reach later plugins as
-`ctx.tcpClosed`; and `grc push --allow-unsigned` pushes a folder with no pack signature, which Enterprise 2.6.0
-otherwise refuses when neither `--public-key` nor `--registry` is given.
-Install both: `npm install -g nsauditor-ai @nsasoft/nsauditor-ai-ee`. Enterprise 2.6.0 still accepts Community 1.3.0 or newer (`nsauditor-ai >= 1.3.0`), but
-`--allow-unsigned`, the Zero Trust refused-port reading, the Ping Checker fix and Enterprise's hold on a weak TLS
-version a later scan did not measure are Community 1.6.0's: with Community 1.5.0, an unsigned folder cannot be pushed,
-and MTTR counts such a version closed, as Enterprise 2.5.0 did. The supported runtime is still Node.js 24.24.0 or newer.
-Plugin count UNCHANGED at 27 Community + 29 Enterprise; every coverage matrix UNCHANGED. The [CHANGELOG](./CHANGELOG.md)
-has this release's entries and what each does not cover.
-Two limits from Enterprise 1.3.0 still hold in the Pro delta and Enterprise MTTR: a scan made before Enterprise 1.3.0
-could not record a plugin left out of it, so in a comparison with one an agent's row that scan lacks is not refused;
-and a scan that discovered ports with the Nmap plugin (024) alone records no port oracle, so an analysis agent's or the
-CVE mapper's row on a port it did not measure can read RESOLVED and count as closed in MTTR, and the control it failed
-can read PASS — include the port scanner (003).
-
-**Prior: CE 1.5.0 + Enterprise 2.5.0 — *`grc push`: push a saved evidence folder from a connected machine; paired with Enterprise 2.5.0*.**
-`nsauditor-ai grc push --provider <vanta|drata|secureframe> --from <saved folder> [--out <dir>] [--frameworks <fw,fw>]
-[--registry <path> | --public-key <pem>]` forwards to Enterprise 2.5.0, which checks the folder before any request and
-pushes it to Vanta, Drata or Secureframe, so a scan made on an isolated machine can reach a GRC platform from a connected
-one. The token stays `COMPLIANCE_GRC_TOKEN` in the environment, never a flag. Community passes the flags and the
-capabilities it resolved and reads no file itself; it exits 2 naming the package when Enterprise is absent or older than
-2.5.0. With no key given, an unsigned folder is still pushed, on sidecars that show corruption, not authorship. Drata
-ignores the idempotency key, so a second push from the same folder creates duplicate records in Drata. The connectors are
-early access and not validated against live tenants. Install both: `npm install -g nsauditor-ai @nsasoft/nsauditor-ai-ee`.
-Enterprise 2.5.0 still accepts Community 1.3.0 or newer (`nsauditor-ai >= 1.3.0`), but only Community 1.5.0 has the `grc`
-command. The supported runtime is still Node.js 24.24.0 or newer. Plugin count UNCHANGED at 27 Community + 29 Enterprise;
-every coverage matrix UNCHANGED. What the push checks, and what it does not cover, is in the Enterprise CHANGELOG; the
-[CHANGELOG](./CHANGELOG.md) has this release's entry.
-
-**Prior: CE 1.4.1 + Enterprise 2.4.0 — *security fix: a redirect from the AI provider's address is no longer followed, so the redirect target no longer receives the scan data sent for the AI conclusion or the Claude key; a failure to connect to the AI provider is reported as one, not as the AI timeout, and is retried once*.**
-⚠️ **A Community-only release: Enterprise stays 2.4.0** and still accepts Community 1.3.0 or newer (`nsauditor-ai >= 1.3.0`),
-so an existing Enterprise install keeps the Community copy it has. Upgrade Community yourself:
-`npm install -g nsauditor-ai@1.4.1`. The supported runtime is still Node.js 24.24.0 or newer, as in 1.4.0.
-⚠️ **The AI provider's redirects are no longer followed.** If the provider base URL redirects (for example, an Ollama
-server that moves `http` to `https`), set it to the final URL (`OLLAMA_BASE_URL` for Ollama); the failure notice says so.
-The Claude and OpenAI clients now send through the scan's own sender, which sets `redirect: 'manual'` on every request,
-like every other `fetch` this package ships. Until now each client followed a redirect with its own `fetch`. Driven on
-Node.js 24.24.0 with each client built as 1.4.0 builds it, against a redirect to another origin: on a 307 or 308 that
-origin received the request itself, the scan data sent for the AI conclusion included, from the Claude, Ollama and OpenAI
-clients, and the Claude key reached it on every redirect code; the OpenAI and Ollama key did not. Through 1.4.1 the redirect target receives no
-request. If the address ever redirected to a host you do not control, rotate the provider key and treat the scan data of
-those runs as disclosed to that host. When the scan could not connect to
-the provider, the Anthropic SDK said "Request timed out.", and the failure notice said the AI timeout had run out and
-advised a longer `NSA_AI_TIMEOUT_MS`, which could be the value already in force. The notice and the end-of-scan line now
-follow what the scan observed: a failure to connect names the network error, the seconds it took and the attempts, says
-that a longer timeout will not help, and is retried once (no request reached the provider, so a retry cannot send it
-twice). Node's fetch waits at most 300 s for the provider to start its reply, so an `NSA_AI_TIMEOUT_MS` above 300000
-does not lengthen that wait; the notice says so. `scan_response_ai_error.json` adds `failureKind`, `windowFired`,
-`elapsedMs`, `timeoutMs`, `attempts` and `cause`. The connect-failure handling was driven with the Claude provider and
-with Ollama through the OpenAI client; the OpenAI cloud provider was not driven for it. Plugin count UNCHANGED at 27 Community + 29 Enterprise; every coverage
-matrix UNCHANGED. What else changed, and what each change does not cover, is in the [CHANGELOG](./CHANGELOG.md).
-Two limits from Enterprise 1.3.0 still hold in the Pro delta and Enterprise MTTR: a scan made before Enterprise 1.3.0
-could not record a plugin left out of it, so in a comparison with one an agent's row that scan lacks is not refused;
-and a scan that discovered ports with the Nmap plugin (024) alone records no port oracle, so an analysis agent's or the
-CVE mapper's row on a port it did not measure can read RESOLVED and count as closed in MTTR, and the control it failed
-can read PASS — include the port scanner (003).
-
-**Prior: CE 1.4.0 + Enterprise 2.4.0 — *a service whose banner contains "closed" keeps its program, version and CVE findings; a UDP `closed` record is not read as a measurement; a Zero Trust row that depends on a port the later scan could not read is not reported as fixed or as new*.**
-⚠️ **Enterprise 2.4.0 still accepts Community 1.3.0, but three of its changes need Community 1.4.0.** The peer floor stays
-`nsauditor-ai >= 1.3.0`, so an existing Enterprise install keeps 1.3.0. With 1.3.0, a Zero Trust finding whose deciding
-port was not measured, a service whose banner contains "closed", and a UDP `closed` record read as before, without any
-warning. Upgrade both in one command: `npm install -g nsauditor-ai @nsasoft/nsauditor-ai-ee`.
-⚠️ **Install Node.js 24.24.0 or newer before upgrading.** The supported runtime is Node.js 24.24.0 or newer
-(`engines.node >=24.24.0`, since 1.4.0: the December 2026 Node.js security release for the 24 line); npm only warns on
-an older runtime, so check `node --version`.
-A banner is never read as a negative: a port that sent one reads `open`, and a port reads `closed` or `filtered` only from
-the probe's own error text when it got no answer, matched as whole words, or from nmap's own port state. Driven on an FTP
-server that identified itself as ProFTPD 1.3.5 and whose banner read "220 ProFTPD 1.3.5 Server ready. Closed to the
-public.": port 21 stayed open, but the service lost its name and version, and Enterprise's CVE check wrote no row for it.
-A UDP service record never reads `closed`; it reads `unknown` (not measured). No probe in this release records a UDP port
-closed from a real negative, so nothing measured is lost. `report --since` and Enterprise's MTTR no longer read a UDP
-`closed` record as a measurement in any scan, earlier releases' included. `report --since` reads the ports Enterprise's
-Zero Trust Assessment judged on each finding (`portBasis`), and holds such a finding NOT COMPARABLE (`port-not-measured`)
-when a port that decides it was open in one scan and not measured in the other. `utils/scan_delta.mjs` exports
-`portBasisOf`. When an earlier release's scan read such a service as Unknown and this release's scan identifies it, its
-CVE findings read NOT COMPARABLE, not NEW. Plugin count UNCHANGED at 27 Community + 29 Enterprise; every coverage matrix
-UNCHANGED. What else changed, and what each change does not cover, is in the [CHANGELOG](./CHANGELOG.md).
-
-**Prior: CE 1.3.0 + Enterprise 2.3.0 — *the four names Enterprise 2.3.0 reads; plugins read the OS label the report keeps; DNSSEC measured; a check not run on the host's OS family is reported neither as fixed nor as new*.**
-⚠️ **Enterprise 2.3.0 requires Community 1.3.0** (`nsauditor-ai >= 1.3.0`): Community's `utils/scan_delta.mjs` now exports
-four names Enterprise 2.3.0 reads, and no earlier Community release exports them. npm does not enforce that floor, and
-below it Enterprise refuses to load, with one stderr line per process that carries `EE_CE_BELOW_FLOOR` and names the directory of the
-Community copy found and the fix (measured for Enterprise 2.3.0 beside Community 1.2.1 and 1.2.0). Upgrade both in one command: `npm install -g nsauditor-ai @nsasoft/nsauditor-ai-ee`.
-Plugins that read the scan's operating-system label while the scan runs now read the label the report keeps, not the
-first one returned. The DNS security audit (060) now measures DNSSEC. Reports list every coverage gap without counting a
-gap-only row as a finding, and the executive report lists scope statements per host instead of counting them, so after
-upgrading a lower INFO count is not a remediation: subtract those rows from the earlier report's INFO count before
-comparing. `report --since` reports a check a plugin did not run, because the scan read the host's operating system as a
-family the check is not written for, neither as fixed nor as new. Plugin count UNCHANGED at 27 Community + 29 Enterprise;
-every coverage matrix UNCHANGED. What else changed, and what each change does not cover, is in the [CHANGELOG](./CHANGELOG.md).
-Two limits from Enterprise 1.3.0 still hold in the Pro delta and Enterprise MTTR: a scan made before Enterprise 1.3.0
-could not record a plugin left out of it, so in a comparison with one an agent's row that scan lacks is not refused;
-and a scan that discovered ports with the Nmap plugin (024) alone records no port oracle, so an analysis agent's or the
-CVE mapper's row on a port it did not measure can read RESOLVED and count as closed in MTTR, and the control it failed
-can read PASS — include the port scanner (003).
-
-For the full per-release history — every prior cycle, in detail — see [CHANGELOG.md](./CHANGELOG.md). This README keeps only the current release headline.
-
-## What It Does
+## Features
 
 ```
 Scan → Analyze → Prioritize → Track → Act
@@ -142,6 +37,24 @@ Scan → Analyze → Prioritize → Track → Act
 - **Continuous monitoring (CTEM)** — watch mode rescans on a schedule, compares each host with the previous cycle and alerts a host whose scan changed and that carries a finding at or above `--alert-severity`
 - **MCP integration** — expose scanning tools to AI assistants like Claude Code via Model Context Protocol
 - **CI/CD ready** — SARIF output with `--fail-on` severity gating for pipeline integration
+
+## What's New
+
+**Latest: CE 1.6.0 + Enterprise 2.6.0 (2026-12-13).** Three changes lead this release:
+
+1. **No silent PASS (Enterprise 2.6.0).** In all eight frameworks, a control none of whose mapped scanners and analyses ran in the scan now reads FAIL, labelled "evidence gap, NOT a control pass". Each report's headline splits its FAIL count into controls that fail on findings and controls not evidenced in the scan.
+2. **The NIST SP 800-171 report walks every requirement (Enterprise 2.6.0).** It goes through all 110 Rev 2 requirements in order. For the 51 it maps, it says what the mapping can supply, what this scan produced and what still needs a person; for the other 59 it gives the reason. It is worded as NIST SP 800-171 evidence substrate for CMMC Level 2 preparation.
+3. **The offline switch and the signature are now enforced on the GRC push.** A compliance scan with a GRC push configured is refused under `NSAUDITOR_OFFLINE_ONLY=1` (Enterprise 2.6.0), and `grc push --from` refuses a folder with no pack signature unless you pass `--allow-unsigned` (Community 1.6.0).
+
+Community 1.6.0 also lists the findings a service check records on the service row in the executive report and `report --since`, and fixes the TLS Scanner, the MCP Scanner and Ping Checker.
+
+Install both: `npm install -g nsauditor-ai @nsasoft/nsauditor-ai-ee` (Node.js 24.24.0 or newer). Enterprise 2.6.0 accepts Community 1.3.0 or newer, but `--allow-unsigned` and the Community fixes above need Community 1.6.0. Plugin counts are unchanged at 27 Community + 29 Enterprise. Every change, and what each does not cover, is in the [CHANGELOG](./CHANGELOG.md).
+
+**Still in force.** Two limits from Enterprise 1.3.0 still hold in the Pro delta (`--since`) and Enterprise MTTR: a scan made before Enterprise 1.3.0
+could not record a plugin left out of it, so in a comparison with one an agent's row that scan lacks is not refused;
+and a scan that discovered ports with the Nmap plugin (024) alone records no port oracle, so an analysis agent's or the
+CVE mapper's row on a port it did not measure can read RESOLVED and count as closed in MTTR, and the control it failed
+can read PASS — include the port scanner (003).
 
 ## Editions
 
@@ -760,6 +673,8 @@ nsauditor-ai license --capabilities
 # ✓ intelligenceEngine  ✓ riskScoring  ✓ proAI  ✓ advancedCTEM ...
 ```
 
+**Community version.** Enterprise 2.6.0 declares Community 1.3.0 or newer as its peer (`nsauditor-ai >= 1.3.0`), and Community 1.6.0 is recommended beside it. npm does not enforce that floor, and below it Enterprise refuses to load, with one stderr line per process that carries `EE_CE_BELOW_FLOOR` and names the directory of the Community copy found and the fix.
+
 License keys are delivered automatically via Stripe webhook — no manual processing. Subscription renewals generate a fresh key and email it to you before the current one expires.
 
 No license key? Everything in this repository works perfectly without one. The CE is not crippled — it's a complete, production-ready security scanner.
@@ -850,6 +765,8 @@ Before any request, the command checks each `scan_compliance_<framework>.json` a
 
 **Reliability + audit-integrity built in:** idempotency keys sent on every retry (whether the platform de-duplicates on them is unverified until live validation), per-attempt + total-duration timeout caps, a consecutive-failure circuit breaker, token redaction across every log and error path, and a durable per-control push audit log written next to your scan artifacts.
 
+Drata ignores the idempotency key, so a second push from the same folder creates duplicate records in Drata (Enterprise 2.5.0 CHANGELOG).
+
 > **Honest status.** The Vanta, Drata, and Secureframe connectors are shipped, opt-in, and covered by an extensive test suite. **Live validation against production Vanta / Drata / Secureframe tenants is not yet complete** — until it is, treat production use as early-access and validate against your own tenant first. This is a single-workspace, operator-configured connector; it is not a multi-tenant managed sync. (The Secureframe connector is built to the vendor's published API; not validated against a tenant; the endpoint is in the vendor's early-access programme, so a customer needs that access. Idempotency keys are SENT but vendor-side dedup is unverified; Secureframe's published API does not document the key, and that a later push replaces a resource with the same primary ID rather than duplicating it is per the vendor's published documentation, unverified.)
 
 ---
@@ -869,6 +786,8 @@ The Result Concluder (plugin 008) merges all plugin outputs into a normalized st
 ## AI Analysis
 
 NSAuditor AI supports three AI providers for vulnerability analysis. **All providers work in all tiers** — CE, Pro, and Enterprise. AI is optional; the platform is fully functional without it.
+
+The AI provider's redirects are not followed (since Community 1.4.1): if the provider base URL redirects (for example, an Ollama server that moves `http` to `https`), set it to the final URL (`OLLAMA_BASE_URL` for Ollama); the failure notice says so. The [CHANGELOG](./CHANGELOG.md) 1.4.1 entry says what earlier releases sent to a redirect target.
 
 **Providers:** OpenAI (default model `gpt-6-luna` from Community 1.0.0; set `OPENAI_MODEL` for another), Anthropic Claude (Sonnet/Opus), Ollama (fully local). Setup, exactly what is sent and what is written: [docs/openai.md](./docs/openai.md).
 

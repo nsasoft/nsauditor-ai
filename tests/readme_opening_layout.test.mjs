@@ -1,0 +1,103 @@
+// The README's opening, in the order the operator approved on 2026-12-13 (seven steps): the name and a
+// two-sentence opening; a tagline, links and the badges; a GIF of a real run; Description (three sentences);
+// Features (eight bullets); What's New (the release headline, three points, the install line, a CHANGELOG link);
+// the rest. What's New keeps the headline only: the per-release detail lives in CHANGELOG.md.
+// Limits that the old What's New runs carried, and that no other README section said, moved with the cut;
+// this test holds them in their new sections so a later cut cannot drop them.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, statSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const README = readFileSync(join(ROOT, 'README.md'), 'utf8');
+const lines = README.split('\n');
+
+function headingIndex(text) {
+  const i = lines.findIndex((l) => l.trim() === text);
+  assert.notEqual(i, -1, `heading missing: ${text}`);
+  return i;
+}
+function section(heading) {
+  const start = headingIndex(heading);
+  let end = lines.findIndex((l, i) => i > start && /^## /.test(l));
+  if (end === -1) end = lines.length;
+  return lines.slice(start + 1, end).join('\n');
+}
+const sentences = (text) => text.replace(/\s+/g, ' ').trim().split(/(?<=[.!?])\s+(?=[A-Z*])/).filter(Boolean);
+
+test('the opening comes in the approved order, before any second-level heading', () => {
+  const firstH2 = lines.findIndex((l) => /^## /.test(l));
+  const head = lines.slice(0, firstH2).join('\n');
+  assert.match(lines[0], /^# NSAuditor AI$/);
+  const at = (re) => { const m = head.search(re); assert.notEqual(m, -1, `missing in the opening: ${re}`); return m; };
+  const opening = at(/\*\*NSAuditor AI\*\* /);
+  const tagline = at(/\*\*Security Intelligence Without Data Exposure\.\*\*/);
+  const links = at(/\]\(https:\/\/www\.npmjs\.com\/package\/nsauditor-ai\)/);
+  const badges = at(/\[!\[npm\]/);
+  const gif = at(/<img [^>]*src="docs\/img\/scan-demo\.gif"/);
+  assert.ok(opening < tagline && tagline < links && links < badges && badges < gif, 'order: opening, tagline, links, badges, GIF');
+  assert.equal(lines[firstH2], '## Description', 'Description is the first second-level heading');
+});
+
+test('the opening paragraph is two sentences and states Zero Data Exfiltration party-scoped', () => {
+  const para = lines.find((l) => l.startsWith('**NSAuditor AI** '));
+  assert.equal(sentences(para).length, 2, para);
+  assert.match(para, /no scan data is sent to Nsasoft US LLC/);
+  assert.doesNotMatch(README, /without ever requiring your data to leave your infrastructure/);
+});
+
+test('the GIF is in the repository and small enough for GitHub', () => {
+  const st = statSync(join(ROOT, 'docs/img/scan-demo.gif'));
+  assert.ok(st.size > 10_000 && st.size <= 5 * 1024 * 1024, `size ${st.size}`);
+});
+
+test('Description is three sentences; Features carries eight bullets', () => {
+  const desc = section('## Description').split('\n\n').map((p) => p.trim()).filter(Boolean)[0];
+  assert.equal(sentences(desc).length, 3, desc);
+  const bullets = section('## Features').split('\n').filter((l) => /^- \*\*/.test(l));
+  assert.equal(bullets.length, 8);
+  assert.ok(headingIndex('## Features') < headingIndex("## What's New"), 'Features before What\'s New');
+  assert.ok(headingIndex("## What's New") < headingIndex('## Editions'), "What's New before the rest");
+});
+
+test("What's New is the headline only: three points, the install line, a CHANGELOG link", () => {
+  const wn = section("## What's New");
+  assert.ok(wn.split('\n').length <= 30, `What's New runs ${wn.split('\n').length} lines`);
+  assert.match(wn, /\*\*Latest: CE 1\.6\.0 \+ Enterprise 2\.6\.0/);
+  assert.equal((wn.match(/^\d\. \*\*/gm) || []).length, 3, 'three numbered points');
+  // Point 1: the label, and "scanners and analyses" as the CHANGELOG says, not "scanners" alone.
+  assert.match(wn, /evidence gap, NOT a control pass/);
+  assert.match(wn, /mapped scanners and analyses/);
+  // Point 2: the matrix figures (data/compliance/nist-800-171.json coverageSummary: 2 covered + 49 partial; 59 out of scope)
+  // and the register, verbatim.
+  assert.match(wn, /110 Rev 2 requirements/);
+  assert.match(wn, /For the 51 it maps/);
+  assert.match(wn, /other 59/);
+  assert.match(wn, /NIST SP 800-171 evidence substrate for CMMC Level 2 preparation/);
+  // Points 1 and 2 are Enterprise's: labelled so on a Community README.
+  assert.match(wn, /^1\. \*\*[^\n]*\(Enterprise 2\.6\.0\)/m);
+  assert.match(wn, /^2\. \*\*[^\n]*\(Enterprise 2\.6\.0\)/m);
+  // Point 3, with the release each half needs.
+  assert.match(wn, /NSAUDITOR_OFFLINE_ONLY=1/);
+  assert.match(wn, /--allow-unsigned/);
+  assert.match(wn, /Community 1\.6\.0/);
+  assert.match(wn, /npm install -g nsauditor-ai @nsasoft\/nsauditor-ai-ee/);
+  assert.match(wn, /\]\(\.\/CHANGELOG\.md\)/);
+  // No account of who asked, and nothing internal.
+  assert.doesNotMatch(wn, /partners asked|pitch PDF|isolated-network story/i);
+  assert.doesNotMatch(README, /^\*\*Prior: CE /m, 'the Prior: runs live in CHANGELOG.md');
+});
+
+test('limits the old What\'s New runs carried stay in What\'s New or move to their own sections', () => {
+  const wn = section("## What's New");
+  assert.match(wn, /Nmap plugin \(024\) alone records no port oracle/);
+  assert.match(wn, /made before Enterprise 1\.3\.0/);
+  assert.match(wn, /include the port scanner \(003\)/);
+  const act = section('## Pro & Enterprise Activation');
+  assert.match(act, /one stderr line per process that carries `EE_CE_BELOW_FLOOR` and names the directory of the Community copy found/);
+  const grc = section('## GRC Connectors (Vanta, Drata, Secureframe)');
+  assert.match(grc, /Drata ignores the idempotency key/);
+  assert.match(README, /set it to the final URL \(`OLLAMA_BASE_URL` for Ollama\)/);
+});

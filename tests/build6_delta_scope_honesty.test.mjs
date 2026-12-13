@@ -153,7 +153,9 @@ const LATEST = (() => {
   const README = read('README.md');
   const i = README.indexOf('**Latest: CE ');
   assert.ok(i >= 0, 'README has no **Latest: CE headline');
-  const j = README.indexOf('\n\n', i);
+  // What's New keeps only the latest release (the operator's cut, 2026-12-13), so the **Latest:** block is the
+  // section from that line to the next heading: the headline, its points and the limits still in force.
+  const j = README.indexOf('\n## ', i);
   return README.slice(i, j > 0 ? j : undefined);
 })();
 // The README's What's New section — the `**Latest:` paragraph and each `**Prior:` one, all on the npm page.
@@ -171,12 +173,16 @@ const PLUGIN_SET_LIMIT = (text) => /different\s+`?--plugins`?/i.test(text) && /k
 // EE_CE_BELOW_FLOOR (Enterprise's guard line and this package's "[EE] Enterprise is installed but FAILED TO LOAD … Fix: …"),
 // and only the guard line names the Community copy's DIRECTORY, once per process (EE R-6). So every "stderr line" sentence in
 // What's New that names the code counts it per process and says it names the directory of the copy found.
-test('README headline — a below-floor stderr line is counted per process and names the directory of the Community copy found', () => {
-  const s = WHATS_NEW.replace(/\s+/g, ' ');
+test('README — a below-floor stderr line is counted per process and names the directory of the Community copy found', () => {
+  // Re-pointed 2026-12-13: the **Prior: CE 1.3.0** paragraph left What's New with the operator's cut, and the floor
+  // statement moved to the Activation section. The leg reads both, so it holds wherever the sentence sits.
+  const ACT = (() => { const R = read('README.md'); const i = R.indexOf('\n## Pro & Enterprise Activation\n');
+    assert.ok(i >= 0, 'README has no Activation section'); const j = R.indexOf('\n## ', i + 1); return R.slice(i, j > 0 ? j : undefined); })();
+  const s = (WHATS_NEW + '\n' + ACT).replace(/\s+/g, ' ');
   const sentences = s.split(/(?<=[.!?])\s+/).filter((x) => /stderr line/.test(x) && /EE_CE_BELOW_FLOOR/.test(x));
   // Positive control: the `**Prior: CE 1.3.0` paragraph states the Enterprise 2.3.0 floor. The 1.4.0 Latest names no
   // stderr line, because Enterprise 2.4.0 keeps that floor. Re-point this leg when the 1.3.0 paragraph leaves the README.
-  assert.ok(sentences.length > 0, "no What's New paragraph names a below-floor stderr line — re-point this leg");
+  assert.ok(sentences.length > 0, "neither What's New nor the Activation section names a below-floor stderr line — re-point this leg");
   for (const x of sentences) {
     assert.match(x, /one stderr line per process\b/, `counted per process (a scan prints two lines carrying the code): ${x}`);
     assert.match(x, /names the directory of the Community copy found/, `names the directory, as the guard line does: ${x}`);
