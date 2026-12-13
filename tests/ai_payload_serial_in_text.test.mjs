@@ -265,7 +265,8 @@ test('(C5) the words: every surface names the forms the rule masks, and both not
     assert.match(text, /UUID \(UDN, USN\)/, name);
     assert.ok(text.includes('the MAC address a UPnP UUID can end in'), `${name}: the UUID's MAC`);
     assert.ok(text.includes('a serial in any form other than those masked'), `${name}: the class sentence`);
-    for (const words of ['`Serial Number:`', '`S/N:`', '`sn=', '`serial_number`', 'an XML attribute', 'a serial key in JSON text whose value is a list or an object']) {
+    // Architect [f756bb] nit on 6c22a99: an example that sits UNDER a `Serial:` label and is still sent.
+    for (const words of ['`Serial Number:`', '`S/N:`', '`sn=', '`serial_number`', 'an XML attribute', 'a `Serial:` value in quotes', 'a serial key in JSON text whose value is a list or an object']) {
       assert.ok(text.includes(words), `${name} names ${words}`);
     }
   }
