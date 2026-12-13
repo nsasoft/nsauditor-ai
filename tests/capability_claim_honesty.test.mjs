@@ -54,7 +54,7 @@ const MUST_STATE = [
  * someone raises the pin deliberately, and a deleted disclosure fails it too.
  */
 const WITHDRAWAL_MARKERS = ['WITHDRAWN', 'Deliberately not claimed', 'Planned —'];
-const EXEMPT_LINE_COUNT = 1;   // the ZDE section's withdrawal record (moved from the 0.2.33 "What's New" bullet when release history was trimmed to the CHANGELOG)
+const EXEMPT_LINE_COUNT = 0;   // operator, 2026-12-13: the ZDE section's quoted withdrawal record left the README; the CHANGELOG keeps it (asserted below)
 const isDisclosure = (line) => WITHDRAWAL_MARKERS.some((m) => line.includes(m));
 
 describe('capability-claim honesty (CE): the absolute air-gap claim stays withdrawn', () => {
@@ -81,6 +81,12 @@ describe('capability-claim honesty (CE): the absolute air-gap claim stays withdr
     for (const req of MUST_STATE) {
       assert.match(README(), req.pattern, `README.md no longer states ${req.pattern} — ${req.why}`);
     }
+  });
+
+  it('the withdrawal record the README no longer quotes is still in the CHANGELOG', () => {
+    const CL = readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8');
+    assert.match(CL, /\*"Fully air-gappable\. Every feature works without internet access \(Enterprise includes offline NVD feeds\)"\* was false/,
+      'the README dropped its quoted withdrawal record on the strength of this CHANGELOG entry — it must stay');
   });
 
   it('exactly the expected number of lines use the withdrawal-marker exemption', () => {

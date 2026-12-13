@@ -194,9 +194,13 @@ test('README headline — the --plugins limit is stated for the pair it holds of
   assert.equal(PLUGIN_SET_LIMIT(LATEST), F2_HOLDS_130, F2_HOLDS_130
     ? 'a 1.3.0 pair still resolves a narrowed-plugins agent row — the **Latest:** paragraph must say so, unscoped'
     : 'a 1.3.0 pair is refused: the UNSCOPED --plugins limit is false — delete it from the **Latest:** paragraph');
-  assert.equal(LEGACY_LIMIT(LATEST), F2_HOLDS_LEGACY, F2_HOLDS_LEGACY
-    ? 'a pair before EE 1.3.0 still resolves / news an agent row — the **Latest:** paragraph must state that legacy limit'
-    : 'the legacy pair is refused too: remove the legacy limit from the **Latest:** paragraph');
+  // Operator, 2026-12-13: the legacy limit left What's New ("Still in force") for the flag it concerns. The verdict
+  // is still the engine's: while a legacy pair resolves or news an agent row, the `--since` reference row states it.
+  const SINCE_ROW = read('README.md').split('\n').filter((l) => l.startsWith('| `--since <runId')).join('\n');
+  assert.ok(SINCE_ROW.length > 0, 'README has no --since reference row — re-point this leg');
+  assert.equal(LEGACY_LIMIT(SINCE_ROW), F2_HOLDS_LEGACY, F2_HOLDS_LEGACY
+    ? 'a pair before EE 1.3.0 still resolves / news an agent row — the --since reference row must state that legacy limit'
+    : 'the legacy pair is refused too: remove the legacy limit from the --since reference row');
   if (F2_HOLDS_LEGACY || F2_HOLDS_130) assert.doesNotMatch(LATEST, ABSOLUTE, 'the headline may not claim an absolute the engine does not meet');
 });
 

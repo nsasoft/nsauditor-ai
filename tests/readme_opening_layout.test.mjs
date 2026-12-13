@@ -96,10 +96,14 @@ test("What's New is the headline only: three points, the install line, a CHANGEL
 });
 
 test('limits the old What\'s New runs carried stay in What\'s New or move to their own sections', () => {
-  const wn = section("## What's New");
-  assert.match(wn, /Nmap plugin \(024\) alone records no port oracle/);
-  assert.match(wn, /made before Enterprise 1\.3\.0/);
-  assert.match(wn, /include the port scanner \(003\)/);
+  // Operator, 2026-12-13: the "Still in force" paragraph leaves What's New. Its two limits are held at the flag they
+  // concern, the `--since` reference row, in plain words; a later cut of that row cannot drop them.
+  const since = lines.filter((l) => l.startsWith('| `--since <runId'));
+  assert.equal(since.length, 1, 'one --since reference row');
+  assert.match(since[0], /made before Enterprise 1\.3\.0, keep `--plugins` identical between the two scans/);
+  assert.match(since[0], /Nmap plugin \(024\) alone does not record which ports were measured/);
+  assert.match(since[0], /can read RESOLVED and count as closed in MTTR, and the control it failed can read PASS — include the port scanner \(003\)\./);
+  assert.doesNotMatch(section("## What's New"), /Still in force/);
   const act = section('## Pro & Enterprise Activation');
   assert.match(act, /one stderr line per process that carries `EE_CE_BELOW_FLOOR` and names the directory of the Community copy found/);
   const grc = section('## GRC Connectors (Vanta, Drata, Secureframe)');
