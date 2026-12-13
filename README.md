@@ -48,7 +48,7 @@ Scan → Analyze → Prioritize → Track → Act
 
 Community 1.6.0 also lists the findings a service check records on the service row in the executive report and `report --since`, and fixes the TLS Scanner, the MCP Scanner and Ping Checker.
 
-Install both: `npm install -g nsauditor-ai @nsasoft/nsauditor-ai-ee` (Node.js 24.24.0 or newer). Enterprise 2.6.0 accepts Community 1.3.0 or newer, but `--allow-unsigned`, the Community fixes above and Enterprise's MTTR hold on a weak TLS version a later scan did not measure need Community 1.6.0. Plugin counts are unchanged at 27 Community + 29 Enterprise. Every change, and what each does not cover, is in the [CHANGELOG](./CHANGELOG.md).
+Install both: `npm install -g nsauditor-ai@latest @nsasoft/nsauditor-ai-ee@latest` (Node.js 24.24.0 or newer). Enterprise 2.6.0 accepts Community 1.3.0 or newer, but `--allow-unsigned`, the Community fixes above and Enterprise's MTTR hold on a weak TLS version a later scan did not measure need Community 1.6.0. Plugin counts are unchanged at 27 Community + 29 Enterprise. Every change, and what each does not cover, is in the [CHANGELOG](./CHANGELOG.md).
 
 **Still in force.** Two limits from Enterprise 1.3.0 still hold in the Pro delta (`--since`) and Enterprise MTTR: a scan made before Enterprise 1.3.0
 could not record a plugin left out of it, so in a comparison with one an agent's row that scan lacks is not refused;
@@ -125,7 +125,7 @@ How Marketplace fulfillment works (ZDE and air-gap preserved — no runtime AWS 
 
 ```bash
 # Install globally
-npm install -g nsauditor-ai
+npm install -g nsauditor-ai@latest
 
 # See all flags, subcommands, and worked examples
 nsauditor-ai --help
@@ -249,7 +249,7 @@ Security: SSRF protection on every host the MCP server is handed — the address
 
 The MCP server uses stdio transport, which means it runs as a child process of whatever client launches it. Without authentication, **any process running as your user could spawn the server and use its tools** — including the Pro/Enterprise tools that talk to AWS, generate compliance reports, and access your scan history. A per-operator shared-secret check at server startup closes this gap.
 
-**One-time setup** (run once per machine after `npm install -g nsauditor-ai`):
+**One-time setup** (run once per machine after `npm install -g nsauditor-ai@latest`):
 
 ```bash
 nsauditor-ai mcp install-key
@@ -299,7 +299,7 @@ NSA_MCP_AUTH_DISABLE=1 nsauditor-ai-mcp
 First install the package globally:
 
 ```bash
-npm install -g nsauditor-ai
+npm install -g nsauditor-ai@latest
 nsauditor-ai mcp install-key   # required before MCP server will start
 ```
 
@@ -656,8 +656,8 @@ After purchasing at [nsauditor.com/ai/pricing](https://www.nsauditor.com/ai/pric
 
 ```bash
 # 1. Install both packages (one-time, token included in email — the base package carries the CLI)
-npm install -g nsauditor-ai
-npm install -g @nsasoft/nsauditor-ai-ee --//registry.npmjs.org/:_authToken=npm_xxxxx
+npm install -g nsauditor-ai@latest
+npm install -g @nsasoft/nsauditor-ai-ee@latest --//registry.npmjs.org/:_authToken=npm_xxxxx
 
 # 2. Install your license key — identical on macOS, Linux and Windows, no environment variable needed
 nsauditor-ai license install "pro_eyJhbGci..."

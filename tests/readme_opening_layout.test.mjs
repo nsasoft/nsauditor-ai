@@ -88,7 +88,7 @@ test("What's New is the headline only: three points, the install line, a CHANGEL
   assert.match(wn, /NSAUDITOR_OFFLINE_ONLY=1/);
   assert.match(wn, /--allow-unsigned/);
   assert.match(wn, /Community 1\.6\.0/);
-  assert.match(wn, /npm install -g nsauditor-ai @nsasoft\/nsauditor-ai-ee/);
+  assert.match(wn, /npm install -g nsauditor-ai@latest @nsasoft\/nsauditor-ai-ee@latest/);
   assert.match(wn, /\]\(\.\/CHANGELOG\.md\)/);
   // No account of who asked, and nothing internal.
   assert.doesNotMatch(wn, /partners asked|pitch PDF|isolated-network story/i);
