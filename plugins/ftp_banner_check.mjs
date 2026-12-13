@@ -45,7 +45,10 @@ export default {
         let os = null;
         let probe_info = 'No recognizable FTP banner';
 
-        const singleLineMatch = bannerTrimmed.match(/220[- ]?([a-zA-Z0-9]+)\s+([0-9.]+)(?:\s+.*)?$/i) ||
+        // (di): the version may carry a letter suffix glued to it (ProFTPD 1.3.4b, 1.3.5e, 1.3.6rc4); it stays in
+        // `version` as observed and utils/cpe.mjs parseVersion splits it into the CPE version and update fields.
+        // The suffix must end the token: "1.3.4bServer" and "1.3.4-b" stay unrecognised.
+        const singleLineMatch = bannerTrimmed.match(/220[- ]?([a-zA-Z0-9]+)\s+([0-9.]+(?:[a-z]{1,2}\d*)?)(?:\s+.*)?$/i) ||
                                bannerTrimmed.match(/220[- ]?\((.*?)\s+([0-9.]+)\)/i);
         const pureFtpdMatch = bannerTrimmed.match(/220[-]+ Welcome to ([a-zA-Z0-9-]+)(?:\s+\[.*?\])?[- ]+/i);
 
