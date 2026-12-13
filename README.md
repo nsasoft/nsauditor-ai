@@ -26,8 +26,9 @@ MCP finding. SSLv2 and SSLv3 grade High, graded and not detected: Node's TLS can
 reports a `TLS_SCANNER_VERSIONS` name Node's TLS refuses (SSLv2, SSLv3, a misspelt name) as not probed and probes the
 others, where through 1.5.0 one such name dropped its result for every TLS port; `report --since` compares a weak TLS
 protocol finding only where both scans offered its version and got an answer, so a version a later scan left out, or got
-no answer for, reads not comparable, never fixed; between two runs saved by Community 1.5.0 or earlier, which record no
-versions, a version left out still reads fixed. An MCP `tools/list` answer over 32 KB now raises the anonymous tool
+no answer for, reads not comparable, never fixed, and on a port that refused in TLS every version offered (no handshake
+completed) the certificate and cipher findings read not comparable too; between two runs saved by Community 1.5.0 or
+earlier, which record no versions, a version left out still reads fixed. An MCP `tools/list` answer over 32 KB now raises the anonymous tool
 list finding (Critical), a false clean through 1.5.0; the MCP Scanner (070) is bounded in time; a port that refused Ping
 Checker's fallback connection no longer enters the open-port set; the Port Scanner's refused ports reach later plugins as
 `ctx.tcpClosed`; and `grc push --allow-unsigned` pushes a folder with no pack signature, which Enterprise 2.6.0

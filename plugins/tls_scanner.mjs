@@ -155,6 +155,19 @@ export function answeredByServer(code) {
   return code.startsWith('ERR_SSL_') && !CLIENT_SIDE_CODES.has(code);
 }
 
+// F1, Community 1.6.0 (operator ruling 2026-12-12 "Fix now in 1.6.0 / 2.6.0"): did a failed probe get an answer IN TLS?
+// A TLS server that accepts none of the versions offered refuses in TLS — an alert (ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION) or
+// a ServerHello naming a version outside the offer (ERR_SSL_UNSUPPORTED_PROTOCOL) — and that says the port speaks TLS though
+// no handshake completed. A port that speaks something else answers bytes that are not a TLS record:
+// ERR_SSL_WRONG_VERSION_NUMBER (measured on Node 24.24.0 / OpenSSL 3.5.10 against plain HTTP and an SSH banner). Any other
+// answer in the ERR_SSL_ family reads as TLS: the direction that holds a finding NOT COMPARABLE, never one that clears it.
+// A reset or a close (ECONNRESET, EPIPE) is an answer but not one in TLS: a port reset on every version is a transport
+// class, as before.
+const NOT_TLS_ANSWER_CODES = new Set(['ERR_SSL_WRONG_VERSION_NUMBER']);
+export function answeredInTls(code) {
+  return answeredByServer(code) && code.startsWith('ERR_SSL_') && !NOT_TLS_ANSWER_CODES.has(code);
+}
+
 function transportClassOf(attempts) {
   const informative = attempts.filter((a) => !CLIENT_SIDE_CODES.has(a.code));
   if (informative.length === 0) return null;
@@ -296,6 +309,9 @@ export default {
       // Every listed name refused by the runtime: no handshake was offered, so the port is NOT MEASURED (never "No TLS").
       result.measured = attempts.length > 0;
       result.transportClass = result.isTLSService ? null : transportClassOf(attempts);
+      // F1: no handshake, but the port answered in TLS — the versions offered were refused, so the port is identified as TLS
+      // and nothing a handshake decides (the certificate, the ciphers) was measured.
+      result.tlsAnsweredNoHandshake = !result.isTLSService && attempts.some((a) => answeredInTls(a.code));
       result.supportsOld = result.supportedVersions.some(v => v === 'TLSv1' || v === 'TLSv1.1');
 
       // An anonymous (aNULL) suite presents NO certificate, so if the probe negotiated one
@@ -337,6 +353,12 @@ export default {
       }
       const infoBits = [];
       if (r.transportClass) infoBits.push(r.transportClass);
+      // F1: never the "TLS: " form (011's concluder reads that as a handshake). The refused versions are the offered ones
+      // that got an answer; the unanswered ones follow in their own clause below.
+      if (r.tlsAnsweredNoHandshake) {
+        const refused = r.versionsOffered.filter((v) => !r.versionsUnanswered.includes(v));
+        infoBits.push(`TLS answered, no handshake: ${refused.join(', ')} refused`);
+      }
       if (r.supportedVersions.length) infoBits.push(`TLS: ${r.supportedVersions.join(', ')}`);
       if (r.supportsOld) infoBits.push('OLD: yes');
       if (r.hostname && r.hostname !== r.ip) infoBits.push(`SNI: ${r.hostname}`);
@@ -363,7 +385,8 @@ export default {
           // Absent on the debug row of a port whose probe threw (it offered nothing this code can name).
           ...(Array.isArray(r.versionsOffered) ? { versionsOffered: [...r.versionsOffered] } : {}),
           ...(Array.isArray(r.versionsUnanswered) ? { versionsUnanswered: [...r.versionsUnanswered] } : {}),
-          ...(r.notProbed?.length ? { notProbed: r.notProbed.map((n) => n.version) } : {})
+          ...(r.notProbed?.length ? { notProbed: r.notProbed.map((n) => n.version) } : {}),
+          ...(r.tlsAnsweredNoHandshake ? { tlsAnsweredNoHandshake: true } : {})
         }
       };
     });
@@ -395,15 +418,27 @@ export async function conclude({ host, result }) {
     const svc = r?.probe_service || ({ 443:'https', 465:'smtps', 563:'nntps', 993:'imaps', 995:'pop3s' }[port]) || 'tls';
     const info = r?.probe_info || null;
     const banner = r?.response_banner || null;
-    // A port where every listed version name was refused by the runtime was NOT MEASURED: unknown, never closed.
-    const status = /TLS: /.test(String(info||'')) ? 'open' : (r?.tlsEvidence?.measured === false ? 'unknown' : 'closed');
+    const ev = r?.tlsEvidence || {};
+    const handshake = /TLS: /.test(String(info||''));
+    // F1: a port that refused every offered version IN TLS is identified (a protocol-specific response: open), with no
+    // handshake. A port where every listed version name was refused by the runtime was NOT MEASURED: unknown, never closed.
+    const noHandshake = !handshake && ev.tlsAnsweredNoHandshake === true;
+    const status = handshake || noHandshake ? 'open' : (ev.measured === false ? 'unknown' : 'closed');
 
     // crypto_agent producer contract — attach the TLS-quality fields ONLY where a
-    // handshake was observed (status === 'open'), so the consumer's "encrypted
-    // wherever this fires" premise stays code-true.
-    const ev = r?.tlsEvidence || {};
+    // handshake was observed, so the consumer's "encrypted wherever this fires" premise
+    // stays code-true. Where the port answered in TLS and no handshake completed, write
+    // only what was measured: that, and the versions offered (never `tls`).
     let contract = {};
-    if (status === 'open') {
+    if (noHandshake) {
+      contract = {
+        tlsNoHandshake: true,
+        ...(Array.isArray(ev.versionsOffered) ? { tlsVersionsOffered: ev.versionsOffered.map(String) } : {}),
+        ...(Array.isArray(ev.versionsUnanswered) && ev.versionsUnanswered.length
+          ? { tlsVersionsUnanswered: ev.versionsUnanswered.map(String) } : {}),
+      };
+    }
+    if (handshake) {
       const supportedVersions = Array.isArray(ev.supportedVersions) ? ev.supportedVersions : [];
       const weakProtocols = supportedVersions.filter((v) => WEAK_TLS_PROTOCOLS.has(v));
       // weakCiphers reports the NEGOTIATED cipher per version (run() connects with

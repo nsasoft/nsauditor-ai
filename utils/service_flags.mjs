@@ -169,8 +169,11 @@ const tlsMeasured = (s) => (s.tls === true ? true : 'no-handshake');
 // either, with its own reason (`notTriedBy`); a version the server refused (an alert, a reset) was answered and compares.
 // A record without `tlsVersionsOffered` (saved by Community 1.5.0 or earlier) reads per row, as it did; one without
 // `tlsVersionsUnanswered` compares every offered version.
+// F1, same release (operator ruling 2026-12-12 "Fix now in 1.6.0 / 2.6.0"): a record where the port refused every offered
+// version IN TLS (`tlsNoHandshake`, 011) measured those versions — refused, so not accepted — and every row a handshake
+// decides (the certificate, the ciphers) reads `no-handshake` (tlsMeasured: no `tls: true`).
 const tlsVersionsMeasured = (s) => {
-  if (s.tls !== true) return 'no-handshake';
+  if (s.tls !== true && s.tlsNoHandshake !== true) return 'no-handshake';
   if (!Array.isArray(s.tlsVersionsOffered)) return true;
   const offered = s.tlsVersionsOffered.map(String);
   const unanswered = new Set((Array.isArray(s.tlsVersionsUnanswered) ? s.tlsVersionsUnanswered : []).map(String));

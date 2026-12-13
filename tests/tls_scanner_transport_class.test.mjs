@@ -23,8 +23,18 @@ async function infoFor(scenario) {
   return raw.data.find((d) => d.probe_port === 4443)?.probe_info;
 }
 
-test('a server ANSWER on one attempt is a measurement, whatever the others did → "No TLS supported"', async () => {
-  assert.equal(await infoFor('answer-then-reset'), 'No TLS supported');
+// F1 (Community 1.6.0) RE-STATED: the answer here is a TLS alert, so the port answered in TLS and the row says so (it read
+// "No TLS supported" before). The resets beside it are that server's refusals ((cp)), so every version reads refused.
+test('a server ANSWER on one attempt is a measurement, whatever the others did → a TLS alert: "TLS answered, no handshake"', async () => {
+  assert.equal(await infoFor('answer-then-reset'), 'TLS answered, no handshake: TLSv1, TLSv1.1, TLSv1.2, TLSv1.3 refused');
+});
+
+test('F1: bytes that are not a TLS record on every version (ERR_SSL_WRONG_VERSION_NUMBER) → "No TLS supported", as before', async () => {
+  assert.equal(await infoFor('not-tls'), 'No TLS supported');
+});
+
+test('F1: an ERR_SSL_ answer this build does not name reads as an answer in TLS — the direction that holds, never clears', async () => {
+  assert.equal(await infoFor('unnamed-ssl'), 'TLS answered, no handshake: TLSv1, TLSv1.1, TLSv1.2, TLSv1.3 refused');
 });
 
 test('client-side refusals carry no information; the transport failures on the wire decide → ECONNRESET', async () => {

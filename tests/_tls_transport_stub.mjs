@@ -16,6 +16,10 @@ const SCENARIOS = {
   'mixed-transport': { TLSv1: 'ECONNRESET', 'TLSv1.1': 'ECONNRESET', 'TLSv1.2': 'ETIMEDOUT', 'TLSv1.3': 'ETIMEDOUT' },
   // An error with no code: no class is invented.
   'codeless': { TLSv1: null, 'TLSv1.1': null, 'TLSv1.2': null, 'TLSv1.3': null },
+  // F1: bytes that are not a TLS record on every version (measured against plain HTTP and an SSH banner).
+  'not-tls': { TLSv1: 'ERR_SSL_WRONG_VERSION_NUMBER', 'TLSv1.1': 'ERR_SSL_WRONG_VERSION_NUMBER', 'TLSv1.2': 'ERR_SSL_WRONG_VERSION_NUMBER', 'TLSv1.3': 'ERR_SSL_WRONG_VERSION_NUMBER' },
+  // F1: an ERR_SSL_ answer this build does not name, on every version.
+  'unnamed-ssl': { TLSv1: 'ERR_SSL_UNNAMED_BY_THIS_BUILD', 'TLSv1.1': 'ERR_SSL_UNNAMED_BY_THIS_BUILD', 'TLSv1.2': 'ERR_SSL_UNNAMED_BY_THIS_BUILD', 'TLSv1.3': 'ERR_SSL_UNNAMED_BY_THIS_BUILD' },
 };
 
 class FakeTLSSocket extends EventEmitter {

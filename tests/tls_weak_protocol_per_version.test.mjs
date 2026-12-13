@@ -406,8 +406,9 @@ test('(cp) a port with no handshake, one version refused and one unanswered: the
     f.set('swallow-tls10');
     const s = await scan('TLSv1,TLSv1.1');
     assert.deepEqual([s.row(pf).tlsEvidence.tls, s.row(pf).tlsEvidence.versionsUnanswered], [false, ['TLSv1']], 'premise');
-    // With SNI set the row has no "No TLS supported" lead (pre-existing: the SNI bit fills infoBits); the bit follows it.
-    assert.equal(s.row(pf).probe_info, 'SNI: localhost | no answer, not measured: TLSv1');
+    // F1 (Community 1.6.0) RE-STATED: TLS 1.1 was refused with an alert, so the port answered in TLS and the row leads
+    // with that (it read 'SNI: localhost | …' before); the unanswered version keeps its own clause.
+    assert.equal(s.row(pf).probe_info, 'TLS answered, no handshake: TLSv1.1 refused | SNI: localhost | no answer, not measured: TLSv1');
     f.set('swallow');
     const n = await scan('TLSv1,TLSv1.1');
     assert.deepEqual(n.row(pf).tlsEvidence.versionsUnanswered, ['TLSv1', 'TLSv1.1']);
