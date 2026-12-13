@@ -121,7 +121,9 @@ test('(cz) a serial key inside text is masked: a JSON object kept as a string, a
 // scanned device's to choose. Each of these is linear now: 200 000 characters well under the bound.
 test('(cz) the rule is linear on text a scanned device chooses: a backslash run, unclosed openings, unclosed elements', () => {
   for (const [label, str] of [['a run of backslashes', `${'\\'.repeat(200000)}"x`], ['many "<sn a" with no ">"', '<sn a'.repeat(40000)],
-    ['many "<sn>" with no closing tag', '<sn>x'.repeat(40000)], ['many "\\\"sn\\\"" with no value end', '\\"sn\\":\\"'.repeat(20000)]]) {
+    ['many "<sn>" with no closing tag', '<sn>x'.repeat(40000)], ['many "\\\"sn\\\"" with no value end', '\\"sn\\":\\"'.repeat(20000)],
+    // The C5 nit's lookbehind (`(?<!\/)>`): many self-closing openings, and long attribute runs each ending in `/>`.
+    ['many "<sn />"', '<sn />'.repeat(40000)], ['long attributes ending in "/>"', `<sn ${' '.repeat(994)}/>`.repeat(200)]]) {
     const t0 = performance.now();
     sentText(str);
     const ms = performance.now() - t0;
@@ -147,11 +149,92 @@ test('(cz, fourth quadrant, first) a key that only starts like a serial key is u
   }
 });
 
-test('(cz) the docs say it: the serial sentence names text, and both "not masked" lists name the UPnP UUID and names', () => {
+// Architect [675432] C5 on f4c54dd (MEASURED, /Volumes/T9/dev/v548/architect/probe_serial.mjs): the published words were
+// wider than the rule — "serial numbers" (README), "serial numbers (in banner text too)" (the capability text, which
+// Enterprise's README holds verbatim), "a serial number inside text is masked" (the CHANGELOG headline) — while a serial
+// under another label or key, or in another form, is SENT with redaction on. Fold (A), the words: every surface names the
+// forms the rule masks, and both not-masked lists name every form below that is sent. EVERY ROW IS PINNED: a SENT row is
+// pinned, not endorsed (widening the rule is board (dd)); when the rule widens, the row flips here and its words go.
+const S = 'ZQ7MADEUP991';
+const sentObject = (svc) => JSON.stringify(buildAIPayload({ host: '203.0.113.9', summary: '', results: [],
+  conclusion: { result: { services: [{ port: 1900, ...svc }], evidence: [] } }, env: {}, redact: true }));
+const deepen = (text, k) => { let t = text; for (let i = 0; i < k; i += 1) t = JSON.stringify(t).slice(1, -1); return t; };
+// [label, input as a service's evidence text, 'masked' | 'sent', the words both not-masked lists carry for a sent row]
+const TEXT_FORMS = [
+  ['a Serial: label', `Serial: ${S}`, 'masked'],
+  ['a Serial= label', `Serial=${S}`, 'masked'],
+  ['a lower-case serial: label', `serial: ${S}`, 'masked'],
+  ['a serialNumber key in JSON text', `{"serialNumber":"${S}"}`, 'masked'],
+  ['an sn element in XML text', `<sn>${S}</sn>`, 'masked'],
+  ['a Serial Number: label', `Serial Number: ${S}`, 'sent', '`Serial Number:`'],
+  ['a Serial No. label', `Serial No. ${S}`, 'sent', '`Serial No.`'],
+  ['an S/N: label', `S/N: ${S}`, 'sent', '`S/N:`'],
+  ['an SN: label', `SN: ${S}`, 'sent', '`SN:`'],
+  ['sn= in plain text (a TXT record)', `model=MFC sn=${S} ty=Printer`, 'sent', '`sn=…`'],
+  ['serialNumber= in plain text', `serialNumber=${S}`, 'sent', '`serialNumber=…`'],
+  ['serialNumber: in plain text', `serialNumber: ${S}`, 'sent', '`serialNumber: …`'],
+  ['a serial_number key in JSON text', `{"serial_number":"${S}"}`, 'sent', '`serial_number`'],
+  ['a SerialNo key in JSON text', `{"SerialNo":"${S}"}`, 'sent', '`SerialNo`'],
+  ['single-quoted JSON', `{'serialNumber': '${S}'}`, 'sent', 'single-quoted JSON'],
+  ['an XML attribute', `<device serialNumber="${S}"/>`, 'sent', 'an XML attribute'],
+  ['entity-escaped XML', `&lt;serialNumber&gt;${S}&lt;/serialNumber&gt;`, 'sent', 'entity-escaped XML'],
+  ['a key escaped six levels deep', deepen(`{"sn":"${S}"}`, 6), 'sent', 'more than five levels deep'],
+  ['a Serial: value past a space', `Serial: AB12 ${S}`, 'sent', 'the part of a `Serial:` value after a space'],
+  ['the MAC address a version-1 UPnP UUID ends in', 'uuid:2f402f80-da50-11e1-9b23-0017885a6b7c', 'sent', 'the MAC address a UPnP UUID can end in'],
+];
+const OBJECT_FORMS = [
+  ['the key serial', { serial: S }, 'masked'], ['the key serialNumber', { serialNumber: S }, 'masked'],
+  ['the key SN', { SN: S }, 'masked'], ['a nested sn key (an mDNS TXT record)', { txt: { sn: S } }, 'masked'],
+  ['the key serial_number', { serial_number: S }, 'sent', '`serial_number`'],
+  ['the key SerialNo', { SerialNo: S }, 'sent', '`SerialNo`'],
+  ['the key deviceSerial', { deviceSerial: S }, 'sent', '`deviceSerial`'],
+];
+const leaked = (out, input) => (input.startsWith('uuid:') ? out.includes('0017885a6b7c') : out.includes(S));
+
+test('(C5) every serial form measured: pinned masked or SENT (a SENT row is pinned, not endorsed: board (dd))', () => {
+  for (const [label, input, want] of TEXT_FORMS) {
+    assert.equal(leaked(sentText(input), input) ? 'sent' : 'masked', want, `${label}: ${JSON.stringify(sentText(input))}`);
+  }
+  for (const [label, svc, want] of OBJECT_FORMS) assert.equal(sentObject(svc).includes(S) ? 'sent' : 'masked', want, label);
+});
+
+test('(C5 nit) an empty self-closing serial element masks nothing: the text after it is sent as it was', () => {
+  for (const input of ['<serialNumber /><UDN>uuid:u</UDN>', '<sn a="b"/><modelName>M</modelName>', '<serialNumber/><x>y</x>']) {
+    assert.equal(sentText(input), input, input);
+  }
+  assert.equal(sentText(`<serialNumber />x<serialNumber>${S}</serialNumber>`), '<serialNumber />x<serialNumber>[REDACTED_HIDDEN]</serialNumber>');
+});
+
+const notMasked = (text, open, close) => {
+  const i = text.indexOf(open);
+  assert.ok(i >= 0, `the not-masked list opens with ${open}`);
+  const j = text.indexOf(close, i + open.length);
+  assert.ok(j > i, `the not-masked list closes with ${close}`);
+  return text.slice(i, j);
+};
+test('(C5) the words: every surface names the forms the rule masks, and both not-masked lists name every SENT form', () => {
   const doc = fs.readFileSync(path.join(ROOT, 'docs', 'openai.md'), 'utf8');
   const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
-  assert.match(doc, /a `serial` \/ `serialNumber` \/ `sn` field, or the same key inside text \(a JSON object kept as a string, an XML element such as a UPnP device description's `<serialNumber>`\)/);
-  for (const [name, text] of [['docs/openai.md', doc], ['README.md', readme]]) {
-    assert.match(text, /a UPnP device's UUID \(UDN, USN\) and its friendly, manufacturer and model names/, name);
+  const caps = fs.readFileSync(path.join(ROOT, 'utils', 'capabilities.mjs'), 'utf8');
+  const log = fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8');
+  // What is masked, scoped to the rule.
+  assert.match(doc, /a serial number under a `Serial:` \(or `Serial=`\) label or a `serial` \/ `serialNumber` \/ `sn` key — a field, or the same key inside text \(a JSON object kept as a string, its quotes escaped up to five levels deep, or an XML element such as a UPnP device description's `<serialNumber>`\) — becomes `\[REDACTED_HIDDEN\]`/);
+  assert.doesNotMatch(doc, /become `\[REDACTED_HIDDEN\]`, always/, 'docs/openai.md: "always" is wider than the rule');
+  assert.match(readme, /full-form IPv6 addresses, serial numbers under a `Serial:` label or a `serial` \/ `serialNumber` \/ `sn` key \(in JSON and XML text too\), a scanned service's/);
+  assert.match(caps, /serial numbers under a Serial: label or a serial, serialNumber or sn key \(in JSON and XML text too\)/);
+  assert.doesNotMatch(caps, /in banner text too/);
+  assert.match(log, /\*\*AI payload: a serial key inside text is masked, so a UPnP device's serial no longer reaches the AI provider/);
+  assert.doesNotMatch(log, /a serial number inside text is masked/);
+  // The not-masked lists, read against the rows.
+  const lists = [['docs/openai.md', notMasked(doc, '**Not masked**', '**Inspect the payload file')],
+    ['README.md', notMasked(readme, '**It does not mask**', 'inspect `scan_response_ai_payload.json`')]];
+  const sent = [...TEXT_FORMS, ...OBJECT_FORMS].filter((r) => r[2] === 'sent');
+  assert.ok(sent.length >= 15, `premise: the sent rows are read (${sent.length})`);
+  for (const [name, list] of lists) {
+    assert.match(list, /a UPnP device's UUID \(UDN, USN\) and its friendly, manufacturer and model names/, name);
+    for (const [label, , , words] of sent) assert.ok(list.includes(words), `${name}'s not-masked list names ${words} (${label})`);
   }
+  // The CHANGELOG's still-sent bullet names them too.
+  const entry = notMasked(log, "**AI payload: a serial key inside text is masked", '\n- **');
+  for (const [label, , , words] of sent) assert.ok(entry.includes(words), `the CHANGELOG entry names ${words} (${label})`);
 });

@@ -144,11 +144,15 @@ export function redactSensitiveForAI(input, targetHost) {
     // to the end of a cut string. A key that only starts like one (snmp, serialPort) is not matched: the name must end
     // at the quote, the `>` or the attributes. LINEAR on text the scanned device chooses (security review on 0a92663,
     // measured quadratic before: a run of backslashes, many `<sn a` with no `>`): every repeat is bounded or stops at
-    // a character the next match starts after.
+    // a character the next match starts after. NOT covered, and published as not masked (architect [675432] C5, measured):
+    // a serial under another label or key name (`Serial Number:`, `S/N:`, `serial_number`), a key in plain text (`sn=`),
+    // single-quoted JSON, an XML attribute, entity-escaped XML, an escape deeper than five levels — board (dd).
     s = s.replace(/("(?:serial(?:number)?|sn)"\s*:\s*")(?:[^"\\]|\\[\s\S])*/gi, '$1[REDACTED_HIDDEN]');
     s = s.replace(/((\\{1,31})"(?:serial(?:number)?|sn)\2"\s*:\s*\2")[\s\S]*?(?=(?<!\\)\2"|$)/gi, '$1[REDACTED_HIDDEN]');
     s = s.replace(/((\\{0,31})"(?:serial(?:number)?|sn)\2"\s*:\s*)(?=[-0-9A-Za-z])[^\s,}\]"\\]+/gi, '$1[REDACTED_HIDDEN]');
-    s = s.replace(/(<((?:[A-Za-z_][\w.-]*:)?(?:serial(?:number)?|sn))(?:\s[^<>]*)?>)[\s\S]*?(?=<\/\2\s*>|$)/gi, '$1[REDACTED_HIDDEN]');
+    // An empty self-closing element (`<serialNumber />`) has no body: the `(?<!\/)` keeps it from masking the text after
+    // it to the end of the string (architect [675432] nit on f4c54dd).
+    s = s.replace(/(<((?:[A-Za-z_][\w.-]*:)?(?:serial(?:number)?|sn))(?:\s[^<>]*)?(?<!\/)>)[\s\S]*?(?=<\/\2\s*>|$)/gi, '$1[REDACTED_HIDDEN]');
     s = s.replace(/\b(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\b/gi, '[MAC]'); // MAC
     s = s.replace(/\bfe80::[0-9a-f:]+\b/gi, '[FE80::/64]');         // IPv6 link-local
     s = s.replace(/\b(?:[0-9a-f]{1,4}:){2,7}[0-9a-f]{1,4}\b/gi, '[IPv6]');
