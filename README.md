@@ -1,6 +1,6 @@
 # NSAuditor AI
 
-**NSAuditor AI** is an open-source (MIT) network security audit platform: 27 scanning plugins probe your hosts, a concluder fuses their results into one view, and an optional AI step, with your own API keys or a local Ollama model, writes the vulnerability assessment. Scanning, analysis, license verification and report generation run on your machine, and no scan data is sent to Nsasoft US LLC.
+**NSAuditor AI** is an open-source (MIT) network security audit platform: 27 scanning plugins probe your hosts, a concluder fuses their results into one view, and an optional AI step, with your own API keys or a local Ollama model, writes the vulnerability assessment. Scanning, result fusion, license verification and report generation run on your machine, and no scan data is sent to Nsasoft US LLC.
 
 **Security Intelligence Without Data Exposure.**
 
@@ -43,12 +43,12 @@ Scan → Analyze → Prioritize → Track → Act
 **Latest: CE 1.6.0 + Enterprise 2.6.0 (2026-12-13).** Three changes lead this release:
 
 1. **No silent PASS (Enterprise 2.6.0).** In all eight frameworks, a control none of whose mapped scanners and analyses ran in the scan now reads FAIL, labelled "evidence gap, NOT a control pass". Each report's headline splits its FAIL count into controls that fail on findings and controls not evidenced in the scan.
-2. **The NIST SP 800-171 report walks every requirement (Enterprise 2.6.0).** It goes through all 110 Rev 2 requirements in order. For the 51 it maps, it says what the mapping can supply, what this scan produced and what still needs a person; for the other 59 it gives the reason. It is worded as NIST SP 800-171 evidence substrate for CMMC Level 2 preparation.
+2. **The NIST SP 800-171 report walks every requirement (Enterprise 2.6.0).** It goes through all 110 Rev 2 requirements in order. For the 51 it maps, it says what the mapping can supply, what this scan produced and what still needs a person (a list it does not present as complete); for the other 59 it gives the reason. It is worded as NIST SP 800-171 evidence substrate for CMMC Level 2 preparation.
 3. **The offline switch and the signature are now enforced on the GRC push.** A compliance scan with a GRC push configured is refused under `NSAUDITOR_OFFLINE_ONLY=1` (Enterprise 2.6.0), and `grc push --from` refuses a folder with no pack signature unless you pass `--allow-unsigned` (Community 1.6.0).
 
 Community 1.6.0 also lists the findings a service check records on the service row in the executive report and `report --since`, and fixes the TLS Scanner, the MCP Scanner and Ping Checker.
 
-Install both: `npm install -g nsauditor-ai @nsasoft/nsauditor-ai-ee` (Node.js 24.24.0 or newer). Enterprise 2.6.0 accepts Community 1.3.0 or newer, but `--allow-unsigned` and the Community fixes above need Community 1.6.0. Plugin counts are unchanged at 27 Community + 29 Enterprise. Every change, and what each does not cover, is in the [CHANGELOG](./CHANGELOG.md).
+Install both: `npm install -g nsauditor-ai @nsasoft/nsauditor-ai-ee` (Node.js 24.24.0 or newer). Enterprise 2.6.0 accepts Community 1.3.0 or newer, but `--allow-unsigned`, the Community fixes above and Enterprise's MTTR hold on a weak TLS version a later scan did not measure need Community 1.6.0. Plugin counts are unchanged at 27 Community + 29 Enterprise. Every change, and what each does not cover, is in the [CHANGELOG](./CHANGELOG.md).
 
 **Still in force.** Two limits from Enterprise 1.3.0 still hold in the Pro delta (`--since`) and Enterprise MTTR: a scan made before Enterprise 1.3.0
 could not record a plugin left out of it, so in a comparison with one an agent's row that scan lacks is not refused;
@@ -787,7 +787,7 @@ The Result Concluder (plugin 008) merges all plugin outputs into a normalized st
 
 NSAuditor AI supports three AI providers for vulnerability analysis. **All providers work in all tiers** — CE, Pro, and Enterprise. AI is optional; the platform is fully functional without it.
 
-The AI provider's redirects are not followed (since Community 1.4.1): if the provider base URL redirects (for example, an Ollama server that moves `http` to `https`), set it to the final URL (`OLLAMA_BASE_URL` for Ollama); the failure notice says so. The [CHANGELOG](./CHANGELOG.md) 1.4.1 entry says what earlier releases sent to a redirect target.
+The AI provider's redirects are not followed (since Community 1.4.1): if the provider base URL redirects (for example, an Ollama server that moves `http` to `https`), set it to the final URL (`OLLAMA_BASE_URL` for Ollama); the failure notice says so. The [CHANGELOG](./CHANGELOG.md) 1.4.1 entry says what earlier releases sent to a redirect target. If you ran Community 1.4.0 or earlier and its provider address ever redirected to a host you do not control, rotate the provider key and treat the scan data of those runs as disclosed to that host.
 
 **Providers:** OpenAI (default model `gpt-6-luna` from Community 1.0.0; set `OPENAI_MODEL` for another), Anthropic Claude (Sonnet/Opus), Ollama (fully local). Setup, exactly what is sent and what is written: [docs/openai.md](./docs/openai.md).
 

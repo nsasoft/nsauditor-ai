@@ -45,6 +45,9 @@ test('the opening paragraph is two sentences and states Zero Data Exfiltration p
   const para = lines.find((l) => l.startsWith('**NSAuditor AI** '));
   assert.equal(sentences(para).length, 2, para);
   assert.match(para, /no scan data is sent to Nsasoft US LLC/);
+  // Architect C2 (2026-12-13): with a cloud key the AI assessment is written at the provider, so the opening,
+  // read alone, may not say analysis runs on this machine.
+  assert.doesNotMatch(para, /analysis[^.;]*run[s]? on your machine/i);
   assert.doesNotMatch(README, /without ever requiring your data to leave your infrastructure/);
 });
 
@@ -74,6 +77,8 @@ test("What's New is the headline only: three points, the install line, a CHANGEL
   // and the register, verbatim.
   assert.match(wn, /110 Rev 2 requirements/);
   assert.match(wn, /For the 51 it maps/);
+  assert.match(wn, /what still needs a person \(a list it does not present as complete\)/); // architect C3, fold (d)
+  assert.match(wn, /MTTR hold on a weak TLS version a later scan did not measure[^.]*need Community 1\.6\.0/); // architect nit
   assert.match(wn, /other 59/);
   assert.match(wn, /NIST SP 800-171 evidence substrate for CMMC Level 2 preparation/);
   // Points 1 and 2 are Enterprise's: labelled so on a Community README.
@@ -100,4 +105,6 @@ test('limits the old What\'s New runs carried stay in What\'s New or move to the
   const grc = section('## GRC Connectors (Vanta, Drata, Secureframe)');
   assert.match(grc, /Drata ignores the idempotency key/);
   assert.match(README, /set it to the final URL \(`OLLAMA_BASE_URL` for Ollama\)/);
+  // Architect C1: the what-to-do from the 1.4.1 run exists nowhere else (not in the CHANGELOG entry).
+  assert.match(section('## AI Analysis'), /Community 1\.4\.0 or earlier[^.]*rotate the provider key and treat the scan data of those runs as disclosed to that host/);
 });
