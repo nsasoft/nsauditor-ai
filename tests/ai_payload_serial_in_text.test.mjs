@@ -129,6 +129,17 @@ test('(cz) the rule is linear on text a scanned device chooses: a backslash run,
   }
 });
 
+// Security review on 29a2817: escape depth k puts 2^k - 1 backslashes before each quote; the {1,4} bound reached depth 2
+// only, so a key escaped three deep (7 backslashes) was not masked. Depths 1 to 5, built by stringifying again — the
+// expected text is the same construction over the masked object, never typed.
+test('(cz) a serial key escaped 1 to 5 levels deep is masked, a value and a bare number', () => {
+  const deepen = (text, k) => { let t = text; for (let i = 0; i < k; i += 1) t = JSON.stringify(t).slice(1, -1); return t; };
+  for (let k = 1; k <= 5; k += 1) {
+    assert.equal(sentText(deepen(`{"sn":"${V}","x":1}`, k)), deepen('{"sn":"[REDACTED_HIDDEN]","x":1}', k), `depth ${k}, quoted`);
+    assert.equal(sentText(deepen('{"serial": 4471209938, "x": 1}', k)), deepen('{"serial": [REDACTED_HIDDEN], "x": 1}', k), `depth ${k}, bare`);
+  }
+});
+
 test('(cz, fourth quadrant, first) a key that only starts like a serial key is untouched', () => {
   for (const input of [`{"snmp":"${V}"}`, `{"serialPort":"${V}"}`, `{"isn":"${V}"}`, `<snmpCommunity>${V}</snmpCommunity>`,
     `<serialPortName>${V}</serialPortName>`, `<isn>${V}</isn>`, `the sn of ${V}`]) {
