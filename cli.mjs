@@ -136,13 +136,19 @@ export function redactSensitiveForAI(input, targetHost) {
     // (cz), Community 1.6.0 (operator ruling 2026-12-12 "Measure now, fix if claim false"): a serial key INSIDE TEXT —
     // SERIAL_KEY_RE's three names — is masked as the object key is. Measured before: 028's banner is a JSON object kept as
     // a STRING and carries the device description XML, so a UPnP serial reached the payload three times with redaction on.
-    // JSON text: a quoted value up to its closing quote, or to the end of a string cut before it (the evidence banner is
-    // cut at 800 characters), with the quotes escaped once more or not; or a bare value. XML: an element with any namespace
-    // prefix and attributes, up to the next tag or the end of a cut string. A key that only starts like one (snmp,
-    // serialPort) is not matched: the name must end at the quote, the `>` or the attributes.
-    s = s.replace(/(\\*"(?:serial(?:number)?|sn)\\*"\s*:\s*\\*")[^"\\]*/gi, '$1[REDACTED_HIDDEN]');
-    s = s.replace(/(\\*"(?:serial(?:number)?|sn)\\*"\s*:\s*)(?=[-0-9A-Za-z])[^\s,}\]"\\]+/gi, '$1[REDACTED_HIDDEN]');
-    s = s.replace(/(<(?:[A-Za-z_][\w.-]*:)?(?:serial(?:number)?|sn)(?:\s[^>]*)?>)[^<]*/gi, '$1[REDACTED_HIDDEN]');
+    // JSON text: a quoted value read escape-aware up to its closing quote, or to the end of a string cut before it (the
+    // evidence banner is cut at 800 characters); a key whose quotes are escaped once more or deeper (\2, at most four
+    // backslashes) runs to the next quote with that same escape that is not itself escaped, or to the end — a value
+    // ending in a backslash is masked past its end, more and never less; or a bare value. XML: an element with any
+    // namespace prefix and attributes, up to ITS closing tag (a CDATA section or a comment inside is masked with it), or
+    // to the end of a cut string. A key that only starts like one (snmp, serialPort) is not matched: the name must end
+    // at the quote, the `>` or the attributes. LINEAR on text the scanned device chooses (security review on 0a92663,
+    // measured quadratic before: a run of backslashes, many `<sn a` with no `>`): every repeat is bounded or stops at
+    // a character the next match starts after.
+    s = s.replace(/("(?:serial(?:number)?|sn)"\s*:\s*")(?:[^"\\]|\\[\s\S])*/gi, '$1[REDACTED_HIDDEN]');
+    s = s.replace(/((\\{1,4})"(?:serial(?:number)?|sn)\2"\s*:\s*\2")[\s\S]*?(?=(?<!\\)\2"|$)/gi, '$1[REDACTED_HIDDEN]');
+    s = s.replace(/((\\{0,4})"(?:serial(?:number)?|sn)\2"\s*:\s*)(?=[-0-9A-Za-z])[^\s,}\]"\\]+/gi, '$1[REDACTED_HIDDEN]');
+    s = s.replace(/(<((?:[A-Za-z_][\w.-]*:)?(?:serial(?:number)?|sn))(?:\s[^<>]*)?>)[\s\S]*?(?=<\/\2\s*>|$)/gi, '$1[REDACTED_HIDDEN]');
     s = s.replace(/\b(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\b/gi, '[MAC]'); // MAC
     s = s.replace(/\bfe80::[0-9a-f:]+\b/gi, '[FE80::/64]');         // IPv6 link-local
     s = s.replace(/\b(?:[0-9a-f]{1,4}:){2,7}[0-9a-f]{1,4}\b/gi, '[IPv6]');

@@ -107,8 +107,26 @@ test('(cz) a serial key inside text is masked: a JSON object kept as a string, a
     ['an XML element', `<serialNumber>${V}</serialNumber>`, '<serialNumber>[REDACTED_HIDDEN]</serialNumber>'],
     ['an XML element with a namespace prefix and an attribute', `<dev:SerialNumber type="hw">${V}</dev:SerialNumber>`, '<dev:SerialNumber type="hw">[REDACTED_HIDDEN]</dev:SerialNumber>'],
     ['an XML element cut before its closing tag', `<serialNumber>${V.slice(0, 6)}`, '<serialNumber>[REDACTED_HIDDEN]'],
+    // Security review on 0a92663 (measured leaks): the value is read escape-aware, and an element to its closing tag.
+    ['JSON text, an escaped quote inside the value', `{"serialNumber":"AB\\"${V}","x":1}`, '{"serialNumber":"[REDACTED_HIDDEN]","x":1}'],
+    ['JSON text escaped once more, an escaped quote inside the value', `{\\"sn\\":\\"AB\\\\\\"${V}\\",\\"x\\":1}`, '{\\"sn\\":\\"[REDACTED_HIDDEN]\\",\\"x\\":1}'],
+    ['an XML element whose body is a CDATA section', `<serialNumber><![CDATA[${V}]]></serialNumber>`, '<serialNumber>[REDACTED_HIDDEN]</serialNumber>'],
+    ['an XML element whose body starts with a comment', `<serialNumber><!-- hw -->${V}</serialNumber><UDN>u</UDN>`, '<serialNumber>[REDACTED_HIDDEN]</serialNumber><UDN>u</UDN>'],
   ];
   for (const [label, input, want] of masked) assert.equal(sentText(input), want, label);
+});
+
+// Security review on 0a92663 (measured): a run of backslashes, and many `<sn a` openings with no `>`, each cost time
+// QUADRATIC in the text's length (80 000 backslashes: 6 s; 100 000 characters of `<sn a`: 0.76 s). Banner text is the
+// scanned device's to choose. Each of these is linear now: 200 000 characters well under the bound.
+test('(cz) the rule is linear on text a scanned device chooses: a backslash run, unclosed openings, unclosed elements', () => {
+  for (const [label, str] of [['a run of backslashes', `${'\\'.repeat(200000)}"x`], ['many "<sn a" with no ">"', '<sn a'.repeat(40000)],
+    ['many "<sn>" with no closing tag', '<sn>x'.repeat(40000)], ['many "\\\"sn\\\"" with no value end', '\\"sn\\":\\"'.repeat(20000)]]) {
+    const t0 = performance.now();
+    sentText(str);
+    const ms = performance.now() - t0;
+    assert.ok(ms < 1500, `${label}: ${Math.round(ms)} ms for ${str.length} characters`);
+  }
 });
 
 test('(cz, fourth quadrant, first) a key that only starts like a serial key is untouched', () => {
