@@ -170,8 +170,12 @@ test('through the real main() under NSA_ALLOW_ALL_HOSTS: an unresolvable name is
 test('through the real main(): a refused target reaches the rejection handler as exit 2 and one [ERROR] line', async () => {
   const err = await driveScan('127.0.0.1', undefined);
   const lines = []; const exits = [];
-  cli.exitOnMainRejection(err, { error: (x) => lines.push(String(x)), exit: (c) => exits.push(c) });
-  assert.deepEqual({ lines, exits }, { lines: ['[ERROR] Scanning blocked address range is not allowed: 127.0.0.1'], exits: [2] });
+  cli.exitOnMainRejection(err, { error: (x) => lines.push(String(x)), exit: (c) => exits.push(c), argv: ['node', 'cli', 'scan', '--host', '127.0.0.1'], platform: 'darwin' });
+  assert.deepEqual(exits, [2]);
+  assert.equal(lines[0], '[ERROR] Scanning blocked address range is not allowed: 127.0.0.1');
+  // (cx), Community 1.6.0: the [ERROR] line is followed by the hint (tests/cli_blocked_target_hint.test.mjs) — no second [ERROR].
+  assert.equal(lines.filter((l) => l.startsWith('[ERROR]')).length, 1);
+  assert.match(lines[1], /^127\.0\.0\.1 is a loopback address \(this machine\)\./);
 });
 
 test('C: "0", "false", "no" and "off" do NOT lift the CLI guard — loopback is refused', async () => {

@@ -143,6 +143,39 @@ export function classifyAddress(ip) {
  * @param {string} ip
  * @returns {boolean}
  */
+// (cx), Community 1.6.0: what a blocked address IS, so a refusal can say it — the guard's own two lists split by kind. The
+// first kind that holds wins, so a metadata endpoint inside link-local or CGNAT space is named as the endpoint. `fix` says
+// whether the refusal may print the command that admits it: yes for an address the operator scans on their own network
+// (private, shared, unique local, loopback); no for link-local, a metadata endpoint or an unspecified address — the CLI's
+// NSA_ALLOW_ALL_HOSTS admits those too, and an AI caller that reads the hint could set it (hazard (a)).
+const KIND_LISTS = [
+  ['metadata', 'a cloud metadata endpoint', false, [['169.254.169.254', 32, 'ipv4'], ['100.100.100.200', 32, 'ipv4'], ['fd00:ec2::254', 128, 'ipv6']]],
+  ['loopback', 'a loopback address (this machine)', true, [['127.0.0.0', 8, 'ipv4'], ['::1', 128, 'ipv6']]],
+  ['unspecified', 'an unspecified address', false, [['0.0.0.0', 8, 'ipv4'], ['::', 128, 'ipv6']]],
+  ['link-local', 'a link-local address', false, [['169.254.0.0', 16, 'ipv4'], ['fe80::', 10, 'ipv6']]],
+  ['private', 'a private address (RFC 1918)', true, [['10.0.0.0', 8, 'ipv4'], ['172.16.0.0', 12, 'ipv4'], ['192.168.0.0', 16, 'ipv4']]],
+  ['shared', 'a shared address (RFC 6598, carrier-grade NAT)', true, [['100.64.0.0', 10, 'ipv4']]],
+  ['unique-local', 'a unique local IPv6 address (RFC 4193)', true, [['fc00::', 7, 'ipv6']]],
+].map(([kind, phrase, fix, nets]) => {
+  const list = new net.BlockList();
+  for (const [a, bits, type] of nets) list.addSubnet(a, bits, type);
+  return { kind, phrase, fix, list };
+});
+
+/**
+ * What kind of blocked address `ip` is — null when the guard does not block it (classifyAddress is the authority: a kind
+ * is looked up only for an address it blocks, and one it blocks that no kind names is 'blocked', with no fix).
+ * @param {string} ip
+ * @returns {{ kind: string, phrase: string, fix: boolean } | null}
+ */
+export function describeBlockedAddress(ip) {
+  if (classifyAddress(ip) === null) return null;
+  const addr = literalOf(ip, true);
+  const type = net.isIP(addr) === 6 ? 'ipv6' : 'ipv4';
+  const hit = KIND_LISTS.find((k) => k.list.check(addr, type));
+  return hit ? { kind: hit.kind, phrase: hit.phrase, fix: hit.fix } : { kind: 'blocked', phrase: 'in a blocked address range', fix: false };
+}
+
 export function isBlockedIp(ip) {
   return classifyAddress(ip) !== null;
 }
@@ -250,7 +283,8 @@ export async function resolveAndValidateAll(hostname, { allowPrivate = false, ch
     for (const { address } of list) {
       const cls = classifyAddress(address);
       if (cls === 'always' || (cls === 'private' && !allowPrivate)) {
-        throw new Error(`Host resolves to blocked IP range`);
+        // (cx): the answer rides on the error (the message is unchanged — callers compare it), so a refusal can name it.
+        throw Object.assign(new Error(`Host resolves to blocked IP range`), { address });
       }
     }
   }

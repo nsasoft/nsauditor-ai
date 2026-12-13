@@ -26,7 +26,7 @@ import { watchCycle } from './utils/watch_cycle.mjs';
 import { redactSetCookieLines } from './utils/cookie_redaction.mjs';
 import { sendWebhook, buildAlertPayload, isSafeWebhookUrl, ALERT_PAYLOADS, NOTIFY_FORMATS, NOTIFY_PAYLOADS, NOTIFY_SEVERITIES } from './utils/webhook.mjs';
 import { scrubByKey } from './utils/redact.mjs';
-import { isBlockedIp, resolveAndValidateAll, allowAllHosts, canonicalIp } from './utils/net_validation.mjs';
+import { isBlockedIp, resolveAndValidateAll, allowAllHosts, canonicalIp, describeBlockedAddress } from './utils/net_validation.mjs';
 import { runPinned } from './utils/scan_pin.mjs';
 import { getAllTechniques } from './utils/attack_map.mjs';
 import { TOOL_VERSION } from './utils/tool_version.mjs';
@@ -805,6 +805,23 @@ export async function parseArgs(argv) {
       throw err;
     }
   }
+  // (cx), Community 1.6.0 (the operator's first run): `nsauditor-ai --host 192.168.1.1 … NSA_ALLOW_ALL_HOSTS=1` read the
+  // setting as an ARGUMENT and ignored it without a word (and `--watch NAME=value` takes it as the flag's value). A token
+  // shaped like an environment assignment — an upper-case name, `=` — is refused, as `--flag=value` is: the scan that
+  // would run is not the one asked for. The entry point prints the command with the setting moved before it
+  // (refusalHint). A lower-case `name=value` and a `./NAME=value` path are not this shape.
+  {
+    const stray = a.filter((t) => typeof t === 'string' && /^[A-Z_][A-Z0-9_]*=/.test(t));
+    if (stray.length) {
+      const one = stray.length === 1;
+      const names = one ? stray[0] : `${stray.slice(0, -1).join(', ')} and ${stray[stray.length - 1]}`;
+      const afterEnv = stray.some((s) => a[a.indexOf(s) - 1] === '--env');
+      const err = new Error(`${names} ${one ? 'was read as an argument, not as a setting' : 'were read as arguments, not as settings'}`
+        + ': an environment variable goes before the command'
+        + (afterEnv ? '; after --env it names a file to read, not a setting' : ''));
+      throw Object.assign(err, { code: 'EFLAGSHAPE', strayAssignments: stray });
+    }
+  }
 
   const get = (name) => {
     const i = a.indexOf(`--${name}`);
@@ -1167,14 +1184,18 @@ export async function assertScanTargetAllowed(host, env = process.env) {
     if (canonicalIp(host)) return null;
     try { return await resolveAndValidateAll(host, { checkAnswers: false }); } catch (err) { throw notAName(err) || unresolved(err); }
   }
+  // (cx): the refused address rides on the error, so the entry point can say what it is and how to admit it
+  // (refusalHint). The MESSAGE is unchanged: the run record's abortReason and the [ERROR] line quote it.
   if (isBlockedIp(host)) {
-    throw refuse(`Scanning blocked address range is not allowed: ${host}`);
+    throw Object.assign(refuse(`Scanning blocked address range is not allowed: ${host}`), { refusedAddress: host });
   }
   if (!canonicalIp(host)) {
     try {
       return await resolveAndValidateAll(host);
     } catch (err) {
-      if (err?.message === BLOCKED_ANSWER) throw refuse(`Host rejected by SSRF guard: ${err.message}`);
+      if (err?.message === BLOCKED_ANSWER) {
+        throw Object.assign(refuse(`Host rejected by SSRF guard: ${err.message}`), { refusedAddress: err.address, refusedName: host });
+      }
       throw notAName(err) || unresolved(err);
     }
   }
@@ -3787,6 +3808,7 @@ Docs: https://www.nsauditor.com/ai/   |   Pricing: https://www.nsauditor.com/ai/
   } else {
     // Multi-host with concurrency semaphore
     const concurrency = parallel;
+    let refusalHintShown = false;
     const allResults = [];
     let running = 0;
     let idx = 0;
@@ -3805,6 +3827,11 @@ Docs: https://www.nsauditor.com/ai/   |   Pricing: https://www.nsauditor.com/ai/
             })
             .catch((err) => {
               allResults.push({ host: h, error: err?.message || String(err) });
+              // (cx): a refused host stays an entry; the hint (what, why, the command that works) is printed once.
+              if (!refusalHintShown) {
+                const hint = refusalHint(err);
+                if (hint.length) { refusalHintShown = true; console.error(`[scan] ${h}: ${err.message}`); for (const l of hint) console.error(l); }
+              }
               running--;
               if (allResults.length === hosts.length) return resolve();
               tryNext();
@@ -3982,6 +4009,58 @@ export function pluginSelectionRefusal(plugins, pm) {
   return null;
 }
 
+// (cx), Community 1.6.0 (the operator's request: "just be some intuitive and tell what is wrong"). The lines the entry
+// point prints AFTER a refusal's [ERROR] line: what the refused address is, why it is refused, and the command that works
+// — the user's own arguments, `nsauditor-ai` for the command, the setting first. A webhook URL is not echoed (it can carry
+// a secret). The POSIX prefix form is printed off Windows only; the `--env` file route (driven: the line in the file lifts
+// the guard) everywhere. A link-local address, a cloud metadata endpoint or an unspecified address is NAMED and given no
+// fix (hazard (a): an AI caller that reads the hint could set the variable itself). An error with no address: no lines.
+const HINT_HIDDEN_VALUE_FLAGS = new Set(['--webhook-url', '--webhook_url', '--notify-webhook']);
+const SQ = "'";   // POSIX single-quoting: ' becomes '\'' (split/join, so no quote sits inside a regex literal)
+const shellWord = (s) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : SQ + String(s).split(SQ).join(SQ + '\\' + SQ + SQ) + SQ);
+function hintCommand(argv, drop = []) {
+  const a = argv.slice(2);
+  const out = [];
+  for (let i = 0; i < a.length; i += 1) {
+    if (drop.includes(a[i])) { if (out[out.length - 1] === '--env') out.pop(); continue; }
+    out.push(a[i]);
+    if (HINT_HIDDEN_VALUE_FLAGS.has(a[i]) && i + 1 < a.length) { out.push('<webhook URL>'); i += 1; }
+  }
+  return ['nsauditor-ai', ...out].map(shellWord).join(' ');
+}
+function hintEnvFile(argv, drop = []) {
+  const a = argv.slice(2);
+  const i = a.indexOf('--env');
+  const f = i >= 0 ? a[i + 1] : undefined;
+  return f && !f.startsWith('--') && !drop.includes(f) ? f : null;
+}
+export function refusalHint(err, { argv = process.argv, platform = process.platform } = {}) {
+  const posix = platform !== 'win32';
+  if (err?.code === 'EFLAGSHAPE' && Array.isArray(err.strayAssignments) && err.strayAssignments.length) {
+    const stray = err.strayAssignments;
+    const file = hintEnvFile(argv, stray);
+    const lines = posix
+      ? ['Run it with the setting before the command:', `  ${stray.join(' ')} ${hintCommand(argv, stray)}`]
+      : [file ? `Add the line${stray.length > 1 ? 's' : ''} ${stray.join(', ')} to the file you pass with --env (${file}).`
+        : `Put the line${stray.length > 1 ? 's' : ''} ${stray.join(', ')} in a file and add --env <file> to the command.`];
+    lines.push(`If you meant a file or folder name of that shape: write it as ./${stray[0]}.`);
+    return lines;
+  }
+  if (err?.code !== 'ETARGETREFUSED' || !err.refusedAddress) return [];
+  const d = describeBlockedAddress(err.refusedAddress);
+  if (!d) return [];
+  const what = err.refusedName ? `${err.refusedName} resolves to ${err.refusedAddress}, ${d.phrase}.` : `${err.refusedAddress} is ${d.phrase}.`;
+  if (!d.fix) return [what];
+  const file = hintEnvFile(argv);
+  const fileRoute = file ? `add the line NSA_ALLOW_ALL_HOSTS=1 to the file you pass with --env (${file}).`
+    : 'put the line NSA_ALLOW_ALL_HOSTS=1 in a file and add --env <file> to the command.';
+  const why = `${what} A scan of an address on a private network or of this machine is refused unless NSA_ALLOW_ALL_HOSTS=1 is set,`
+    + ' so that no scan reaches an internal network by accident.';
+  return posix
+    ? [why, 'To scan a host on your own network, set it before the command:', `  NSA_ALLOW_ALL_HOSTS=1 ${hintCommand(argv)}`, `or ${fileRoute}`]
+    : [why, `To scan a host on your own network, ${fileRoute}`];
+}
+
 /**
  * What a rejected main() exits with — the ONE copy of this mapping. Both entry points call it: the block below when
  * cli.mjs is run directly, and bin/nsauditor-ai.mjs, the command npm installs (which imports main(), so cli.mjs is never
@@ -3989,11 +4068,12 @@ export function pluginSelectionRefusal(plugins, pm) {
  * CLI's "could not do what you asked" code. Everything else keeps the stack and exit 1. `error` and `exit` are seams for
  * the suite (tests/cli_bin_entrypoint.test.mjs).
  */
-export function exitOnMainRejection(err, { error = console.error, exit = process.exit } = {}) {
+export function exitOnMainRejection(err, { error = console.error, exit = process.exit, argv = process.argv, platform = process.platform } = {}) {
   // A refused scan target (ETARGETREFUSED) is the same class: the operator asked for something the guard does not allow —
   // and so is one that does not resolve (ETARGETUNRESOLVED): nothing can be scanned at a name with no address.
   if (err?.code === 'EFLAGSHAPE' || err?.code === 'EFLAGVALUE' || err?.code === 'ETARGETREFUSED' || err?.code === 'ETARGETUNRESOLVED') {
     error(`[ERROR] ${err.message}`);
+    for (const line of refusalHint(err, { argv, platform })) error(line);   // (cx): what, why, and the command that works
     return exit(2);
   }
   error(err?.stack || err);

@@ -229,10 +229,12 @@ OPENAI_REDACT=true
 EOF
 
 # Scan a host with all plugins (add --env ~/envs/nsauditor.env to use the AI settings above)
-nsauditor-ai scan --host 192.168.1.1 --plugins all
+# A private, shared or loopback address is refused unless NSA_ALLOW_ALL_HOSTS=1 is set before the command
+# (or as a line in the --env file); a public address needs no setting.
+NSA_ALLOW_ALL_HOSTS=1 nsauditor-ai scan --host 192.168.1.1 --plugins all
 
 # Scan a subnet in parallel
-nsauditor-ai scan --host 192.168.1.0/24 --plugins all --parallel 10
+NSA_ALLOW_ALL_HOSTS=1 nsauditor-ai scan --host 192.168.1.0/24 --plugins all --parallel 10
 
 # Start the MCP server for AI assistants
 nsauditor-ai-mcp
@@ -241,7 +243,7 @@ nsauditor-ai-mcp
 Or run without installing:
 
 ```bash
-npx nsauditor-ai scan --host 192.168.1.1 --plugins all
+NSA_ALLOW_ALL_HOSTS=1 npx nsauditor-ai scan --host 192.168.1.1 --plugins all
 ```
 
 Or clone and run from source:
@@ -250,7 +252,7 @@ Or clone and run from source:
 git clone https://github.com/nsasoft/nsauditor-ai.git
 cd nsauditor-ai
 npm install
-node --env-file=.env cli.mjs scan --host 192.168.1.1 --plugins all
+NSA_ALLOW_ALL_HOSTS=1 node --env-file=.env cli.mjs scan --host 192.168.1.1 --plugins all
 ```
 
 Results land in `./out/<host>_<timestamp>/` (two scans of one host whose plugin runs finished in the same second get distinct directories):
@@ -605,27 +607,27 @@ nsauditor-ai --version     (or -v, or `version`)
 
 ```bash
 # Full scan with self-signed cert tolerance
-nsauditor-ai scan --host 192.168.1.1 --plugins all --insecure-https
+NSA_ALLOW_ALL_HOSTS=1 nsauditor-ai scan --host 192.168.1.1 --plugins all --insecure-https
 
 # Parallel subnet scan
-nsauditor-ai scan --host 192.168.1.0/24 --plugins all --parallel 10
+NSA_ALLOW_ALL_HOSTS=1 nsauditor-ai scan --host 192.168.1.0/24 --plugins all --parallel 10
 
 # Targeted scan: TLS + HTTP + DNS + OS detection
-nsauditor-ai scan --host 192.168.1.8 --plugins 011,006,009,013,008
+NSA_ALLOW_ALL_HOSTS=1 nsauditor-ai scan --host 192.168.1.8 --plugins 011,006,009,013,008
 
 # SARIF output for CI/CD. --fail-on high exits 1 on any finding graded high or critical — an SNMP default community,
 # an expired certificate, MCP exposure, a 040 / 050 / 060 audit finding … — see the --fail-on row; exit 0 is not a clean host
-nsauditor-ai scan --host 10.0.0.5 --plugins all --output-format sarif --fail-on high
+NSA_ALLOW_ALL_HOSTS=1 nsauditor-ai scan --host 10.0.0.5 --plugins all --output-format sarif --fail-on high
 
 # Markdown report — paste straight into a GitHub issue, Slack thread, or chat
-nsauditor-ai scan --host 10.0.0.5 --plugins all --output-format md
+NSA_ALLOW_ALL_HOSTS=1 nsauditor-ai scan --host 10.0.0.5 --plugins all --output-format md
 
 # Scan custom non-standard ports (e.g. an MCP server on 8090, dev service on 5000)
 # Uses --ports to add to the default scan list — additive, not replacing
-nsauditor-ai scan --host 192.168.1.28 --plugins all --ports 8090,5000/tcp
+NSA_ALLOW_ALL_HOSTS=1 nsauditor-ai scan --host 192.168.1.28 --plugins all --ports 8090,5000/tcp
 
 # Continuous monitoring with webhook alerts
-nsauditor-ai scan --host 192.168.1.0/24 --plugins all \
+NSA_ALLOW_ALL_HOSTS=1 nsauditor-ai scan --host 192.168.1.0/24 --plugins all \
   --watch --interval 30 \
   --webhook-url https://hooks.example.com/alerts \
   --alert-severity high
@@ -901,7 +903,7 @@ OLLAMA_MODEL=llama3
 Watch mode enables periodic rescanning with delta detection and webhook alerts:
 
 ```bash
-nsauditor-ai scan --host 192.168.1.0/24 --plugins all \
+NSA_ALLOW_ALL_HOSTS=1 nsauditor-ai scan --host 192.168.1.0/24 --plugins all \
   --watch --interval 15 \
   --webhook-url https://hooks.example.com/security \
   --alert-severity high
