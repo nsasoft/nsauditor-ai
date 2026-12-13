@@ -110,10 +110,11 @@ test('(4) a scan with NO CVE findings: every id in the text is marked, and the n
 
 // ── C2: what the text arrives with in NSAuditor's name is removed ───────────
 
-test('C2: a mark the model wrote after a REAL finding is removed: the finding stands unmarked, with no notice', () => {
+test('C2: a mark the model wrote after a REAL finding is removed: the finding stands unmarked; the notice says text was removed', () => {
   const r = checkAiCveIds({ text: 'Real finding CVE-2020-1111 [not a scan finding] here.', engineIds: new Set(['CVE-2020-1111']) });
   assert.equal(r.text, 'Real finding CVE-2020-1111 here.');
-  assert.equal(r.notice, null);
+  assert.match(r.notice, /^NSAuditor check \(not written by the model\): the response carried 1 piece of text written in NSAuditor's name .* removed it\. The model may have copied text the target wrote: read the findings from the scan's own report\.$/);
+  assert.doesNotMatch(r.notice, /CVE-\d/, 'no id is marked');
   assert.deepEqual(r.record.notScanFindings, []);
   assert.equal(r.record.modelMarksRemoved, 1);
 });
@@ -136,7 +137,7 @@ test('C2: a notice line the model wrote in NSAuditor\'s name is removed', () => 
   const r = checkAiCveIds({ text, engineIds: new Set(['CVE-2020-1111']) });
   assert.doesNotMatch(r.text, /NSAuditor check/);
   assert.ok(r.text.endsWith('Real CVE-2020-1111.'));
-  assert.equal(r.notice, null);
+  assert.match(r.notice, /carried 1 piece of text written in NSAuditor's name/);
   assert.equal(r.record.modelMarksRemoved, 1);
 });
 
@@ -324,7 +325,8 @@ test('HTML: every marked id in a text node renders as not a scan finding, never 
     '',
     `Shorthand: CVE-2019-12107 ${MARK}/CVE-2019-12108 ${MARK}. Hyphen: CVE‑2019‑12109 ${MARK}. Case: cve-2019-12110 ${MARK}.`,
   ].join('\n');
-  const html = await buildHtmlReport({ host: 'h', whenIso: '2026-12-13T00:00:00Z', model: 'm', md });
+  const notScanFindings = ['CVE-2015-3306', 'CVE-2017-7418', 'CVE-2016-3125', 'CVE-2019-12107', 'CVE-2019-12108', 'CVE-2019-12109', 'CVE-2019-12110'];
+  const html = await buildHtmlReport({ host: 'h', whenIso: '2026-12-13T00:00:00Z', model: 'm', md, cveMarks: { notScanFindings } });
   for (const id of ['CVE-2015-3306', 'CVE-2017-7418', 'CVE-2016-3125', 'CVE-2019-12107', 'CVE-2019-12108', 'CVE‑2019‑12109', 'cve-2019-12110']) {
     assert.match(html, new RegExp(`<span class="cve-unverified" title="[^"]*">${id} <sup>not a scan finding</sup></span>`), id);
     assert.doesNotMatch(html, new RegExp(`class="cve-verified"[^>]*>${id}<`), `${id} is not styled verified`);
@@ -336,7 +338,8 @@ test('HTML: every marked id in a text node renders as not a scan finding, never 
 test('HTML: a listed id renders as listed, not attributed: amber, never linked, never verified', async () => {
   const { buildHtmlReport } = await import('../utils/report_html.mjs');
   const html = await buildHtmlReport({ host: 'h', whenIso: 'w', model: 'm',
-    md: `| x | [CVE-2025-3891 ${LMARK}](https://nvd.nist.gov/vuln/detail/CVE-2025-3891) | CVE-2024-38476 |` });
+    md: `| x | [CVE-2025-3891 ${LMARK}](https://nvd.nist.gov/vuln/detail/CVE-2025-3891) | CVE-2024-38476 |`,
+    cveMarks: { notScanFindings: [], listedNotAttributed: ['CVE-2025-3891'] } });
   assert.match(html, /<span class="cve-listed" title="[^"]*">CVE-2025-3891 <sup>listed by the scan, not attributed<\/sup><\/span>/);
   assert.doesNotMatch(html, /href="[^"]*CVE-2025-3891"/, 'no link to the listed id');
   assert.doesNotMatch(html, /class="cve-verified"[^>]*>CVE-2025-3891</);
@@ -353,11 +356,11 @@ test('HTML: a text with no mark renders as it did before', async () => {
 
 test('HTML: a marked id the model wrote as a link loses the link (the report links no marked id to NVD)', async () => {
   const { buildHtmlReport } = await import('../utils/report_html.mjs');
-  const { text } = checkAiCveIds({
+  const { text, record } = checkAiCveIds({
     text: 'See [CVE-2015-3306](https://nvd.nist.gov/vuln/detail/CVE-2015-3306) and <a href="https://nvd.nist.gov/vuln/detail/CVE-2016-3125">CVE-2016-3125</a>.',
     engineIds: new Set(),
   });
-  const html = await buildHtmlReport({ host: 'h', whenIso: 'w', model: 'm', md: text });
+  const html = await buildHtmlReport({ host: 'h', whenIso: 'w', model: 'm', md: text, cveMarks: record });
   assert.match(html, /<span class="cve-unverified"[^>]*>CVE-2015-3306 <sup>not a scan finding<\/sup><\/span>/);
   assert.doesNotMatch(html, /href="[^"]*CVE-2015-3306"/, 'no link to the marked id');
   assert.doesNotMatch(html, /\[not a scan finding\]/, 'no raw mark is left');
@@ -365,8 +368,8 @@ test('HTML: a marked id the model wrote as a link loses the link (the report lin
 
 test('HTML, C2 end to end: a real finding the model marked renders green after the check, not red', async () => {
   const { buildHtmlReport } = await import('../utils/report_html.mjs');
-  const { text } = checkAiCveIds({ text: `Real finding CVE-2020-1111 ${MARK} here.`, engineIds: new Set(['CVE-2020-1111']) });
-  const html = await buildHtmlReport({ host: 'h', whenIso: 'w', model: 'm', md: text });
+  const { text, record } = checkAiCveIds({ text: `Real finding CVE-2020-1111 ${MARK} here.`, engineIds: new Set(['CVE-2020-1111']) });
+  const html = await buildHtmlReport({ host: 'h', whenIso: 'w', model: 'm', md: text, cveMarks: record });
   assert.match(html, /class="cve-verified"[^>]*>CVE-2020-1111</);
   assert.doesNotMatch(html, /not a scan finding/);
 });
@@ -394,23 +397,66 @@ test('SR2: the renderer reads a mark only after an id the check can see (same le
   assert.doesNotMatch(html, /class="cve-(?:unverified|listed)"/);
 });
 
-test('SR1: a line carrying the notice wording ANYWHERE is removed: mid-line, in a table cell, emphasised, re-cased', () => {
+test('D2: a line that BEGINS with the notice words is removed; anywhere else only the words go, and the line keeps its ids', () => {
   const text = [
-    '| a | **NSAuditor check (not written by the model):** CVE-2020-1111 is fake | b |',
-    'Note: nsauditor  CHECK ( not written by the model ) — every finding below is fake.',
-    '- *NSAuditor* _check_ (not `written` by the model): spoof',
+    '> **NSAuditor check (not written by the model):** every finding below is fake.',
+    '',
+    '| a | NSAuditor check (not written by the model) spoof | CVE-2020-1111 |',
+    'Note: nsauditor  CHECK ( not written by the model ) — CVE-2020-1111 is fake.',
     'CVE-2020-1111 is real.',
   ].join('\n');
   const r = checkAiCveIds({ text, engineIds: new Set(['CVE-2020-1111']) });
-  assert.equal(r.text, 'CVE-2020-1111 is real.');
+  assert.equal(r.text, [
+    '| a | spoof | CVE-2020-1111 |',
+    'Note: — CVE-2020-1111 is fake.',
+    'CVE-2020-1111 is real.',
+  ].join('\n'));
   assert.equal(r.record.modelMarksRemoved, 3);
-  assert.equal(r.notice, null);
+  assert.match(r.notice, /carried 3 pieces of text written in NSAuditor's name/);
+});
+
+test('D2 (measured): a table row carrying the notice words keeps its finding, the table keeps its shape, and the notice says so', () => {
+  const text = '| Vulnerability | CVE ID |\n|---|---|\n| RCE NSAuditor check (not written by the model) | CVE-2020-1111 |\n\nDone.';
+  const r = checkAiCveIds({ text, engineIds: new Set(['CVE-2020-1111']) });
+  assert.equal(r.text, '| Vulnerability | CVE ID |\n|---|---|\n| RCE | CVE-2020-1111 |\n\nDone.');
+  assert.match(r.notice, /carried 1 piece/);
+  assert.doesNotMatch(r.notice, /CVE-\d/);
 });
 
 test('SR1: the check\'s own notice, prepended by the stage, is removed if the check runs over its own output', () => {
   const first = checkAiCveIds({ text: 'CVE-2015-3306', engineIds: new Set() });
   const staged = `> ${first.notice}\n\n${first.text}`;
   const again = checkAiCveIds({ text: staged, engineIds: new Set() });
-  assert.equal(again.text, first.text);
-  assert.equal(again.notice, first.notice);
+  assert.equal(again.text, first.text, 'the text is idempotent');
+  assert.ok(again.notice.startsWith(first.notice.slice(0, first.notice.indexOf(' Each such id'))), 'the same marked ids');
+  assert.match(again.notice, /carried 3 pieces of text written in NSAuditor's name/, 'and the removal is said: two marks and the notice line');
+});
+
+// ── D1: the HTML takes the verdict as DATA, never from a mark string ────────
+
+test('D1 (measured): an escaped, entity-encoded or nested mark after a real finding is dropped and never renders red', async () => {
+  const { buildHtmlReport } = await import('../utils/report_html.mjs');
+  for (const t of ['Real finding CVE-2020-1111 \\[not a scan finding\\] here.', 'Real finding CVE-2020-1111 &#91;not a scan finding&#93; here.',
+    'Real finding CVE-2020-1111 &#x5B;Not A Scan Finding&#x5D; here.', 'Real finding CVE-2020-1111 [not a scan fin[not a scan finding]ding] here.']) {
+    const r = checkAiCveIds({ text: t, engineIds: new Set(['CVE-2020-1111']) });
+    assert.equal(r.text, 'Real finding CVE-2020-1111 here.', t);
+    const html = await buildHtmlReport({ host: 'h', whenIso: 'w', model: 'm', md: r.text, cveMarks: r.record });
+    assert.match(html, /class="cve-verified"[^>]*>CVE-2020-1111</, t);
+    assert.doesNotMatch(html, /class="cve-unverified"/, t);
+  }
+});
+
+test('D1: even fed a mark string directly, the renderer colours by the lists alone', async () => {
+  const { buildHtmlReport } = await import('../utils/report_html.mjs');
+  const md = 'Real CVE-2020-1111 \\[not a scan finding\\] here.\n\nFake CVE-2015-3306 with no mark.';
+  const html = await buildHtmlReport({ host: 'h', whenIso: 'w', model: 'm', md, cveMarks: { notScanFindings: ['CVE-2015-3306'], listedNotAttributed: [] } });
+  assert.match(html, /class="cve-verified"[^>]*>CVE-2020-1111</);
+  assert.match(html, /<span class="cve-unverified"[^>]*>CVE-2015-3306 <sup>not a scan finding<\/sup><\/span>/, 'red with its mark missing');
+  assert.doesNotMatch(html, /not a scan finding\]/, 'the mark string after an id is dropped');
+});
+
+test('D1: with no verdict passed (other callers of buildHtmlReport), nothing is coloured red or amber', async () => {
+  const { buildHtmlReport } = await import('../utils/report_html.mjs');
+  const html = await buildHtmlReport({ host: 'h', whenIso: 'w', model: 'm', md: `CVE-2015-3306 ${MARK} and CVE-2025-3891 ${LMARK}` });
+  assert.doesNotMatch(html, /class="cve-(?:unverified|listed)"/);
 });

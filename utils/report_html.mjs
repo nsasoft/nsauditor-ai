@@ -2,7 +2,7 @@
 // HTML report builder for AI conclusion text (markdown -> styled HTML with badges & safe CVE/URL links)
 
 import { attackUrl } from './attack_map.mjs';
-import { NOT_IN_SCAN_MARK, LISTED_MARK } from './ai_cve_check.mjs';
+import { NOT_IN_SCAN_MARK, LISTED_MARK, ID_BOUNDED_SRC, markPatternSource } from './ai_cve_check.mjs';
 
 /** Escape characters that can break HTML attribute values. */
 function escAttr(s) {
@@ -14,7 +14,7 @@ function escAttr(s) {
     .replace(/>/g, '&gt;');
 }
 
-export async function buildHtmlReport({ host, whenIso, model, md }) {
+export async function buildHtmlReport({ host, whenIso, model, md, cveMarks = null }) {
   // --- 0) Pre-sanitize: remove any literal or *escaped* anchors from the model's markdown ----
   // We keep only the visible text (URL/CVE token), then we'll linkify cleanly later.
 
@@ -91,24 +91,28 @@ export async function buildHtmlReport({ host, whenIso, model, md }) {
       (_m, id) => `<a href="https://nvd.nist.gov/vuln/detail/${id}" target="_blank" rel="noopener noreferrer">${id}</a>`
     );
 
-  // B0) (eo) An id the AI stage marked (utils/ai_cve_check.mjs): not one of the scan's CVE findings (red), or listed by
-  // the scan without attribution (amber). Neither is linked. Every text node is rewritten whole, so a node holding several
-  // marked ids marks them all; must run BEFORE bare CVE linkification, which skips an id already inside these spans.
-  // The same left boundary as utils/ai_cve_check.mjs: a mark after an id the check could not see is not rendered.
-  const idSrc = '(?<![A-Za-z0-9])CVE[-\\u2010-\\u2014]\\d{4}[-\\u2010-\\u2014]\\d{4,}';
-  const escRe = (t) => t.replace(/[[\]]/g, '\\$&');
-  const MARKED = [
-    { re: new RegExp(`(${idSrc}) ${escRe(NOT_IN_SCAN_MARK)}`, 'gi'), cls: 'cve-unverified',
+  // B0) (eo) The AI stage's verdict on each CVE id arrives as DATA (`cveMarks`: the check's record), never as text: an id
+  // in `notScanFindings` renders red, an id in `listedNotAttributed` amber, neither linked; every other id stays bare
+  // and is linked green below. A mark string the renderer meets after an id, in any spelling, is dropped (the colour
+  // already says it); a mark string elsewhere is the model's text. Every text node is rewritten whole.
+  const normId = (raw) => raw.replace(/[\u2010-\u2014]/g, '-').toUpperCase();
+  const setOf = (ids) => new Set((Array.isArray(ids) ? ids : []).map((id) => normId(String(id))));
+  const KINDS = [
+    { ids: setOf(cveMarks?.notScanFindings), cls: 'cve-unverified',
       title: "The AI named this CVE id; it is not among this scan's CVE findings", sup: 'not a scan finding' },
-    { re: new RegExp(`(${idSrc}) ${escRe(LISTED_MARK)}`, 'gi'), cls: 'cve-listed',
+    { ids: setOf(cveMarks?.listedNotAttributed), cls: 'cve-listed',
       title: 'The scan listed this CVE id for the product without a version; it is not attributed to this service',
       sup: 'listed by the scan, not attributed' },
   ];
+  const escRe = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const idThenMark = new RegExp(`(${ID_BOUNDED_SRC})(?:[ \\t]*(?:${markPatternSource(NOT_IN_SCAN_MARK)}|${markPatternSource(LISTED_MARK)}))?`, 'gi');
   const renderMarkedCves = (html) => {
-    let out = html.replace(/>([^<]+)/g, (_m, txt) => '>' + MARKED.reduce((t, k) =>
-      t.replace(k.re, (_x, id) => `<span class="${k.cls}" title="${k.title}">${id} <sup>${k.sup}</sup></span>`), txt));
+    let out = html.replace(/>([^<]+)/g, (_m, txt) => '>' + txt.replace(idThenMark, (_x, id) => {
+      const k = KINDS.find((kind) => kind.ids.has(normId(id)));
+      return k ? `<span class="${k.cls}" title="${k.title}">${id} <sup>${k.sup}</sup></span>` : id;
+    }));
     // A link the model wrote around a marked id is removed: the report links no marked id to NVD.
-    for (const k of MARKED) {
+    for (const k of KINDS) {
       out = out.replace(new RegExp(`<a\\b[^>]*>(<span class="${k.cls}" title="${escRe(k.title)}">[^<]*<sup>${k.sup}</sup></span>)</a>`, 'g'), '$1');
     }
     return out;

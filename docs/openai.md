@@ -94,13 +94,17 @@ names the id but attributes it to nothing; such an id is its own class, "listed 
   to put a coverage-gap note's id in the Leads table. It also tells the model to recommend updating firmware or
   software only where the payload shows the installed version, and otherwise to recommend checking whether an update
   exists. These are instructions to the model, not a guarantee.
-- **The check.** After the response arrives and before any file is written, the check first removes every
-  `[not a scan finding]` and `[listed by the scan, not attributed]` mark the text arrived with, wherever it stands, and
-  every line that carries NSAuditor's notice wording, in any case or emphasis: only the check writes them. It then marks every CVE id in the text that is not
-  one of the scan's CVE findings where it stands: `[listed by the scan, not attributed]` for a listed id,
+- **The check.** After the response arrives and before any file is written, the check first removes, until nothing
+  changes, every `[not a scan finding]` and `[listed by the scan, not attributed]` mark the text arrived with: plain,
+  markdown-escaped or with its brackets written as HTML character references, wherever it stands. It also removes
+  NSAuditor's notice wording. A line that begins with that wording is removed; anywhere else only the words are
+  removed, so the line keeps its CVE ids. Only the check writes these. When it removed anything, its notice says so
+  and says to read the findings from the scan's own report. It then marks every CVE id in the text that is not one of
+  the scan's CVE findings where it stands: `[listed by the scan, not attributed]` for a listed id,
   `[not a scan finding]` for any other. An id inside a link target is left as written, so that the link still works,
   and is still counted. A notice above the text names each marked id and says when the scan had no CVE findings at
-  all. The HTML report shows a `[not a scan finding]` id in red and a listed id in amber, and links neither to NVD.
+  all. The HTML report takes the verdict from the check as data, never from text. An id the check marked is shown in
+  red (not a scan finding) or amber (listed by the scan) and is not linked; every other id links to NVD.
   `scan_response_ai.json` keeps the provider's response unchanged, as the record of what the model said. It adds
   `nsauditorMeta.cveCheck`, which holds `engineCveIds` (how many CVE findings the scan had), `responseCveIds`,
   `notScanFindings`, `listedNotAttributed` and `modelMarksRemoved`. The value printed as `ai_conclusion` is the checked
@@ -112,7 +116,8 @@ The check reads an id written in the standard form: `CVE`, the year and the numb
 the dashes U+2010 to U+2014, and the slash shorthand `CVE-2019-12107/12108`. An id written with any other separator
 (a minus sign, a space) or split by markup is not seen, so it is neither counted nor marked. The check also does not
 judge whether a CVE the scan found applies to the version shown, nor the severity, score or description the model wrote
-beside the id.
+beside the id. In the `.txt`, wording that imitates a mark in another spelling (split over a line break, or carrying
+a zero-width character) is the model's text; in the HTML report only the coloured id is NSAuditor's verdict.
 
 ## When the provider reads part of the input
 

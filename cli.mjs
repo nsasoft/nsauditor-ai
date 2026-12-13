@@ -657,7 +657,9 @@ async function maybeSendToOpenAI({ host, results, conclusion, promptMode = 'basi
           host,
           whenIso: new Date().toISOString(),
           model,
-          md: `${truncationCaveat ? `> ${truncationCaveat}\n\n` : ''}${aiConclusionText.trim()}`
+          md: `${truncationCaveat ? `> ${truncationCaveat}\n\n` : ''}${aiConclusionText.trim()}`,
+          // (eo) The verdict on each CVE id travels as data: the HTML never reads it from text (D1).
+          cveMarks: cveCheck.record,
         });
         await fsp.writeFile(aiHtmlPath, html, 'utf8');
         console.log(`[${providerLabel}] Wrote AI HTML:`, aiHtmlPath);

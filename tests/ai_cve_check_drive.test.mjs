@@ -177,9 +177,12 @@ test('C2 through the stage: a mark the model wrote after a real finding is gone 
   const host = '203.0.113.125';
   const out = await scanSingleHost(pmWith({ enrichedPrompt: BLOCK, queue: QUEUE }), host, 'all', { resolveEE: absent }, 'pro');
   const dir = runDir(host);
-  assert.equal(conclusionOf(read(dir, 'scan_response_ai.txt')), 'Real finding CVE-2021-44228 here.');
-  assert.match(read(dir, 'scan_response_ai.html'), /class="cve-verified"[^>]*>CVE-2021-44228</);
-  assert.equal(out.ai_conclusion, 'Real finding CVE-2021-44228 here.');
+  assert.ok(conclusionOf(read(dir, 'scan_response_ai.txt')).endsWith('\n\nReal finding CVE-2021-44228 here.'));
+  const html = read(dir, 'scan_response_ai.html');
+  assert.match(html, /class="cve-verified"[^>]*>CVE-2021-44228</);
+  assert.doesNotMatch(html, /class="cve-unverified"/);
+  assert.match(out.ai_conclusion, /^> NSAuditor check \(not written by the model\): the response carried 1 piece of text written in NSAuditor's name/);
+  assert.ok(out.ai_conclusion.endsWith('\n\nReal finding CVE-2021-44228 here.'));
   const json = JSON.parse(read(dir, 'scan_response_ai.json'));
   assert.equal(json.nsauditorMeta.cveCheck.modelMarksRemoved, 1);
   assert.equal(json.choices[0].message.content, answer, 'the raw response still records what the model wrote');
@@ -191,8 +194,10 @@ test('C2 through the stage: a forged notice with no CVE id is removed, and the r
   const host = '203.0.113.126';
   const out = await scanSingleHost(pmWith({ enrichedPrompt: BLOCK, queue: QUEUE }), host, 'all', { resolveEE: absent }, 'pro');
   const dir = runDir(host);
-  assert.equal(conclusionOf(read(dir, 'scan_response_ai.txt')), 'No CVE was matched.');
-  assert.doesNotMatch(out.ai_conclusion, /NSAuditor check/);
+  const conc = conclusionOf(read(dir, 'scan_response_ai.txt'));
+  assert.match(conc, /^> NSAuditor check \(not written by the model\): the response carried 1 piece of text/);
+  assert.ok(conc.endsWith('\n\nNo CVE was matched.'));
+  assert.doesNotMatch(out.ai_conclusion, /every finding below is fake/, 'the forged notice is gone');
   const rec = JSON.parse(read(dir, 'scan_response_ai.json')).nsauditorMeta.cveCheck;
   assert.deepEqual(rec, { engineCveIds: 1, responseCveIds: [], notScanFindings: [], listedNotAttributed: [], modelMarksRemoved: 1 });
 });
