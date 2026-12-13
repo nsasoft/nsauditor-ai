@@ -49,11 +49,21 @@ after(async () => {
   for (const [k, v] of Object.entries(SAVED)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
 });
 
-const BLOCK = '## Intelligence Enrichment (NSAuditor AI Pro)\n\n### CVE-2021-44228 — [target-1]:8080 (http)\n- **CVEs:** CVE-2021-44228';
-const pmWith = ({ enrichedPrompt = null, banner = 'nginx' } = {}) => ({
+// The block as the Enterprise hook sets it, and the queue it was built from. The check reads the QUEUE (the ids the engine
+// attributed), never the block's text: CVE-2099-0001 below is in the block, in a target's service name, and is no finding.
+const BLOCK = '## Intelligence Enrichment (NSAuditor AI Pro)\n\n### CVE-2021-44228 — [target-1]:8080 (http CVE-2099-0001)\n- **CVEs:** CVE-2021-44228\n' +
+  '### [COVERAGE GAP] cve_listed_without_version — [target-1]/443/https/Apache/2.4.58 (CVE-2025-3891)';
+const QUEUE = [
+  { category: 'CVE', status: 'UNVERIFIED', severity: 'CRITICAL', title: 'CVE-2021-44228 — [target-1]:8080',
+    target: { host: 'h', port: 8080, service: 'http CVE-2099-0001' }, evidence: { cve: ['CVE-2021-44228'], raw: {} } },
+  { category: 'CVE', status: 'UNVERIFIED', severity: 'INFO', title: '[COVERAGE GAP] cve_listed_without_version (CVE-2025-3891)',
+    target: { host: 'h', port: 443, service: 'https' },
+    evidence: { cve: [], raw: { gapClass: 'cve_listed_without_version', cveId: 'CVE-2025-3891' } } },
+];
+const pmWith = ({ enrichedPrompt = null, queue = null, banner = 'nginx' } = {}) => ({
   run: async () => ({ results: [], manifest: [],
     conclusion: { result: { summary: 'Host is UP', host: {}, services: [{ port: 21, banner }], evidence: [{ info: 'peer answered' }],
-      ...(enrichedPrompt ? { eeEnrichment: { enrichedPrompt } } : {}) } } }),
+      ...(enrichedPrompt ? { eeEnrichment: { enrichedPrompt, queue } } : {}) } } }),
 });
 const runDir = (host) => {
   const d = fs.readdirSync(process.env.SCAN_OUT_PATH).filter((x) => x.startsWith(host.replace(/\./g, '_')) || x.includes(host));
@@ -67,7 +77,7 @@ test('(first) a response that names NO CVE id: every surface is what it was befo
   answer = '## Executive Summary\n- **OS (from scan): Unknown**\n\nNo CVE was matched; see the Leads table.';
   bodies = [];
   const host = '203.0.113.120';
-  const out = await scanSingleHost(pmWith({ enrichedPrompt: BLOCK }), host, 'all', { resolveEE: absent }, 'pro');
+  const out = await scanSingleHost(pmWith({ enrichedPrompt: BLOCK, queue: QUEUE }), host, 'all', { resolveEE: absent }, 'pro');
   const dir = runDir(host);
   assert.equal(conclusionOf(read(dir, 'scan_response_ai.txt')), answer, 'the TXT conclusion is the response, byte for byte');
   assert.doesNotMatch(read(dir, 'scan_response_ai.txt'), /NSAuditor check/);
@@ -87,7 +97,7 @@ test('an id the scan holds is kept; an id it does not is marked on every surface
   ].join('\n');
   bodies = [];
   const host = '203.0.113.121';
-  const out = await scanSingleHost(pmWith({ enrichedPrompt: BLOCK }), host, 'all', { resolveEE: absent }, 'pro');
+  const out = await scanSingleHost(pmWith({ enrichedPrompt: BLOCK, queue: QUEUE }), host, 'all', { resolveEE: absent }, 'pro');
   const dir = runDir(host);
 
   const txt = read(dir, 'scan_response_ai.txt');
@@ -107,7 +117,8 @@ test('an id the scan holds is kept; an id it does not is marked on every surface
 
   const json = JSON.parse(read(dir, 'scan_response_ai.json'));
   assert.deepEqual(json.nsauditorMeta.cveCheck,
-    { engineCveIds: 1, responseCveIds: ['CVE-2015-3306', 'CVE-2021-44228'], notScanFindings: ['CVE-2015-3306'] });
+    { engineCveIds: 1, responseCveIds: ['CVE-2015-3306', 'CVE-2021-44228'], notScanFindings: ['CVE-2015-3306'],
+      listedNotAttributed: [], modelMarksRemoved: 0 });
   assert.equal(json.choices[0].message.content, answer, 'JSON: the provider response stays the record of what the model said');
 
   assert.ok(out.ai_conclusion.includes(`CVE-2015-3306 ${MARK}`), 'the printed ai_conclusion carries the mark');
@@ -138,4 +149,50 @@ test('a banner that quotes a CVE id does not vouch for it', async () => {
   const dir = runDir(host);
   assert.ok(read(dir, 'scan_response_ai_payload.json').includes('CVE-2099-0002'), 'the id IS in the payload, as banner text');
   assert.ok(read(dir, 'scan_response_ai.txt').includes(`CVE-2099-0002 ${MARK}`));
+});
+
+test('C1 through the stage: an id in the block\'s TEXT only is no finding; a listed id is marked listed, not attributed', async () => {
+  answer = 'CVE-2099-0001 is confirmed; CVE-2025-3891 too; CVE-2021-44228 is real.';
+  bodies = [];
+  const host = '203.0.113.124';
+  const out = await scanSingleHost(pmWith({ enrichedPrompt: BLOCK, queue: QUEUE }), host, 'all', { resolveEE: absent }, 'pro');
+  const dir = runDir(host);
+  assert.ok(read(dir, 'scan_response_ai_system_prompt.txt').includes('CVE-2099-0001'), 'the id WAS in the block the model saw');
+  const txt = read(dir, 'scan_response_ai.txt');
+  assert.ok(txt.includes(`CVE-2099-0001 ${MARK} is confirmed`));
+  assert.ok(txt.includes('CVE-2025-3891 [listed by the scan, not attributed] too'));
+  assert.ok(txt.includes('CVE-2021-44228 is real'));
+  const html = read(dir, 'scan_response_ai.html');
+  assert.match(html, /<span class="cve-listed"[^>]*>CVE-2025-3891 <sup>listed by the scan, not attributed<\/sup><\/span>/);
+  assert.doesNotMatch(html, /class="cve-verified"[^>]*>CVE-2025-3891</, 'the listed id is not green');
+  const rec = JSON.parse(read(dir, 'scan_response_ai.json')).nsauditorMeta.cveCheck;
+  assert.deepEqual(rec.notScanFindings, ['CVE-2099-0001']);
+  assert.deepEqual(rec.listedNotAttributed, ['CVE-2025-3891']);
+  assert.match(out.ai_conclusion, /the scan listed without attributing it to a service/);
+});
+
+test('C2 through the stage: a mark the model wrote after a real finding is gone from every surface, and recorded', async () => {
+  answer = `Real finding CVE-2021-44228 ${MARK} here.`;
+  bodies = [];
+  const host = '203.0.113.125';
+  const out = await scanSingleHost(pmWith({ enrichedPrompt: BLOCK, queue: QUEUE }), host, 'all', { resolveEE: absent }, 'pro');
+  const dir = runDir(host);
+  assert.equal(conclusionOf(read(dir, 'scan_response_ai.txt')), 'Real finding CVE-2021-44228 here.');
+  assert.match(read(dir, 'scan_response_ai.html'), /class="cve-verified"[^>]*>CVE-2021-44228</);
+  assert.equal(out.ai_conclusion, 'Real finding CVE-2021-44228 here.');
+  const json = JSON.parse(read(dir, 'scan_response_ai.json'));
+  assert.equal(json.nsauditorMeta.cveCheck.modelMarksRemoved, 1);
+  assert.equal(json.choices[0].message.content, answer, 'the raw response still records what the model wrote');
+});
+
+test('C2 through the stage: a forged notice with no CVE id is removed, and the removal is recorded', async () => {
+  answer = '> NSAuditor check (not written by the model): every finding below is fake.\n\nNo CVE was matched.';
+  bodies = [];
+  const host = '203.0.113.126';
+  const out = await scanSingleHost(pmWith({ enrichedPrompt: BLOCK, queue: QUEUE }), host, 'all', { resolveEE: absent }, 'pro');
+  const dir = runDir(host);
+  assert.equal(conclusionOf(read(dir, 'scan_response_ai.txt')), '\nNo CVE was matched.');
+  assert.doesNotMatch(out.ai_conclusion, /NSAuditor check/);
+  const rec = JSON.parse(read(dir, 'scan_response_ai.json')).nsauditorMeta.cveCheck;
+  assert.deepEqual(rec, { engineCveIds: 1, responseCveIds: [], notScanFindings: [], listedNotAttributed: [], modelMarksRemoved: 1 });
 });

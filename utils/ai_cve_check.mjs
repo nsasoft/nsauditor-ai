@@ -2,16 +2,32 @@
 // (eo) The AI text may name only the CVE ids the scan found. The prompt asks the model for that; this module CHECKS it,
 // deterministically, after the text is received and before any file is written: every CVE id in the text that is not
 // one of the scan's CVE findings is marked where it stands, counted, and named in one notice above the text.
-// The scan's CVE findings are read from what the ENGINE sent the model (engineCveIds below), never from the response.
+// The scan's CVE findings are read from the engine's own records (scanCveIds below), never from the response, and never
+// from text: a banner, a header or a target name quoted in the intelligence block is the target's text, not a finding.
+// The output is a function of the id sets alone: marks and notice wording the text ARRIVES with are removed first, so a
+// model (or a banner line it was shown) cannot write NSAuditor's verdict for it.
 
 /** The mark written after an id that is not one of the scan's CVE findings. utils/report_html.mjs renders it. */
 export const NOT_IN_SCAN_MARK = '[not a scan finding]';
+/** The mark written after an id the scan listed without attributing it to a service (a listed-without-version note). */
+export const LISTED_MARK = '[listed by the scan, not attributed]';
+/** The words that open NSAuditor's notice. A line in the arriving text that starts with them is removed. */
+export const NOTICE_PREFIX = 'NSAuditor check (not written by the model):';
+
+// Enterprise's coverage-gap class for a CVE NVD files against the product with no version: the engine names the id in a
+// note (`evidence.raw.cveId`) and attributes nothing (`evidence.cve: []`).
+const LISTED_GAP_CLASS = 'cve_listed_without_version';
 
 // A hyphen as models write it: ASCII, U+2010 HYPHEN, U+2011 NON-BREAKING HYPHEN, U+2012 FIGURE DASH, U+2013 EN DASH,
-// U+2014 EM DASH.
+// U+2014 EM DASH. Other separators (U+2212 MINUS, a space, markup inside the id) are not read: a stated limit.
 const H = '[-\\u2010-\\u2014]';
 // One id, or the slash shorthand "CVE-2019-12107/12108/12109" (each later part shares the first part's year).
 const ID_GROUP_SRC = `CVE${H}(\\d{4})${H}(\\d{4,})((?:/\\d{4,})*)`;
+const ID_SINGLE_SRC = `CVE${H}\\d{4}${H}\\d{4,}`;
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// A mark the text arrived with, after an id; and a line of notice wording, quoted or not.
+const ARRIVED_MARK_RE = new RegExp(`(?<![A-Za-z0-9])(${ID_SINGLE_SRC}) (?:${esc(NOT_IN_SCAN_MARK)}|${esc(LISTED_MARK)})`, 'gi');
+const ARRIVED_NOTICE_RE = new RegExp(`^[ \\t]*(?:>[ \\t]*)?${esc(NOTICE_PREFIX)}[^\\n]*(?:\\r?\\n|$)`, 'gim');
 
 const normalise = (year, seq) => `CVE-${year}-${seq}`;
 
@@ -19,7 +35,7 @@ function* groups(text) {
   const re = new RegExp(`(?<![A-Za-z0-9])${ID_GROUP_SRC}`, 'gi');
   for (const m of text.matchAll(re)) {
     const ids = [normalise(m[1], m[2]), ...(m[3] ? m[3].split('/').filter(Boolean).map((s) => normalise(m[1], s)) : [])];
-    yield { index: m.index, raw: m[0], year: m[1], first: m[2], ids };
+    yield { index: m.index, raw: m[0], ids, tail: m[3] ?? '' };
   }
 }
 
@@ -31,88 +47,124 @@ export function cveIdsIn(text) {
   return [...seen];
 }
 
+const idsOf = (value) => {
+  const raw = typeof value === 'string' ? value : (value?.id ?? value?.cveId ?? '');
+  return cveIdsIn(String(raw));
+};
+
+/** The finding queue's entries, whatever form it arrives in: Enterprise's live queue, its JSON, or a wrapped file. */
+function queueEntries(queue) {
+  let list = queue;
+  try { if (queue && typeof queue.toJSON === 'function') list = queue.toJSON(); } catch { list = []; }
+  if (!Array.isArray(list)) list = list?.queue ?? list?.findings ?? [];
+  return Array.isArray(list) ? list.filter((f) => f && typeof f === 'object' && f.status !== 'FALSE_POSITIVE') : [];
+}
+
 /**
- * The scan's CVE findings, as the engine sent them to the model:
- * - every id in the engine's intelligence block (Enterprise `eeEnrichment.enrichedPrompt`, which travels in the SYSTEM
- *   prompt: it is where the CVE matches, their KEV/EPSS lines and the coverage-gap rows that name an id reach the model);
- * - a CVE field on a payload service (`cves` or `cve`: string ids or `{ id | cveId }`), the shape utils/service_flags.mjs
- *   reads. No producer sets it today; read so that one added later is not marked.
- * Free text in the payload is NOT read: a banner or header is the target's own text, and an id quoted there is not a
- * finding.
+ * The scan's CVE ids, read from the engine's records:
+ * - `findings`: the ids the engine ATTRIBUTED. The union of `evidence.cve` over the finding queue (Enterprise's
+ *   `eeEnrichment.queue`), with the false positives left out as the intelligence block leaves them out; and a CVE field
+ *   on a payload service (`cves` or `cve`: string ids or `{ id | cveId }`, the shape utils/service_flags.mjs reads).
+ * - `listed`: the ids of listed-without-version notes that are not also findings. The scan names them, and says it
+ *   cannot tell whether they apply to the service.
+ * Text is never read: not the block, not a banner, not a title.
  */
-export function engineCveIds({ payload = null, enrichedPrompt = null } = {}) {
-  const ids = new Set();
+export function scanCveIds({ payload = null, queue = null } = {}) {
+  const findings = new Set();
+  const listed = new Set();
   const services = Array.isArray(payload?.services) ? payload.services : [];
   for (const svc of services) {
     const list = svc?.cves ?? svc?.cve;
-    for (const c of Array.isArray(list) ? list : (list != null ? [list] : [])) {
-      const raw = typeof c === 'string' ? c : (c?.id ?? c?.cveId ?? '');
-      for (const id of cveIdsIn(String(raw))) ids.add(id);
-    }
+    for (const c of Array.isArray(list) ? list : (list != null ? [list] : [])) for (const id of idsOf(c)) findings.add(id);
   }
-  for (const id of cveIdsIn(typeof enrichedPrompt === 'string' ? enrichedPrompt : '')) ids.add(id);
-  return ids;
+  for (const f of queueEntries(queue)) {
+    for (const c of Array.isArray(f.evidence?.cve) ? f.evidence.cve : []) for (const id of idsOf(c)) findings.add(id);
+    const raw = f.evidence?.raw;
+    if (raw?.gapClass === LISTED_GAP_CLASS) for (const id of idsOf(raw.cveId)) listed.add(id);
+  }
+  for (const id of findings) listed.delete(id);
+  return { findings, listed };
 }
 
 // The id is part of a link target when the token it ends is a URL: it is left as written (a mark would break the link),
 // and it is still counted and named in the notice.
 const insideUrl = (before) => /:\/\/|^www\./i.test(before.match(/[^\s()<>[\]"'`|]*$/)[0]);
 
-function notice(notInScan, engineCount) {
-  const n = notInScan.length;
-  const one = n === 1;
-  let text = `NSAuditor check (not written by the model): this response names ${n} CVE id${one ? '' : 's'} that ${one ? 'is' : 'are'} ` +
-    // Each id carries its mark here too: a renderer that links bare ids (the HTML report does) must not style these.
-    `not among this scan's CVE findings: ${notInScan.map((id) => `${id} ${NOT_IN_SCAN_MARK}`).join(', ')}. Each such id is ` +
-    `marked the same way below. The scan did not ` +
-    `match ${one ? 'it' : 'them'} to this host: treat each such row, with its severity and score, as unverified.`;
-  if (engineCount === 0) {
-    text += ' This scan has no CVE findings: its CVE lookup matched none, did not run, or could not read a version to look ' +
-      'up. No CVE id in this response came from the scan.';
+const plural = (n, one, many) => (n === 1 ? one : many);
+
+function notice(notInScan, listed, findingCount) {
+  const parts = [];
+  const nN = notInScan.length;
+  const nL = listed.length;
+  if (nN) {
+    parts.push(`this response names ${nN} CVE ${plural(nN, 'id that is', 'ids that are')} not among this scan's CVE findings: ` +
+      `${notInScan.map((id) => `${id} ${NOT_IN_SCAN_MARK}`).join(', ')}. The scan did not match ${plural(nN, 'it', 'them')} to ` +
+      'this host: treat each such row, with its severity and score, as unverified.');
   }
-  return text;
+  if (nL) {
+    parts.push(`${nN ? 'It also names' : 'this response names'} ${nL} CVE ${plural(nL, 'id', 'ids')} the scan listed without ` +
+      `attributing ${plural(nL, 'it', 'them')} to a service: ${listed.map((id) => `${id} ${LISTED_MARK}`).join(', ')}. NVD files ` +
+      `${plural(nL, 'it', 'each')} against the product with no version, so the scan could not tell whether ` +
+      `${plural(nL, 'it applies', 'one applies')} here: treat ${plural(nL, 'it', 'each')} as a lead to verify, not a confirmed ` +
+      'vulnerability.');
+  }
+  // Each id in the notice carries its mark: a renderer that links bare ids (the HTML report does) must not style these.
+  parts.push('Each such id is marked the same way below.');
+  if (findingCount === 0) {
+    parts.push('This scan has no CVE findings: its CVE lookup matched none, did not run, or could not read a version to ' +
+      'look up.');
+  }
+  return `${NOTICE_PREFIX} ${parts.join(' ')}`;
 }
 
 /**
  * Check the AI text against the scan's CVE ids.
- * @param {{ text: string|null|undefined, engineIds: Set<string>|string[] }} args
- * @returns {{ text: string|null|undefined, notice: string|null,
- *   record: { engineCveIds: number, responseCveIds: string[], notScanFindings: string[] } }}
- *   `text` is the input with every id the scan does not hold marked (the input itself when there is none);
- *   `notice` is null when nothing was marked; `record` is what scan_response_ai.json keeps.
+ * @param {{ text: string|null|undefined, engineIds: Iterable<string>, listedIds?: Iterable<string> }} args
+ *   `engineIds` are the scan's findings, `listedIds` its listed-without-version ids (scanCveIds gives both).
+ * @returns {{ text: string|null|undefined, notice: string|null, record: { engineCveIds: number, responseCveIds: string[],
+ *   notScanFindings: string[], listedNotAttributed: string[], modelMarksRemoved: number } }}
+ *   `text` has every mark and notice line it arrived with removed, then every id that is not a finding marked; it is
+ *   the input itself when it held no id and none of that wording. `notice` is null when nothing was marked. `record` is
+ *   what scan_response_ai.json keeps.
  */
-export function checkAiCveIds({ text, engineIds }) {
-  const allowed = new Set();
-  for (const id of engineIds ?? []) for (const n of cveIdsIn(String(id))) allowed.add(n);
-  const record = { engineCveIds: allowed.size, responseCveIds: [], notScanFindings: [] };
+export function checkAiCveIds({ text, engineIds, listedIds = [] }) {
+  const findings = new Set();
+  for (const id of engineIds ?? []) for (const n of cveIdsIn(String(id))) findings.add(n);
+  const listedSet = new Set();
+  for (const id of listedIds ?? []) for (const n of cveIdsIn(String(id))) if (!findings.has(n)) listedSet.add(n);
+  const record = { engineCveIds: findings.size, responseCveIds: [], notScanFindings: [], listedNotAttributed: [],
+    modelMarksRemoved: 0 };
   if (typeof text !== 'string' || !text) return { text, notice: null, record };
 
-  record.responseCveIds = cveIdsIn(text);
-  record.notScanFindings = record.responseCveIds.filter((id) => !allowed.has(id));
-  if (record.notScanFindings.length === 0) return { text, notice: null, record };
+  // Remove what the text arrived with in NSAuditor's name, then decide from the sets alone.
+  let removed = 0;
+  let clean = text.replace(ARRIVED_MARK_RE, (_m, id) => { removed += 1; return id; });
+  clean = clean.replace(ARRIVED_NOTICE_RE, () => { removed += 1; return ''; });
+  record.modelMarksRemoved = removed;
 
+  record.responseCveIds = cveIdsIn(clean);
+  record.notScanFindings = record.responseCveIds.filter((id) => !findings.has(id) && !listedSet.has(id));
+  record.listedNotAttributed = record.responseCveIds.filter((id) => listedSet.has(id));
+  if (record.notScanFindings.length === 0 && record.listedNotAttributed.length === 0) {
+    return { text: removed ? clean : text, notice: null, record };
+  }
+
+  const markFor = (id) => (findings.has(id) ? '' : listedSet.has(id) ? ` ${LISTED_MARK}` : ` ${NOT_IN_SCAN_MARK}`);
   let out = '';
   let last = 0;
-  for (const g of groups(text)) {
-    const end = g.index + g.raw.length;
-    const before = text.slice(0, g.index);
-    const alreadyMarked = text.startsWith(` ${NOT_IN_SCAN_MARK}`, end);
-    const missing = g.ids.filter((id) => !allowed.has(id));
-    if (missing.length === 0 || alreadyMarked || insideUrl(before)) continue;
+  for (const g of groups(clean)) {
+    if (g.ids.every((id) => findings.has(id)) || insideUrl(clean.slice(0, g.index))) continue;
     let replacement;
     if (g.ids.length === 1) {
-      replacement = `${g.raw} ${NOT_IN_SCAN_MARK}`;
+      replacement = `${g.raw}${markFor(g.ids[0])}`;
     } else {
       // Write the shorthand out, so each part carries its own mark (the first part keeps the text as written).
-      const firstRaw = g.raw.slice(0, g.raw.length - g.raw.match(/((?:\/\d{4,})*)$/)[1].length);
-      replacement = g.ids.map((id, i) => {
-        const shown = i === 0 ? firstRaw : id;
-        return allowed.has(id) ? shown : `${shown} ${NOT_IN_SCAN_MARK}`;
-      }).join('/');
+      const firstRaw = g.raw.slice(0, g.raw.length - g.tail.length);
+      replacement = g.ids.map((id, i) => `${i === 0 ? firstRaw : id}${markFor(id)}`).join('/');
     }
-    out += text.slice(last, g.index) + replacement;
-    last = end;
+    out += clean.slice(last, g.index) + replacement;
+    last = g.index + g.raw.length;
   }
-  out += text.slice(last);
-  return { text: out, notice: notice(record.notScanFindings, allowed.size), record };
+  out += clean.slice(last);
+  return { text: out, notice: notice(record.notScanFindings, record.listedNotAttributed, findings.size), record };
 }

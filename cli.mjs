@@ -19,7 +19,7 @@ import { buildMarkdownReport } from './utils/report_md.mjs';
 import { conclusionFindings, maxRank, severityRank as flagSeverityRank, OPEN_SERVICE_SEVERITY } from './utils/service_flags.mjs';
 import { recordScan, getLastScan, computeDiff, formatDiffReport, pruneForCE, HISTORY_FILE, historyServiceEntries, historyHostEntry } from './utils/scan_history.mjs';
 import { aiBailMessage, computeAiTimeoutMs, aiFailureStubText, aiSummaryLine, aiInputCoverage, aiTruncationCaveat, aiProviderFetch, classifyAiFailure, fetchErrorCodes } from './utils/ai_stage.mjs';
-import { checkAiCveIds, engineCveIds } from './utils/ai_cve_check.mjs';
+import { checkAiCveIds, scanCveIds } from './utils/ai_cve_check.mjs';
 import { getTierFromEnv, loadLicense } from './utils/license.mjs';
 import { resolveCapabilities, hasCapability, inferRequiredTier, CAPABILITIES } from './utils/capabilities.mjs';
 import { createScheduler } from './utils/scheduler.mjs';
@@ -601,14 +601,18 @@ async function maybeSendToOpenAI({ host, results, conclusion, promptMode = 'basi
     }
 
     // (eo) The text may name only the scan's CVE findings. Checked HERE, after every provider branch has set the text and
-    // before any file is written, so the TXT, the HTML and the printed `ai_conclusion` all carry the same marked text. The
-    // findings are read from what the engine sent (the intelligence block, a service's CVE field), never from the
-    // response. The raw response in scan_response_ai.json stays the record of what the model said; its
-    // `nsauditorMeta.cveCheck` names what was marked. A response that names no CVE id is left exactly as it was.
-    const cveCheck = checkAiCveIds({ text: aiConclusionText, engineIds: engineCveIds({ payload: payloadForAI, enrichedPrompt: eeBlock }) });
+    // before any file is written, so the TXT, the HTML and the printed `ai_conclusion` all carry the same text. The
+    // findings are the ids the engine ATTRIBUTED (Enterprise's finding queue, a service's CVE field), read from its
+    // records, never from the response or from any text. The raw response in scan_response_ai.json stays the record of
+    // what the model said; its `nsauditorMeta.cveCheck` names what was marked. A response that names no CVE id, and
+    // carries none of NSAuditor's marks or notice wording, is left exactly as it was.
+    const scanIds = scanCveIds({ payload: payloadForAI, queue: conclusion?.result?.eeEnrichment?.queue });
+    const cveCheck = checkAiCveIds({ text: aiConclusionText, engineIds: scanIds.findings, listedIds: scanIds.listed });
+    aiConclusionText = cveCheck.notice ? `> ${cveCheck.notice}\n\n${cveCheck.text}` : cveCheck.text;
     if (cveCheck.notice) {
-      aiConclusionText = `> ${cveCheck.notice}\n\n${cveCheck.text}`;
-      console.warn(`[${providerLabel}] ${cveCheck.record.notScanFindings.length} CVE id(s) in the AI text are not among this scan's CVE findings; marked ${cveCheck.record.notScanFindings.join(', ')}`);
+      const { notScanFindings: n, listedNotAttributed: l } = cveCheck.record;
+      console.warn(`[${providerLabel}] CVE ids in the AI text: ${n.length} not among this scan's CVE findings${n.length ? ` (${n.join(', ')})` : ''}, ` +
+        `${l.length} listed by the scan without attribution${l.length ? ` (${l.join(', ')})` : ''}; marked`);
     }
 
     // B113a: what share of the input the provider says it read. Written BESIDE the raw response, never into it.
@@ -619,7 +623,7 @@ async function maybeSendToOpenAI({ host, results, conclusion, promptMode = 'basi
     try {
       const meta = {
         ...(inputCoverage ? { inputCoverage } : {}),
-        ...(cveCheck.record.responseCveIds.length ? { cveCheck: cveCheck.record } : {}),
+        ...(cveCheck.record.responseCveIds.length || cveCheck.record.modelMarksRemoved ? { cveCheck: cveCheck.record } : {}),
       };
       const recorded = Object.keys(meta).length ? { ...JSON.parse(JSON.stringify(resp)), nsauditorMeta: meta } : resp;
       await fsp.writeFile(aiResponsePath, JSON.stringify(recorded, null, 2), 'utf8');

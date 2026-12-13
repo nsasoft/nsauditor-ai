@@ -78,30 +78,41 @@ Every scan writes into its own per-scan folder under `--out`. The AI stage adds:
 | `scan_response_ai_payload.json` | The scan payload sent to OpenAI, written **before** the request — your audit record of the scan data that left the machine. The system prompt is the next row |
 | `scan_response_ai_system_prompt.txt` | From Community 1.0.0: the system prompt sent with it — the prompt mode's own text, preceded on Pro and Enterprise by the intelligence block — written **before** the request. With the payload file it is the content of the request; the model name and your key are the rest |
 | `scan_response_ai.json` | The raw API response. From Community 1.1.1 it also carries `nsauditorMeta.inputCoverage` when the provider reported an input count (see "When the provider reads part of the input"), and from 1.7.0 `nsauditorMeta.cveCheck` when the response names a CVE id (see "CVE ids in the AI text") |
-| `scan_response_ai.txt` / `.html` | The model's assessment as text and HTML. From 1.7.0 a CVE id that is not one of the scan's CVE findings is marked `[not a scan finding]`, under a notice that names it |
+| `scan_response_ai.txt` / `.html` | The model's assessment as text and HTML. From 1.7.0 a CVE id that is not one of the scan's CVE findings is marked, under a notice that names it (see "CVE ids in the AI text") |
 | `scan_response_ai_error.json` | Written if the call fails or times out; `scan_response_ai.txt` then holds a readable failure notice naming the error. It records what the scan observed: `failureKind` (`timeout` when the scan's own AI timeout ran out, `connect` when it could not connect to the provider, `connection` when the connection failed after it may have reached the provider, `other` for an error the provider returned or a local one), `windowFired`, `elapsedMs`, `timeoutMs`, `attempts`, and `cause`, the network error behind each attempt (`null` when there was none) |
 
 ## CVE ids in the AI text
 
-From Community 1.7.0 the AI text may name only the scan's own CVE findings. These are the ids in the Enterprise
-intelligence block (its CVE matches, the KEV and EPSS lines, and the coverage-gap rows that name an id) and any CVE field
-on a service in the payload. Without the intelligence block, only a CVE field on a service counts. A banner or header
-that quotes a CVE id does not make it a finding: the target wrote that text.
+From Community 1.7.0 the AI text may name only the scan's own CVE findings. These are the ids the engine attributed to a
+service: the `evidence.cve` ids of the Enterprise finding queue (false positives left out, as the intelligence block
+leaves them out), and any CVE field on a service in the payload. They are read from those records, never from text. A
+banner, a header or a service name that quotes a CVE id does not make it a finding, even where the intelligence block
+prints it: the target wrote that text. A coverage-gap note for a CVE that NVD files against the product with no version
+names the id but attributes it to nothing; such an id is its own class, "listed by the scan, not attributed".
 
-- **The prompt.** Every prompt mode tells the model to name a CVE id only when it is one of the scan's CVE findings. It
-  also tells the model to recommend updating firmware or software only where the payload shows the installed version,
-  and otherwise to recommend checking whether an update exists. These are instructions to the model, not a guarantee.
-- **The check.** After the response arrives and before any file is written, every CVE id in the text that is not one of
-  the scan's CVE findings is marked `[not a scan finding]` where it stands. An id inside a link target is left as
-  written, so that the link still works, and is still counted. A notice above the text names each marked id. It also
-  says when the scan had no CVE findings at all. The HTML report shows a marked id in red and does not link it to NVD.
+- **The prompt.** Every prompt mode tells the model to name a CVE id only when it is one of the scan's CVE findings, and
+  to put a coverage-gap note's id in the Leads table. It also tells the model to recommend updating firmware or
+  software only where the payload shows the installed version, and otherwise to recommend checking whether an update
+  exists. These are instructions to the model, not a guarantee.
+- **The check.** After the response arrives and before any file is written, the check first removes every
+  `[not a scan finding]` and `[listed by the scan, not attributed]` mark the text arrived with, and every line that
+  opens with NSAuditor's notice wording: only the check writes them. It then marks every CVE id in the text that is not
+  one of the scan's CVE findings where it stands: `[listed by the scan, not attributed]` for a listed id,
+  `[not a scan finding]` for any other. An id inside a link target is left as written, so that the link still works,
+  and is still counted. A notice above the text names each marked id and says when the scan had no CVE findings at
+  all. The HTML report shows a `[not a scan finding]` id in red and a listed id in amber, and links neither to NVD.
   `scan_response_ai.json` keeps the provider's response unchanged, as the record of what the model said. It adds
-  `nsauditorMeta.cveCheck`, which holds `engineCveIds` (how many CVE findings the scan had), `responseCveIds` and
-  `notScanFindings`. The value printed as `ai_conclusion` is the marked text.
-- **A response that names no CVE id** is left exactly as it was: no notice and no `cveCheck` record.
+  `nsauditorMeta.cveCheck`, which holds `engineCveIds` (how many CVE findings the scan had), `responseCveIds`,
+  `notScanFindings`, `listedNotAttributed` and `modelMarksRemoved`. The value printed as `ai_conclusion` is the checked
+  text.
+- **A response that names no CVE id** and carries none of those marks or that notice wording is left exactly as it
+  was: no notice and no `cveCheck` record.
 
-The check does not judge whether a CVE the scan found applies to the version shown. It does not check the severity,
-score or description the model wrote beside the id either.
+The check reads an id written in the standard form: `CVE`, the year and the number, joined by an ASCII hyphen or one of
+the dashes U+2010 to U+2014, and the slash shorthand `CVE-2019-12107/12108`. An id written with any other separator
+(a minus sign, a space) or split by markup is not seen, so it is neither counted nor marked. The check also does not
+judge whether a CVE the scan found applies to the version shown, nor the severity, score or description the model wrote
+beside the id.
 
 ## When the provider reads part of the input
 

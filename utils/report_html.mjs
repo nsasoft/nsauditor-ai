@@ -2,7 +2,7 @@
 // HTML report builder for AI conclusion text (markdown -> styled HTML with badges & safe CVE/URL links)
 
 import { attackUrl } from './attack_map.mjs';
-import { NOT_IN_SCAN_MARK } from './ai_cve_check.mjs';
+import { NOT_IN_SCAN_MARK, LISTED_MARK } from './ai_cve_check.mjs';
 
 /** Escape characters that can break HTML attribute values. */
 function escAttr(s) {
@@ -91,16 +91,27 @@ export async function buildHtmlReport({ host, whenIso, model, md }) {
       (_m, id) => `<a href="https://nvd.nist.gov/vuln/detail/${id}" target="_blank" rel="noopener noreferrer">${id}</a>`
     );
 
-  // B0) (eo) An id the AI stage marked as not one of the scan's CVE findings (utils/ai_cve_check.mjs): rendered as
-  // unverified and never linked. Every text node is rewritten whole, so a node holding several marked ids marks them all;
-  // must run BEFORE bare CVE linkification, which skips an id already inside a cve-unverified span.
-  const markRe = new RegExp(`(CVE[-\\u2010-\\u2014]\\d{4}[-\\u2010-\\u2014]\\d{4,}) ${NOT_IN_SCAN_MARK.replace(/[[\]]/g, '\\$&')}`, 'g');
-  const NOT_IN_SCAN_TITLE = "The AI named this CVE id; it is not among this scan's CVE findings";
-  const renderNotInScanCves = (html) =>
-    html.replace(/>([^<]+)/g, (_m, txt) => '>' + txt.replace(markRe, (_x, id) =>
-      `<span class="cve-unverified" title="${NOT_IN_SCAN_TITLE}">${id} <sup>not a scan finding</sup></span>`))
-      // A link the model wrote around a marked id is removed: the report links no marked id to NVD.
-      .replace(new RegExp(`<a\\b[^>]*>(<span class="cve-unverified" title="${NOT_IN_SCAN_TITLE}">[^<]*<sup>not a scan finding</sup></span>)</a>`, 'g'), '$1');
+  // B0) (eo) An id the AI stage marked (utils/ai_cve_check.mjs): not one of the scan's CVE findings (red), or listed by
+  // the scan without attribution (amber). Neither is linked. Every text node is rewritten whole, so a node holding several
+  // marked ids marks them all; must run BEFORE bare CVE linkification, which skips an id already inside these spans.
+  const idSrc = 'CVE[-\\u2010-\\u2014]\\d{4}[-\\u2010-\\u2014]\\d{4,}';
+  const escRe = (t) => t.replace(/[[\]]/g, '\\$&');
+  const MARKED = [
+    { re: new RegExp(`(${idSrc}) ${escRe(NOT_IN_SCAN_MARK)}`, 'gi'), cls: 'cve-unverified',
+      title: "The AI named this CVE id; it is not among this scan's CVE findings", sup: 'not a scan finding' },
+    { re: new RegExp(`(${idSrc}) ${escRe(LISTED_MARK)}`, 'gi'), cls: 'cve-listed',
+      title: 'The scan listed this CVE id for the product without a version; it is not attributed to this service',
+      sup: 'listed by the scan, not attributed' },
+  ];
+  const renderMarkedCves = (html) => {
+    let out = html.replace(/>([^<]+)/g, (_m, txt) => '>' + MARKED.reduce((t, k) =>
+      t.replace(k.re, (_x, id) => `<span class="${k.cls}" title="${k.title}">${id} <sup>${k.sup}</sup></span>`), txt));
+    // A link the model wrote around a marked id is removed: the report links no marked id to NVD.
+    for (const k of MARKED) {
+      out = out.replace(new RegExp(`<a\\b[^>]*>(<span class="${k.cls}" title="${escRe(k.title)}">[^<]*<sup>${k.sup}</sup></span>)</a>`, 'g'), '$1');
+    }
+    return out;
+  };
 
   // B1) Linkify unverified CVEs (⚠CVE-XXXX-XXXXX) — must run BEFORE bare CVE linkification:
   const linkifyUnverifiedCves = (html) =>
@@ -114,7 +125,7 @@ export async function buildHtmlReport({ host, whenIso, model, md }) {
       // Skip if this CVE is already inside a cve-unverified span.
       // offset points to the '>' char that starts the match, so include it in the lookbehind.
       const context = html.slice(Math.max(0, offset - 200), offset + 1);
-      if (/<span[^>]*class="cve-unverified"[^>]*>[^<]*$/.test(context)) return m;
+      if (/<span[^>]*class="cve-(?:unverified|listed)"[^>]*>[^<]*$/.test(context)) return m;
       return `${pre}<a class="cve-verified" href="https://nvd.nist.gov/vuln/detail/${id}" target="_blank" rel="noopener noreferrer">${id}</a>`;
     });
 
@@ -140,7 +151,7 @@ export async function buildHtmlReport({ host, whenIso, model, md }) {
 
   body = normalizeExistingNvdAnchors(body);
   body = stripEscapedAnchorsInHtml(body);
-  body = renderNotInScanCves(body);
+  body = renderMarkedCves(body);
   body = linkifyUnverifiedCves(body);
   body = linkifyBareCveTokens(body);
   body = linkifyBareUrls(body);
@@ -195,6 +206,8 @@ tbody tr:nth-child(odd){background:#0f1522}
 .cve-verified{color:#4caf50;font-weight:600}
 .cve-unverified{color:#f44336;font-weight:600;text-decoration:line-through;text-decoration-style:wavy}
 .cve-unverified sup{font-size:10px;color:#f44336;margin-left:2px}
+.cve-listed{color:#f57c00;font-weight:600}
+.cve-listed sup{font-size:10px;color:#f57c00;margin-left:2px}
 .attack-badge{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:600;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:#1a1a2e;border:1px solid #4a4a8a;color:#a0a0ff;white-space:nowrap;text-decoration:none}
 .attack-badge:hover{background:#2a2a4e;border-color:#6a6aaa;color:#c0c0ff;text-decoration:none}
 .meta{color:var(--muted);font-size:12px;margin-top:2px}
