@@ -55,6 +55,14 @@ export async function buildHtmlReport({ host, whenIso, model, md, cveMarks = nul
   try {
     const { default: MarkdownIt } = await import('markdown-it');
     const mdIt = new MarkdownIt({ html: false, linkify: true, breaks: false, typographer: true });
+    // (gz) An image in the AI text is never loaded: opening the report would fetch the address the model wrote, and text
+    // from the scanned host reaches the prompt, so that address can carry scan data. Render its alt text and its address
+    // as text instead (tests/report_html_no_remote_image.test.mjs).
+    mdIt.renderer.rules.image = (tokens, idx, options, env, self) => {
+      const t = tokens[idx];
+      const alt = self.renderInlineAsText(t.children || [], options, env);
+      return mdIt.utils.escapeHtml(`[image not loaded${alt ? `: ${alt}` : ''}] ${t.attrGet('src') || ''}`);
+    };
     render = (s) => mdIt.render(String(s || ''));
   } catch {
     const escHtml = (s) => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');

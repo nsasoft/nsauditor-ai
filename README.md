@@ -171,7 +171,7 @@ Results land in `./out/<host>_<timestamp>/` (two scans of one host whose plugin 
 | `scan_response_ai_system_prompt.txt` | System prompt sent to AI, the Pro/Enterprise intelligence block included (from Community 1.0.0) |
 | `scan_response_ai.json` | Raw AI API response as the provider sent it, with one top-level key added, `nsauditorMeta`; from Community 1.7.0 its `nsauditorMeta.cveCheck` records the CVE ids the check marked, when the response names a CVE id |
 | `scan_response_ai.txt` | AI conclusion (markdown). From Community 1.7.0 a CVE id that is not one of the scan's CVE findings is marked where it stands, and the conclusion opens with a notice that names it |
-| `scan_response_ai.html` | Styled HTML report with CVE links and badges. From Community 1.7.0 a marked CVE id is shown in amber or red and the report adds no NVD link to it |
+| `scan_response_ai.html` | Styled HTML report with CVE links and badges. From Community 1.7.0 a marked CVE id is shown in amber or red and the report adds no NVD link to it. An image the model writes is shown as its alt text and address, never loaded |
 | `scan_results.sarif.json` | SARIF 2.1 — only with `--output-format sarif` (renamed `scan_<host>.sarif.json` for multi-host runs) |
 | `scan_results.csv` | CSV — only with `--output-format csv` |
 | `scan_report.md` | GitHub-flavored Markdown report — only with `--output-format md` (or `markdown`) |
