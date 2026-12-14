@@ -96,12 +96,9 @@ test('(fr) C1 control: a marked id is matched whole, never as the prefix of a lo
   assert.equal(nvdAnchorsFor(html, LONGER).length, 1, 'the link to the longer, unmarked id survives');
 });
 
-test('(fr) control: a link to another address that holds a marked id stays (the ruling names NVD links)', async () => {
-  const href = `https://www.cve.org/CVERecord?id=${RED}`;
-  const { html, record } = await render(`See [cve.org](${href}).`);
-  assert.ok(record.notScanFindings.includes(RED), 'precondition');
-  assert.ok(anchors(html).some(([h]) => h.includes('www.cve.org') && h.includes(RED)), 'the cve.org link survives');
-});
+// RETIRED 2026-12-14 by (ha) (operator, "the CVE rule: yes"): the control "a link to another address that holds a marked id
+// stays (the ruling names NVD links)" pinned (fr)'s NVD-only scope. A cve.org link holding a marked id is now removed;
+// tests/report_html_marked_any_site_unlink.test.mjs drives that form and the other sites.
 
 test('(fr) control: an ordinary bare URL is still linked', async () => {
   const { html } = await render(`Vendor advisory: https://example.com/advisory and ${RED}.`);

@@ -123,22 +123,20 @@ export async function buildHtmlReport({ host, whenIso, model, md, cveMarks = nul
     for (const k of KINDS) {
       out = out.replace(new RegExp(`<a\\b[^>]*>(<span class="${k.cls}" title="${escRe(k.title)}">[^<]*<sup>${k.sup}</sup></span>)</a>`, 'g'), '$1');
     }
-    // (fr) Operator ruling 2026-12-13: a link the model wrote to an nvd.nist.gov address that holds a marked id is removed
-    // too, whatever its text (other words, the id plus words, the address itself, a reference-style link), and the link's
-    // text stays. C1 (architect, on 5981aaa): the address is PARSED, not matched as a path, so a subdomain, a port, an
-    // encoded id, NVD's older address form, a search and the API are the same case. An id is matched whole, so a marked
-    // id never matches the prefix of a longer one. An address that does not parse, and any other site, are left as written.
+    // (fr) Operator ruling 2026-12-13, widened by (ha) 2026-12-14 ("the CVE rule: yes"): a link the model wrote whose
+    // address holds a marked id is removed, whatever its text (other words, the id plus words, the address itself, a
+    // reference-style link) and whatever the site (NVD, cve.org, MITRE, an advisory search, a vendor page), and the link's
+    // text stays. The address is read percent-decoded, so an encoded id, a port, a trailing dot on the host and a
+    // scheme-relative address are the same case. An id is matched whole, so a marked id never matches the prefix of a
+    // longer one. A link whose address holds no marked id is left as written.
     const ID_IN_ADDRESS = /CVE-\d{4}-\d{4,7}(?!\d)/g;
-    const nvdAddressHoldsMarkedId = (rawHref) => {
+    const addressHoldsMarkedId = (rawHref) => {
       const href = rawHref.replace(/&amp;/g, '&');
-      let host;
-      try { host = new URL(href).hostname.toLowerCase(); } catch { return false; }
-      if (host !== 'nvd.nist.gov' && !host.endsWith('.nvd.nist.gov')) return false;
       let decoded = href;
       try { decoded = decodeURIComponent(href); } catch { /* a malformed escape: read the address as written */ }
       return (normId(decoded).match(ID_IN_ADDRESS) ?? []).some((id) => KINDS.some((kind) => kind.ids.has(id)));
     };
-    out = out.replace(/<a\b[^>]*\bhref="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi, (m, href, inner) => (nvdAddressHoldsMarkedId(href) ? inner : m));
+    out = out.replace(/<a\b[^>]*\bhref="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi, (m, href, inner) => (addressHoldsMarkedId(href) ? inner : m));
     return out;
   };
 
