@@ -169,9 +169,9 @@ Results land in `./out/<host>_<timestamp>/` (two scans of one host whose plugin 
 | `scan_conclusion_raw.html` | Admin RAW HTML with filters and full detail |
 | `scan_response_ai_payload.json` | Redacted payload sent to AI |
 | `scan_response_ai_system_prompt.txt` | System prompt sent to AI, the Pro/Enterprise intelligence block included (from Community 1.0.0) |
-| `scan_response_ai.json` | Raw AI API response, unchanged; from Community 1.7.0 `nsauditorMeta.cveCheck` beside it records the CVE ids the check marked, when the response names a CVE id |
-| `scan_response_ai.txt` | AI conclusion (markdown). From Community 1.7.0 a CVE id that is not one of the scan's CVE findings is marked where it stands, and the text opens with a notice that names it |
-| `scan_response_ai.html` | Styled HTML report with CVE links and badges. From Community 1.7.0 a marked CVE id is shown in amber or red and is not linked to NVD |
+| `scan_response_ai.json` | Raw AI API response as the provider sent it, with one top-level key added, `nsauditorMeta`; from Community 1.7.0 its `nsauditorMeta.cveCheck` records the CVE ids the check marked, when the response names a CVE id |
+| `scan_response_ai.txt` | AI conclusion (markdown). From Community 1.7.0 a CVE id that is not one of the scan's CVE findings is marked where it stands, and the conclusion opens with a notice that names it |
+| `scan_response_ai.html` | Styled HTML report with CVE links and badges. From Community 1.7.0 a marked CVE id is shown in amber or red and the report adds no NVD link to it |
 | `scan_results.sarif.json` | SARIF 2.1 — only with `--output-format sarif` (renamed `scan_<host>.sarif.json` for multi-host runs) |
 | `scan_results.csv` | CSV — only with `--output-format csv` |
 | `scan_report.md` | GitHub-flavored Markdown report — only with `--output-format md` (or `markdown`) |
@@ -784,7 +784,7 @@ The AI provider's redirects are not followed (since Community 1.4.1): if the pro
 
 **Providers:** OpenAI (default model `gpt-6-luna` from Community 1.0.0; set `OPENAI_MODEL` for another), Anthropic Claude (Sonnet/Opus), Ollama (fully local). Setup, exactly what is sent and what is written: [docs/openai.md](./docs/openai.md).
 
-**CVE ids in the AI text (from Community 1.7.0).** The AI text may name only the scan's own CVE findings: the ids the engine attributed to a service (the Enterprise finding queue's `evidence.cve`, or a CVE field on a service), read from those records and never from text. Every prompt mode tells the model so; that is an instruction to the model, not a guarantee. A deterministic check then runs on the response before any file is written. It marks every other CVE id where it stands, `[listed by the scan, not attributed]` for an id a coverage-gap note names and `[not a scan finding]` for any other, and opens the text with a notice naming them. The HTML report shows a marked id in amber or red and links it nowhere. The check does not judge whether a CVE the scan found applies to the version shown, and an id written in a non-standard form is not seen. Details: [docs/openai.md](./docs/openai.md), "CVE ids in the AI text".
+**CVE ids in the AI text (from Community 1.7.0).** The AI text may name only the scan's own CVE findings: the ids the engine attributed to a service (the Enterprise finding queue's `evidence.cve`, or a CVE field on a service), read from those records and never from text. Every prompt mode tells the model so; that is an instruction to the model, not a guarantee. A deterministic check then runs on the response before any file is written. It marks every other CVE id where it stands, `[listed by the scan, not attributed]` for an id a coverage-gap note names and `[not a scan finding]` for any other, and opens the text with a notice naming them. An id inside a link target the model wrote is left as written, so that link still works; the notice still names it. The HTML report shows a marked id in amber or red and adds no NVD link to it; a link the model wrote whose address holds the id stays. The check does not judge whether a CVE the scan found applies to the version shown, and an id written in a non-standard form is not seen. Details: [docs/openai.md](./docs/openai.md), "CVE ids in the AI text".
 
 **What changes by tier is the prompt content, not the provider:**
 
