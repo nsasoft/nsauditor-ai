@@ -27,6 +27,18 @@ function discoverWsDiscoveryDevices(targetHost, timeout = 5000) {
   return new Promise((resolve, reject) => {
     const client = dgram.createSocket('udp4');
     const devices = [];
+    // Settle ONCE: clear the timer and close the socket a single time on whichever path ends discovery first. A failed
+    // send (ENETUNREACH on a network with no default route) used to close and reject, and the uncleared timer then
+    // called close() again: Node threw ERR_SOCKET_DGRAM_NOT_RUNNING from the timer and the whole scan exited 1.
+    let settled = false;
+    let timer = null;
+    const finish = (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { client.close(); } catch { /* already closed */ }
+      if (err) reject(err); else resolve(devices);
+    };
     const knownAddresses = new Set();
     const probeMessageId = `urn:uuid:${crypto.randomUUID()}`;
     const includeNonMatched = /^(1|true|yes|on)$/i.test(String(process.env.WSD_INCLUDE_NON_MATCHED || ""));
@@ -107,8 +119,7 @@ function discoverWsDiscoveryDevices(targetHost, timeout = 5000) {
 
     client.on('error', (err) => {
       dlog("WS-Discovery client error:", err.message);
-      client.close();
-      reject(err);
+      finish(err);
     });
 
     client.bind(() => {
@@ -121,21 +132,18 @@ function discoverWsDiscoveryDevices(targetHost, timeout = 5000) {
         client.send(buffer, multicastPort, multicastAddress, (err) => {
           if (err) {
             dlog("Failed to send WS-Discovery probe:", err.message);
-            client.close();
-            reject(err);
+            finish(err);
           }
         });
       } catch (err) {
         dlog("Error setting up WS-Discovery client:", err.message);
-        client.close();
-        reject(err);
+        finish(err);
       }
     });
 
-    setTimeout(() => {
+    timer = setTimeout(() => {
       dlog(`WS-Discovery timeout reached, found ${devices.length} devices`);
-      client.close();
-      resolve(devices);
+      finish();
     }, timeout);
   });
 }

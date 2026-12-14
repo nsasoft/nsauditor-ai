@@ -82,6 +82,9 @@ test("What's New is the headline only: three points, the install line, a CHANGEL
   assert.match(wn, /^2\. \*\*/m);
   assert.match(wn, /`--internal`/);
   assert.match(wn, /DNS-SD discovery failed/);
+  // The WS-Discovery plugin ended the same scan once DNS-SD no longer did (field run 2026-12-14, the packed 1.7.0).
+  assert.match(wn, /WS-Discovery scan failed/);
+  assert.match(wn, /measured on a Docker `--internal` network/);
   assert.match(wn, /scanned no host[^.]*exits 2/);
   // Point 3, banners and the count. The heading names the three scanners: other plugins still write their own text
   // into a banner (db_scanner's "TDS (no response)"; tests/banner_write_site_census.test.mjs), so "banners hold what the
@@ -136,4 +139,12 @@ test('the 1.7.0 CHANGELOG heading scopes the banner change to three scanners (ar
   assert.ok(heading, 'no 1.7.0 heading in CHANGELOG.md');
   assert.match(heading, /three scanners no longer put their own placeholder text in a banner/);
   assert.doesNotMatch(heading, /banners hold what the port sent/i);
+});
+
+test('the 1.7.0 CHANGELOG carries the WS-Discovery double-close fix as its own PATCH entry (field run 2026-12-14)', () => {
+  const log = readFileSync(join(ROOT, 'CHANGELOG.md'), 'utf8');
+  const sec = log.slice(log.indexOf('## 1.7.0 ('), log.indexOf('## 1.6.0'));
+  assert.match(sec, /^- \*\*A scan no longer ends when the WS-Discovery probe cannot be sent \(PATCH /m);
+  assert.match(sec, /ERR_SOCKET_DGRAM_NOT_RUNNING/);
+  assert.match(sec, /tests\/wsd_send_error_no_crash\.test\.mjs/);
 });
