@@ -115,12 +115,22 @@ export async function buildHtmlReport({ host, whenIso, model, md, cveMarks = nul
     for (const k of KINDS) {
       out = out.replace(new RegExp(`<a\\b[^>]*>(<span class="${k.cls}" title="${escRe(k.title)}">[^<]*<sup>${k.sup}</sup></span>)</a>`, 'g'), '$1');
     }
-    // (fr) Operator ruling 2026-12-13: a link the model wrote to a marked id's NVD page is removed too, whatever its text
-    // (other words, the id plus words, the address itself, a reference-style link), and the link's text stays. http, a
-    // trailing slash, a query and a fragment address the same page. A link to any other address is left as written.
-    out = out.replace(
-      /<a\b[^>]*\bhref="https?:\/\/(?:www\.)?nvd\.nist\.gov\/vuln\/detail\/(CVE-\d{4}-\d{4,7})\/?(?:[?#][^"]*)?"[^>]*>([\s\S]*?)<\/a>/gi,
-      (m, id, inner) => (KINDS.some((kind) => kind.ids.has(normId(id))) ? inner : m));
+    // (fr) Operator ruling 2026-12-13: a link the model wrote to an nvd.nist.gov address that holds a marked id is removed
+    // too, whatever its text (other words, the id plus words, the address itself, a reference-style link), and the link's
+    // text stays. C1 (architect, on 5981aaa): the address is PARSED, not matched as a path, so a subdomain, a port, an
+    // encoded id, NVD's older address form, a search and the API are the same case. An id is matched whole, so a marked
+    // id never matches the prefix of a longer one. An address that does not parse, and any other site, are left as written.
+    const ID_IN_ADDRESS = /CVE-\d{4}-\d{4,7}(?!\d)/g;
+    const nvdAddressHoldsMarkedId = (rawHref) => {
+      const href = rawHref.replace(/&amp;/g, '&');
+      let host;
+      try { host = new URL(href).hostname.toLowerCase(); } catch { return false; }
+      if (host !== 'nvd.nist.gov' && !host.endsWith('.nvd.nist.gov')) return false;
+      let decoded = href;
+      try { decoded = decodeURIComponent(href); } catch { /* a malformed escape: read the address as written */ }
+      return (normId(decoded).match(ID_IN_ADDRESS) ?? []).some((id) => KINDS.some((kind) => kind.ids.has(id)));
+    };
+    out = out.replace(/<a\b[^>]*\bhref="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi, (m, href, inner) => (nvdAddressHoldsMarkedId(href) ? inner : m));
     return out;
   };
 
@@ -144,9 +154,9 @@ export async function buildHtmlReport({ host, whenIso, model, md, cveMarks = nul
   const linkifyBareUrls = (html) =>
     html.replace(/(>[^<]*?)\b(https?:\/\/[^\s<>"')]+)\b/g, (m, pre, u, offset) => {
       if (!/^https?:\/\//i.test(u)) return `${pre}${u}`;
-      // (fr) An address a marked id's span cut short (the model's bare NVD URL, unlinked above) is not linked again:
-      // its cut-off form would point at NVD with the id dropped.
-      if (/^\/?<span class="cve-(?:unverified|listed)"/.test(html.slice(offset + m.length, offset + m.length + 48))) return m;
+      // (fr) An address that runs straight on into a marked id's span (the model's bare NVD URL, unlinked above) is not
+      // linked again: its cut-off form would point at the site with the id dropped.
+      if (/^[^\s<>"')]*<span class="cve-(?:unverified|listed)"/.test(html.slice(offset + m.length, offset + m.length + 200))) return m;
       const safeU = escAttr(u);
       return `${pre}<a href="${safeU}" target="_blank" rel="noopener noreferrer">${safeU}</a>`;
     });

@@ -24,7 +24,7 @@ const aiSection = () => {
 // 2026-12-13, "Unlink it, after 1.7.0"): the HTML report removes a model-written link to a marked id's NVD page, so the
 // sentence no longer says the link still works, and the removal sentence is pinned beside it.
 const LINK_TARGET_LIMIT = 'An id inside a link target the model wrote is left as written in the text, and the notice still names it.';
-const NVD_LINK_REMOVED = "it also removes a link the model wrote to that id's NVD page, keeping the link's text. A link to any other address that holds the id stays.";
+const NVD_LINK_REMOVED = "it also removes a link the model wrote to an nvd.nist.gov address that holds the id, keeping the link's text. A link to any other site stays.";
 
 test('(eo) the scan_response_ai.json row names nsauditorMeta.cveCheck and says the file is the response with one key added', () => {
   const row = fileRow('scan_response_ai.json');
