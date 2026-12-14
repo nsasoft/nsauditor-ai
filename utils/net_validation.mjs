@@ -9,7 +9,9 @@
 // value, so every IPv6 spelling of one address agrees and IPv4 rules also match the IPv4-mapped
 // form — after canonicalising the input, and the resolver checks EVERY answer.
 //
-// Stated limit: NAT64 (64:ff9b::/96) addresses that embed a blocked IPv4 are not classified.
+// (dg), 1.7.0: an address in the NAT64 well-known prefix 64:ff9b::/96 (RFC 6052) is classified as the IPv4 address it
+// embeds (unwrapNat64). Stated limit: 64:ff9b:1::/48 (RFC 8215 local-use) and operator-chosen NAT64 prefixes place the
+// IPv4 address by their prefix length and are not unwrapped (tests/net_guard_aws_nat64_all_refused.test.mjs).
 
 import dns from 'node:dns/promises';
 import net from 'node:net';
@@ -24,11 +26,14 @@ ALWAYS.addSubnet('127.0.0.0', 8, 'ipv4');          // loopback
 ALWAYS.addSubnet('0.0.0.0', 8, 'ipv4');            // "this network" / unspecified
 ALWAYS.addSubnet('169.254.0.0', 16, 'ipv4');       // link-local, incl. 169.254.169.254 (AWS/GCP/Azure metadata)
 ALWAYS.addAddress('100.100.100.200', 'ipv4');      // Alibaba Cloud metadata (inside 100.64/10)
+ALWAYS.addAddress('192.0.0.192', 'ipv4');          // (dg) Oracle Cloud metadata (inside 192.0.0.0/24, not global per IANA)
 ALWAYS.addAddress('::1', 'ipv6');                  // loopback
 ALWAYS.addAddress('::', 'ipv6');                   // unspecified
 ALWAYS.addSubnet('::', 96, 'ipv6');                // IPv4-compatible (::a.b.c.d), deprecated — BlockList misses ::127.0.0.1 without it
 ALWAYS.addSubnet('fe80::', 10, 'ipv6');            // link-local, the whole /10
-ALWAYS.addAddress('fd00:ec2::254', 'ipv6');        // AWS IMDS over IPv6 (inside fc00::/7)
+// (df) AWS's instance-service addresses over IPv6 (inside fc00::/7): ::254 metadata, ::253 DNS, ::123 time, ::23 EKS Pod
+// Identity (pods ask it for credentials; the twin of 169.254.170.23). AWS-2025-021 calls them reserved for EC2: the whole /32.
+ALWAYS.addSubnet('fd00:ec2::', 32, 'ipv6');
 
 // Refused unless the operator allows all hosts: private and shared address space.
 const PRIVATE = new net.BlockList();
@@ -128,8 +133,9 @@ function literalOf(input, liberalZone) {
  * @returns {'always'|'private'|null}
  */
 export function classifyAddress(ip) {
-  const addr = literalOf(ip, true);   // the lenient zone strip: see literalOf
-  if (!addr) return null;
+  const lit = literalOf(ip, true);   // the lenient zone strip: see literalOf
+  if (!lit) return null;
+  const addr = unwrapNat64(lit) ?? lit;
   const type = net.isIP(addr) === 6 ? 'ipv6' : 'ipv4';
   if (ALWAYS.check(addr, type)) return 'always';
   if (PRIVATE.check(addr, type)) return 'private';
@@ -149,7 +155,11 @@ export function classifyAddress(ip) {
 // (private, shared, unique local, loopback); no for link-local, a metadata endpoint or an unspecified address — the CLI's
 // NSA_ALLOW_ALL_HOSTS admits those too, and an AI caller that reads the hint could set it (hazard (a)).
 const KIND_LISTS = [
-  ['metadata', 'a cloud metadata endpoint', false, [['169.254.169.254', 32, 'ipv4'], ['100.100.100.200', 32, 'ipv4'], ['fd00:ec2::254', 128, 'ipv6']]],
+  ['metadata', 'a cloud metadata endpoint', false, [['169.254.169.254', 32, 'ipv4'], ['100.100.100.200', 32, 'ipv4'], ['192.0.0.192', 32, 'ipv4'],
+    ['fd00:ec2::254', 128, 'ipv6']]],
+  // (df): the rest of fd00:ec2::/32 is named as what AWS documents there, never as a unique local address with a command.
+  ['metadata', 'an AWS instance service endpoint (fd00:ec2::/32: instance metadata, Pod Identity credentials, DNS, time)', false,
+    [['fd00:ec2::', 32, 'ipv6']]],
   ['loopback', 'a loopback address (this machine)', true, [['127.0.0.0', 8, 'ipv4'], ['::1', 128, 'ipv6']]],
   ['unspecified', 'an unspecified address', false, [['0.0.0.0', 8, 'ipv4'], ['::', 128, 'ipv6']]],
   ['link-local', 'a link-local address', false, [['169.254.0.0', 16, 'ipv4'], ['fe80::', 10, 'ipv6']]],
@@ -170,10 +180,36 @@ const KIND_LISTS = [
  */
 export function describeBlockedAddress(ip) {
   if (classifyAddress(ip) === null) return null;
-  const addr = literalOf(ip, true);
+  const lit = literalOf(ip, true);
+  const v4 = unwrapNat64(lit);
+  const addr = v4 ?? lit;
   const type = net.isIP(addr) === 6 ? 'ipv6' : 'ipv4';
   const hit = KIND_LISTS.find((k) => k.list.check(addr, type));
-  return hit ? { kind: hit.kind, phrase: hit.phrase, fix: hit.fix } : { kind: 'blocked', phrase: 'in a blocked address range', fix: false };
+  if (!hit) return { kind: 'blocked', phrase: 'in a blocked address range', fix: false };
+  return { kind: hit.kind, phrase: v4 ? `the NAT64 address of ${v4}, ${hit.phrase}` : hit.phrase, fix: hit.fix };
+}
+
+// (dg): the NAT64 well-known prefix (RFC 6052 §2.1). Its last 32 bits ARE an IPv4 address that a NAT64 gateway connects to,
+// so 64:ff9b::a9fe:a9fe reaches 169.254.169.254.
+const NAT64_WKP = new net.BlockList();
+NAT64_WKP.addSubnet('64:ff9b::', 96, 'ipv6');
+
+/**
+ * The IPv4 address an address in 64:ff9b::/96 embeds, dotted; null for any other address (an IPv4 address included).
+ * @param {string|null} addr  a literal as literalOf returns it (no zone)
+ * @returns {string|null}
+ */
+function unwrapNat64(addr) {
+  if (!addr || net.isIP(addr) !== 6 || !NAT64_WKP.check(addr, 'ipv6')) return null;
+  let s = addr.toLowerCase();
+  const dotted = /^(.*:)(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(s);
+  if (dotted) return `${+dotted[2]}.${+dotted[3]}.${+dotted[4]}.${+dotted[5]}`;
+  const [head, tail] = s.split('::');
+  const h = head ? head.split(':') : [];
+  const t = tail === undefined ? null : (tail ? tail.split(':') : []);
+  const words = (t === null ? h : [...h, ...Array(8 - h.length - t.length).fill('0'), ...t]).map((x) => parseInt(x, 16));
+  const [hi, lo] = words.slice(6);
+  return `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
 }
 
 export function isBlockedIp(ip) {
