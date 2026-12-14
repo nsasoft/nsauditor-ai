@@ -20,8 +20,11 @@ const aiSection = () => {
   const end = README.indexOf('\n## ', start + 1);
   return README.slice(start, end < 0 ? undefined : end);
 };
-// C1 (architect, on 07a4922): an id inside a link target the model wrote is left as written, so the link still works.
-const LINK_TARGET_LIMIT = 'An id inside a link target the model wrote is left as written, so that link still works; the notice still names it.';
+// C1 (architect, on 07a4922): an id inside a link target the model wrote is left as written. (fr) (operator ruling
+// 2026-12-13, "Unlink it, after 1.7.0"): the HTML report removes a model-written link to a marked id's NVD page, so the
+// sentence no longer says the link still works, and the removal sentence is pinned beside it.
+const LINK_TARGET_LIMIT = 'An id inside a link target the model wrote is left as written in the text, and the notice still names it.';
+const NVD_LINK_REMOVED = "it also removes a link the model wrote to that id's NVD page, keeping the link's text. A link to any other address that holds the id stays.";
 
 test('(eo) the scan_response_ai.json row names nsauditorMeta.cveCheck and says the file is the response with one key added', () => {
   const row = fileRow('scan_response_ai.json');
@@ -56,11 +59,12 @@ test('(eo) the AI Analysis section names both marks as the code writes them, and
 test('(eo) C1: the section states the link-target limit and never says a marked id is linked nowhere', () => {
   const section = aiSection();
   assert.ok(section.includes(LINK_TARGET_LIMIT), 'the link-target limit sentence is missing');
-  assert.match(section, /adds no NVD link to it; a link the model wrote whose address holds the id stays/);
+  assert.ok(section.includes(`adds no NVD link to it; ${NVD_LINK_REMOVED}`), 'the removal sentence is missing');
+  assert.doesNotMatch(section, /link still works/);
   assert.doesNotMatch(section, /links it nowhere/);
 });
 
-test('(eo) C1, driven: an id in a model-written link target is named by the notice and its href survives, as the README says', async () => {
+test('(eo) C1 + (fr), driven: an id in a model-written link target is named by the notice and its NVD link is removed, as the README says', async () => {
   const id = 'CVE-2021-9999';
   const href = `https://nvd.nist.gov/vuln/detail/${id}`;
   const checked = checkAiCveIds({ text: `See the [NVD entry](${href}).`, engineIds: [], listedIds: [] });
@@ -68,7 +72,8 @@ test('(eo) C1, driven: an id in a model-written link target is named by the noti
   assert.ok(checked.notice && checked.notice.includes(id), 'the notice names the id');
   const html = await buildHtmlReport({ host: 'h', whenIso: '2026-12-13T00:00:00.000Z', model: 'm',
     md: `> ${checked.notice}\n\n${checked.text}`, cveMarks: checked.record });
-  // If the product ever unlinks it, this leg turns red, and the README's limit sentence must change with it.
-  assert.ok(html.includes(`href="${href}"`), 'the model-written link to the id survives in the HTML');
-  assert.ok(README.includes(LINK_TARGET_LIMIT), 'the README states the limit this behaviour shows');
+  // (fr) Until 1.7.0 this link survived; if it ever survives again, this leg turns red and the README must say so.
+  assert.ok(!html.includes(`href="${href}"`), 'the model-written link to the id is removed from the HTML');
+  assert.ok(html.includes('NVD entry'), "the link's text stays");
+  assert.ok(README.includes(LINK_TARGET_LIMIT) && README.includes(NVD_LINK_REMOVED), 'the README states the behaviour this leg shows');
 });

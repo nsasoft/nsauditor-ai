@@ -101,10 +101,12 @@ names the id but attributes it to nothing; such an id is its own class, "listed 
   removed, so the line keeps its CVE ids. Only the check writes these. When it removed anything, its notice says so
   and says to read the findings from the scan's own report. It then marks every CVE id in the text that is not one of
   the scan's CVE findings where it stands: `[listed by the scan, not attributed]` for a listed id,
-  `[not a scan finding]` for any other. An id inside a link target is left as written, so that the link still works,
-  and is still counted. A notice above the text names each marked id and says when the scan had no CVE findings at
-  all. The HTML report takes the verdict from the check as data, never from text. An id the check marked is shown in
-  red (not a scan finding) or amber (listed by the scan) and is not linked; every other id links to NVD.
+  `[not a scan finding]` for any other. An id inside a link target is left as written in the text, and is still
+  counted. A notice above the text names each marked id and says when the scan had no CVE findings at all. The HTML
+  report takes the verdict from the check as data, never from text. An id the check marked is shown in red (not a
+  scan finding) or amber (listed by the scan) and is not linked: a link the model wrote to its NVD page is removed
+  and the link's text kept, whatever that text is, while a link to any other address that holds the id stays. Every
+  other id links to NVD.
   `scan_response_ai.json` keeps the provider's response unchanged, as the record of what the model said. It adds
   `nsauditorMeta.cveCheck`, which holds `engineCveIds` (how many CVE findings the scan had), `responseCveIds`,
   `notScanFindings`, `listedNotAttributed` and `modelMarksRemoved`. The value printed as `ai_conclusion` is the checked
