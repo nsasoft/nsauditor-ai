@@ -1584,9 +1584,10 @@ export const ENGINE_GAP_CLASS_KIND = Object.freeze({
   offline_store_no_match: 'lookup-failed',
   cpe_map_miss: 'lookup-failed',
   no_version_detected: 'lookup-failed',
-  // 1.7.0 (board (ep)), a FORWARD classification: the service sent a banner and no product was identified in it, so no
-  // lookup ran for the port. Nothing in this release, and no released Enterprise, writes it; it is classified now so the
-  // delta reads it when an Enterprise that writes it ships (tests/scan_delta_banner_not_identified.test.mjs).
+  // 1.7.0 (board (ep)), a FORWARD classification: the service answered and the scan identified no product in what it
+  // collected, so no lookup ran for the port. Nothing in this release, and no released Enterprise, writes it; it is
+  // classified now so the delta reads it when an Enterprise that writes it ships
+  // (tests/scan_delta_banner_not_identified.test.mjs).
   banner_not_identified: 'lookup-failed',
   truncated_low_severity_cves: 'note',      // a COVERAGE NOTE: the lookup worked and some LOW rows were folded
   // 1.3.0 (B6-4b): the lookup worked; NVD lists ONE CVE for the product only at version NA, which no banner can decide. A
