@@ -24,7 +24,8 @@ const aiSection = () => {
 // 2026-12-13, "Unlink it, after 1.7.0"): the HTML report removes a model-written link to a marked id's NVD page, so the
 // sentence no longer says the link still works, and the removal sentence is pinned beside it.
 const LINK_TARGET_LIMIT = 'An id inside a link target the model wrote is left as written in the text, and the notice still names it.';
-const NVD_LINK_REMOVED = "it also removes a link the model wrote to an nvd.nist.gov address that holds the id, keeping the link's text. A link to any other site stays.";
+// (ha) 2026-12-14: widened from nvd.nist.gov to any site; the old sentence ended "A link to any other site stays."
+const NVD_LINK_REMOVED = "it also removes a link the model wrote whose address holds the id, on any site (NVD, cve.org, MITRE, an advisory search, a vendor page), keeping the link's text.";
 
 test('(eo) the scan_response_ai.json row names nsauditorMeta.cveCheck and says the file is the response with one key added', () => {
   const row = fileRow('scan_response_ai.json');
@@ -75,5 +76,10 @@ test('(eo) C1 + (fr), driven: an id in a model-written link target is named by t
   // (fr) Until 1.7.0 this link survived; if it ever survives again, this leg turns red and the README must say so.
   assert.ok(!html.includes(`href="${href}"`), 'the model-written link to the id is removed from the HTML');
   assert.ok(html.includes('NVD entry'), "the link's text stays");
+  // (ha): the same for another site, as the README now says.
+  const other = `https://www.cve.org/CVERecord?id=${id}`;
+  const c2 = checkAiCveIds({ text: `See the [record](${other}).`, engineIds: [], listedIds: [] });
+  const html2 = await buildHtmlReport({ host: 'h', whenIso: '2026-12-13T00:00:00.000Z', model: 'm', md: c2.text, cveMarks: c2.record });
+  assert.ok(!html2.includes(`href="${other}"`) && html2.includes('record'), 'the cve.org link is removed and its text stays');
   assert.ok(README.includes(LINK_TARGET_LIMIT) && README.includes(NVD_LINK_REMOVED), 'the README states the behaviour this leg shows');
 });
