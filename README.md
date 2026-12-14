@@ -40,15 +40,15 @@ Scan → Analyze → Prioritize → Track → Act
 
 ## What's New
 
-**Latest: CE 1.6.0 + Enterprise 2.6.0 (2026-12-13).** Three changes lead this release:
+**Latest: CE 1.7.0 (2026-12-13).** Three changes lead this release:
 
-1. **No silent PASS (Enterprise 2.6.0).** In all eight frameworks, a control none of whose mapped scanners and analyses ran in the scan now reads FAIL, labelled "evidence gap, NOT a control pass". Each report's headline splits its FAIL count into controls that fail on findings and controls not evidenced in the scan.
-2. **The NIST SP 800-171 report walks every requirement (Enterprise 2.6.0).** It goes through all 110 Rev 2 requirements in order. For the 51 it maps, it says what the mapping can supply, what this scan produced and what still needs a person (a list it does not present as complete); for the other 59 it gives the reason. It is worded as NIST SP 800-171 evidence substrate for CMMC Level 2 preparation.
-3. **The offline switch and the signature are now enforced on the GRC push.** A compliance scan with a GRC push configured is refused under `NSAUDITOR_OFFLINE_ONLY=1` (Enterprise 2.6.0), and `grc push --from` refuses a folder with no pack signature unless you pass `--allow-unsigned` (Community 1.6.0).
+1. **The AI text may name only the scan's own CVE findings.** Every prompt mode tells the model to name a CVE id only when it is one of the scan's CVE findings; those are instructions to the model, not a guarantee. A check then marks every other CVE id where it stands, opens the text with a notice naming them and records them in `scan_response_ai.json` (`nsauditorMeta.cveCheck`), and the HTML report shows a marked id in amber or red and adds no NVD link to it. What the check does not see is in [AI Analysis](#ai-analysis).
+2. **A scan on a network with no default route now finishes.** On a Docker `--internal` network the DNS-SD plugin's multicast query could not be sent, and the scan ended with exit 1 and no finish time. The plugin now records one "DNS-SD discovery failed" row and the scan continues. A multi-host scan that scanned no host, because every host was refused or unresolved, exits 2.
+3. **Banners hold what the port sent, and the count is of open services.** The TLS, OpenSearch and DNS scanners no longer put their own placeholder text in a service banner. The FTP banner check reads a version with a letter suffix, such as ProFTPD 1.3.4b, so a CPE is built and the CVE lookup can run. The markdown report's "Services detected" counts open services only.
 
-Community 1.6.0 also lists the findings a service check records on the service row in the executive report and `report --since`, and fixes the TLS Scanner, the MCP Scanner and Ping Checker.
+Community 1.7.0 also refuses AWS's IPv6 instance-service range `fd00:ec2::/32`, Oracle Compute Classic's metadata address and NAT64 spellings of blocked addresses, and corrects the README and the Enterprise plugin catalogue against the code.
 
-Install both: `npm install -g nsauditor-ai@latest @nsasoft/nsauditor-ai-ee@latest` (Node.js 24.24.0 or newer). Enterprise 2.6.0 accepts Community 1.3.0 or newer, but `--allow-unsigned`, the Community fixes above and Enterprise's MTTR hold on a weak TLS version a later scan did not measure need Community 1.6.0. Plugin counts are unchanged at 27 Community + 29 Enterprise. Every change, and what each does not cover, is in the [CHANGELOG](./CHANGELOG.md).
+Install: `npm install -g nsauditor-ai@latest @nsasoft/nsauditor-ai-ee@latest` (Node.js 24.24.0 or newer; Enterprise needs a licence). Enterprise 2.6.0 accepts Community 1.3.0 or newer. Plugin counts are unchanged at 27 Community + 29 Enterprise. Every change, and what each does not cover, is in the [CHANGELOG](./CHANGELOG.md).
 
 ## Editions
 

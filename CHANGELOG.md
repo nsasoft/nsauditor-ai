@@ -6,7 +6,7 @@ For Enterprise Edition release notes, see [`@nsasoft/nsauditor-ai-ee`](https://w
 
 ---
 
-## Unreleased
+## 1.7.0 (2026-12-13) — the AI text may name only the scan's own CVE findings, and a check marks any other id and records it in `nsauditorMeta.cveCheck`; a scan on a network with no default route finishes, and a multi-host scan that scanned no host exits 2; banners hold what the port sent, the FTP check reads letter-suffix versions, and "Services detected" counts open services only; the address guard refuses AWS's IPv6 instance-service range, Oracle Compute Classic's metadata address and NAT64 spellings; the delta classifies the `banner_not_identified` gap class
 
 - **The AI text may name only the scan's own CVE findings (MINOR under Enterprise's contract-v1 §9: `scan_response_ai.json` gains the field `nsauditorMeta.cveCheck`; the prompt rules and the marks in the text are text changes).** Until this release every prompt mode let the model name a CVE id whenever a product and version were in the payload, and nothing checked the response. So the "Confirmed Vulnerabilities" table could list CVE ids that no scan artifact held, taken from the model's memory, including ids whose published range does not cover the version shown. The HTML report showed every such id as a green NVD link. Two changes:
   - **The prompt.** Every prompt mode now tells the model to name a CVE id only when it is one of the scan's CVE findings, to put a coverage-gap note's id in the Leads table, and to recommend an update only where the payload shows the installed version, otherwise to recommend checking whether an update exists. These are instructions to the model, not a guarantee.

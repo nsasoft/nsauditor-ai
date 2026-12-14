@@ -68,26 +68,27 @@ test('Description is three sentences; Features carries eight bullets', () => {
 test("What's New is the headline only: three points, the install line, a CHANGELOG link", () => {
   const wn = section("## What's New");
   assert.ok(wn.split('\n').length <= 30, `What's New runs ${wn.split('\n').length} lines`);
-  assert.match(wn, /\*\*Latest: CE 1\.6\.0 \+ Enterprise 2\.6\.0/);
+  // Community 1.7.0 publishes on its own: the line names no Enterprise release beside it (operator's date, 2026-12-13).
+  assert.match(wn, /\*\*Latest: CE 1\.7\.0 \(2026-12-13\)\.\*\*/);
   assert.equal((wn.match(/^\d\. \*\*/gm) || []).length, 3, 'three numbered points');
-  // Point 1: the label, and "scanners and analyses" as the CHANGELOG says, not "scanners" alone.
-  assert.match(wn, /evidence gap, NOT a control pass/);
-  assert.match(wn, /mapped scanners and analyses/);
-  // Point 2: the matrix figures (data/compliance/nist-800-171.json coverageSummary: 2 covered + 49 partial; 59 out of scope)
-  // and the register, verbatim.
-  assert.match(wn, /110 Rev 2 requirements/);
-  assert.match(wn, /For the 51 it maps/);
-  assert.match(wn, /what still needs a person \(a list it does not present as complete\)/); // architect C3, fold (d)
-  assert.match(wn, /MTTR hold on a weak TLS version a later scan did not measure[^.]*need Community 1\.6\.0/); // architect nit
-  assert.match(wn, /other 59/);
-  assert.match(wn, /NIST SP 800-171 evidence substrate for CMMC Level 2 preparation/);
-  // Points 1 and 2 are Enterprise's: labelled so on a Community README.
-  assert.match(wn, /^1\. \*\*[^\n]*\(Enterprise 2\.6\.0\)/m);
-  assert.match(wn, /^2\. \*\*[^\n]*\(Enterprise 2\.6\.0\)/m);
-  // Point 3, with the release each half needs.
-  assert.match(wn, /NSAUDITOR_OFFLINE_ONLY=1/);
-  assert.match(wn, /--allow-unsigned/);
-  assert.match(wn, /Community 1\.6\.0/);
+  // Point 1, the CVE-id check: the field, the report's rule, the prompt's limit, and a pointer to the limits it keeps
+  // (trap 800: a compressed paragraph drops its limit sentences, so it points at them instead of restating them).
+  assert.match(wn, /^1\. \*\*[^\n]*CVE/m);
+  assert.match(wn, /`nsauditorMeta\.cveCheck`/);
+  assert.match(wn, /adds no NVD link to it/);
+  assert.match(wn, /instructions to the model, not a guarantee/);
+  assert.match(wn, /\]\(#ai-analysis\)/);
+  // Point 2, the scan that ended on a network with no default route, and the multi-host exit code.
+  assert.match(wn, /^2\. \*\*/m);
+  assert.match(wn, /`--internal`/);
+  assert.match(wn, /DNS-SD discovery failed/);
+  assert.match(wn, /scanned no host[^.]*exits 2/);
+  // Point 3, banners and the count.
+  assert.match(wn, /^3\. \*\*/m);
+  assert.match(wn, /ProFTPD 1\.3\.4b/);
+  assert.match(wn, /"Services detected" counts open services only/);
+  // The peer range is a fact of the published Enterprise package; nothing here says more than that.
+  assert.match(wn, /Enterprise 2\.6\.0 accepts Community 1\.3\.0 or newer/);
   assert.match(wn, /npm install -g nsauditor-ai@latest @nsasoft\/nsauditor-ai-ee@latest/);
   assert.match(wn, /\]\(\.\/CHANGELOG\.md\)/);
   // No account of who asked, and nothing internal.
