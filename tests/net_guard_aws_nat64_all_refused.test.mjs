@@ -21,8 +21,7 @@ import './helpers/no_operator_keychain.mjs';       // before cli.mjs: this file 
  * such host does (architect C1, C2 on cdf6593).
  *
  * DECLARED LIMITS, each driven below: 64:ff9b:1::/48 (RFC 8215 local-use NAT64) and operator-chosen NAT64 prefixes embed the
- * IPv4 address at a position set by their prefix length; they are not unwrapped. A multi-host run where SOME host was
- * scanned exits as before — not driven: it needs a scannable host. `--watch` is not changed (boarded).
+ * IPv4 address at a position set by their prefix length; they are not unwrapped. `--watch` is not changed (boarded (fl)).
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -138,4 +137,18 @@ test('(dg, C2) refused + unresolved covering every host exits 2; so do unresolve
   const names = run(['scan', '--host-file', path.join(d, 'names.txt'), '--plugins', '001', '--out', path.join(d, 'out2')]);
   assert.equal(names.status, 2, names.stderr.slice(-800));
   assert.match(names.stderr, /^\[ERROR\] no host was scanned: 0 refused by the address guard, 2 did not resolve$/m, names.stderr.slice(-800));
+});
+
+// The fourth quadrant of the exit (architect v559, the survivor `refusals + unresolved > 0`): a run where at least one host
+// WAS scanned exits as before — 0, the unresolved name one error entry, no "no host was scanned" line. Offline: the
+// loopback host is admitted by NSA_ALLOW_ALL_HOSTS=1.
+test('(dg, fourth quadrant) one host scanned and one unresolved: exit 0, one error entry, no "no host was scanned"', (t) => {
+  const d = tmp(t);
+  fs.writeFileSync(path.join(d, 'hosts.txt'), '127.0.0.1\nno-such-host.invalid\n');
+  const r = run(['scan', '--host-file', path.join(d, 'hosts.txt'), '--plugins', '001', '--out', path.join(d, 'out')], { NSA_ALLOW_ALL_HOSTS: '1' });
+  assert.equal(r.status, 0, r.stderr.slice(-800));
+  assert.doesNotMatch(r.stderr, /no host was scanned/);
+  const out = JSON.parse(r.stdout.slice(r.stdout.indexOf('{\n  "totalHosts"')).split('\n}\n')[0] + '\n}');
+  assert.deepEqual(out.results.filter((x) => x.error).map((x) => x.host), ['no-such-host.invalid']);
+  assert.equal(out.results.length, 2);
 });
