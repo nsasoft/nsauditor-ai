@@ -84,6 +84,11 @@ test("What's New is the headline only: the release's points, the install line, a
   assert.match(wn, /^2\. \*\*A link the model wrote to any site whose address holds a marked CVE id is removed\.\*\*/m);
   assert.match(wn, /percent-decoded/);
   assert.match(wn, /removed with its text kept/);
+  // What 1.7.0 did is stated as 1.7.0 shipped it: it unlinked any link whose whole text was the marked id, on any site
+  // (measured on `git archive v1.7.0`, architect [749b70] C1 on 40025d1); the nvd.nist.gov-only scope was an unreleased
+  // intermediate step, so it is never said of 1.7.0.
+  assert.match(wn, /1\.7\.0 removed such a link only when the link's whole text was the marked id\./);
+  assert.doesNotMatch(wn, /1\.7\.0 removed such a link only on nvd\.nist\.gov/);
   // Enterprise 2.7.0 is not published: the Community README does not announce it.
   assert.doesNotMatch(wn, /Enterprise 2\.7\.0/);
   // The peer range is a fact of the published Enterprise package; nothing here says more than that.
