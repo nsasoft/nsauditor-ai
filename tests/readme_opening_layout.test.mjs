@@ -65,34 +65,27 @@ test('Description is three sentences; Features carries eight bullets', () => {
   assert.ok(headingIndex("## What's New") < headingIndex('## Editions'), "What's New before the rest");
 });
 
-test("What's New is the headline only: three points, the install line, a CHANGELOG link", () => {
+test("What's New is the headline only: the release's points, the install line, a CHANGELOG link", () => {
   const wn = section("## What's New");
   assert.ok(wn.split('\n').length <= 30, `What's New runs ${wn.split('\n').length} lines`);
-  // Community 1.7.0 publishes on its own: the line names no Enterprise release beside it (operator's date, 2026-12-13).
-  assert.match(wn, /\*\*Latest: CE 1\.7\.0 \(2026-12-13\)\.\*\*/);
-  assert.equal((wn.match(/^\d\. \*\*/gm) || []).length, 3, 'three numbered points');
-  // Point 1, the CVE-id check: the field, the report's rule, the prompt's limit, and a pointer to the limits it keeps
-  // (trap 800: a compressed paragraph drops its limit sentences, so it points at them instead of restating them).
-  assert.match(wn, /^1\. \*\*[^\n]*CVE/m);
-  assert.match(wn, /`nsauditorMeta\.cveCheck`/);
-  assert.match(wn, /adds no NVD link to it/);
-  assert.match(wn, /instructions to the model, not a guarantee/);
-  assert.match(wn, /\]\(#ai-analysis\)/);
-  // Point 2, the scan that ended on a network with no default route, and the multi-host exit code.
-  assert.match(wn, /^2\. \*\*/m);
-  assert.match(wn, /`--internal`/);
-  assert.match(wn, /DNS-SD discovery failed/);
-  // The WS-Discovery plugin ended the same scan once DNS-SD no longer did (field run 2026-12-14, the packed 1.7.0).
-  assert.match(wn, /WS-Discovery scan failed/);
-  assert.match(wn, /measured on a Docker `--internal` network/);
-  assert.match(wn, /scanned no host[^.]*exits 2/);
-  // Point 3, banners and the count. The heading names the three scanners: other plugins still write their own text
-  // into a banner (db_scanner's "TDS (no response)"; tests/banner_write_site_census.test.mjs), so "banners hold what the
-  // port sent" is a universal this release does not make true (architect [5dd4c1], C1 on feaa568).
-  assert.match(wn, /^3\. \*\*Three scanners no longer put their own placeholder text in a banner, and the count is of open services\.\*\*/m);
-  assert.doesNotMatch(wn, /banners hold what the port sent/i);
-  assert.match(wn, /ProFTPD 1\.3\.4b/);
-  assert.match(wn, /"Services detected" counts open services only/);
+  // Community 1.7.1 publishes on its own, ahead of Enterprise 2.7.0 (operator, 2026-12-14: the security fix is not held
+  // for the Enterprise release): the line names no Enterprise release beside it. A PATCH release with two changes, so two
+  // points: a third would be padding.
+  assert.match(wn, /\*\*Latest: CE 1\.7\.1 \(2026-12-14\)\.\*\*/);
+  assert.equal((wn.match(/^\d\. \*\*/gm) || []).length, 2, 'two numbered points');
+  // Point 1, the image fix: called a security fix, every affected release named, the text it shows instead, and the limit
+  // a reader must act on (a report written earlier still loads the image).
+  assert.match(wn, /^1\. \*\*The HTML AI report no longer loads an image the model wrote \(a security fix\)\.\*\*/m);
+  assert.match(wn, /from 0\.1\.0 through 1\.7\.0/);
+  assert.match(wn, /`\[image not loaded: x\] https:\/\/…`/);
+  assert.match(wn, /nothing is fetched when the report opens/);
+  assert.match(wn, /A report written by an earlier release still loads the image when opened/);
+  // Point 2, the link removal on any site, the link's text kept; its limits are pointed at, not compressed (trap 800).
+  assert.match(wn, /^2\. \*\*A link the model wrote to any site whose address holds a marked CVE id is removed\.\*\*/m);
+  assert.match(wn, /percent-decoded/);
+  assert.match(wn, /removed with its text kept/);
+  // Enterprise 2.7.0 is not published: the Community README does not announce it.
+  assert.doesNotMatch(wn, /Enterprise 2\.7\.0/);
   // The peer range is a fact of the published Enterprise package; nothing here says more than that.
   assert.match(wn, /Enterprise 2\.6\.0 accepts Community 1\.3\.0 or newer/);
   assert.match(wn, /npm install -g nsauditor-ai@latest @nsasoft\/nsauditor-ai-ee@latest/);

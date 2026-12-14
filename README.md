@@ -40,13 +40,10 @@ Scan → Analyze → Prioritize → Track → Act
 
 ## What's New
 
-**Latest: CE 1.7.0 (2026-12-13).** Three changes lead this release:
+**Latest: CE 1.7.1 (2026-12-14).** Two changes to the HTML AI report:
 
-1. **The AI text may name only the scan's own CVE findings.** Every prompt mode tells the model to name a CVE id only when it is one of the scan's CVE findings; those are instructions to the model, not a guarantee. A check then marks every other CVE id where it stands, opens the text with a notice naming them and records them in `scan_response_ai.json` (`nsauditorMeta.cveCheck`), and the HTML report shows a marked id in amber or red and adds no NVD link to it. What the check does not see is in [AI Analysis](#ai-analysis).
-2. **A scan on a network with no default route now finishes.** On a Docker `--internal` network the DNS-SD plugin's multicast query could not be sent, and the scan ended with exit 1 and no finish time; with that fixed, the WS-Discovery plugin then ended it with exit 1. Each now records one failure row ("DNS-SD discovery failed", "WS-Discovery scan failed") and the scan continues: measured on a Docker `--internal` network, it exits 0 with its finish time set. A multi-host scan that scanned no host, because every host was refused or unresolved, exits 2.
-3. **Three scanners no longer put their own placeholder text in a banner, and the count is of open services.** They are the TLS, OpenSearch and DNS scanners. The FTP banner check reads a version with a letter suffix, such as ProFTPD 1.3.4b, so a CPE is built and the CVE lookup can run. The markdown report's "Services detected" counts open services only.
-
-Community 1.7.0 also refuses AWS's IPv6 instance-service range `fd00:ec2::/32`, Oracle Compute Classic's metadata address and NAT64 spellings of blocked addresses, and corrects the README and the Enterprise plugin catalogue against the code.
+1. **The HTML AI report no longer loads an image the model wrote (a security fix).** Every release from 0.1.0 through 1.7.0 rendered a markdown image in the AI text as an image, so opening `scan_response_ai.html` fetched the address the model wrote. Text from the scanned host reaches the prompt, so a hostile banner could steer the model to write an image address that carries scan data. Each such image is now shown as text, its alt text and its address (`[image not loaded: x] https://…`), and nothing is fetched when the report opens. A report written by an earlier release still loads the image when opened: write it again with 1.7.1, or do not open one from a scan of a host you do not trust.
+2. **A link the model wrote to any site whose address holds a marked CVE id is removed.** 1.7.0 removed such a link only on nvd.nist.gov, and only when the link's text was the marked id. The address is now read percent-decoded on any site, such as cve.org, MITRE or a vendor page, and the link is removed with its text kept.
 
 Install: `npm install -g nsauditor-ai@latest @nsasoft/nsauditor-ai-ee@latest` (Node.js 24.24.0 or newer; Enterprise needs a licence). Enterprise 2.6.0 accepts Community 1.3.0 or newer. Plugin counts are unchanged at 27 Community + 29 Enterprise. Every change, and what each does not cover, is in the [CHANGELOG](./CHANGELOG.md).
 
