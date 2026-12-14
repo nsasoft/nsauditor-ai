@@ -12,15 +12,17 @@ import './helpers/no_operator_keychain.mjs';       // before cli.mjs: this file 
  * reserved for EC2. The guard now refuses the /32 in every configuration (as it did ::254 alone), and the hint names it with
  * no command (kind 'metadata').
  *
- * (dg), measured by the architect: the guard did not block 192.0.0.192 (Oracle Cloud's metadata address in SSRF target
- * lists; in 192.0.0.0/24, which IANA's special-purpose registry marks not global) nor 64:ff9b::a9fe:a9fe, the NAT64
+ * (dg), measured by the architect: the guard did not block 192.0.0.192 (Oracle Compute Classic's metadata address, in Oracle's
+ * Compute Classic documentation and SSRF target lists; in 192.0.0.0/24, which IANA's special-purpose registry marks not global) nor 64:ff9b::a9fe:a9fe, the NAT64
  * well-known-prefix (RFC 6052) spelling of 169.254.169.254; and a host file whose every host is refused exited 0.
  * Now 192.0.0.192 is a metadata endpoint; an address in 64:ff9b::/96 is classified as the IPv4 address it embeds (a public
- * one stays public); and a multi-host run whose every host was refused exits 2, as a single refused host does.
+ * one stays public; a loopback spelling is behind the translator, not this machine, and gets no command); and a
+ * multi-host run (host file, --host list or range) in which every host was refused or did not resolve exits 2, as a single
+ * such host does (architect C1, C2 on cdf6593).
  *
  * DECLARED LIMITS, each driven below: 64:ff9b:1::/48 (RFC 8215 local-use NAT64) and operator-chosen NAT64 prefixes embed the
- * IPv4 address at a position set by their prefix length; they are not unwrapped. A host file where SOME hosts are refused
- * and the rest scan exits as before (the refusals are entries in the output) — not driven: it needs a scannable host.
+ * IPv4 address at a position set by their prefix length; they are not unwrapped. A multi-host run where SOME host was
+ * scanned exits as before — not driven: it needs a scannable host. `--watch` is not changed (boarded).
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -62,7 +64,7 @@ test('(df) every documented AWS instance-service address in fd00:ec2::/32 is ref
     assert.deepEqual(desc(ip), ['always', 'metadata', false], ip);
   }
   const text = hintOf('fd00:ec2::23');
-  assert.match(text, /^fd00:ec2::23 is an AWS instance service endpoint \(fd00:ec2::\/32: instance metadata, Pod Identity credentials, DNS, time\)\./);
+  assert.match(text, /^fd00:ec2::23 is an address in AWS's instance-service range \(fd00:ec2::\/32: instance metadata, Pod Identity credentials, DNS, time\)\./);
   assert.doesNotMatch(text, /NSA_ALLOW_ALL_HOSTS/, 'no command that admits it');
   assert.doesNotMatch(text, /unique local/);
 });
@@ -82,7 +84,12 @@ test('(dg) an address in 64:ff9b::/96 is classified as the IPv4 address it embed
   assert.doesNotMatch(hintOf('64:ff9b::a9fe:a9fe'), /NSA_ALLOW_ALL_HOSTS/);
   assert.deepEqual(desc('64:ff9b::6464:64c8'), ['always', 'metadata', false], '100.100.100.200');
   assert.deepEqual(desc('64:ff9b::a9fe:101'), ['always', 'link-local', false], '169.254.1.1');
-  assert.deepEqual(desc('64:ff9b::7f00:1'), ['always', 'loopback', true], '127.0.0.1');
+  // C3 (architect v559): through NAT64 the peer is the translator, not this machine (RFC 6052 §3.1 bars a non-global IPv4
+  // address in the well-known prefix): never "this machine", and no command.
+  assert.deepEqual(desc('64:ff9b::7f00:1'), ['always', 'loopback', false], '127.0.0.1');
+  assert.match(hintOf('64:ff9b::7f00:1'), /^64:ff9b::7f00:1 is the NAT64 address of 127\.0\.0\.1, a loopback address behind the NAT64 translator \(not this machine\)\./);
+  assert.doesNotMatch(hintOf('64:ff9b::7f00:1'), /NSA_ALLOW_ALL_HOSTS/);
+  assert.deepEqual(desc('127.0.0.1'), ['always', 'loopback', true], 'the plain loopback keeps its command');
   assert.deepEqual(desc('64:ff9b::a00:5'), ['private', 'private', true], '10.0.0.5');
   assert.deepEqual(desc('64:ff9b::6440:1'), ['private', 'shared', true], '100.64.0.1');
 });
@@ -107,6 +114,28 @@ test('(dg) a host file whose EVERY host is refused exits 2 and says nothing was 
   fs.writeFileSync(path.join(d, 'hosts.txt'), '127.0.0.1\n169.254.169.254\nfd00:ec2::23\n');
   const r = run(['scan', '--host-file', path.join(d, 'hosts.txt'), '--plugins', '001', '--out', path.join(d, 'out')]);
   assert.equal(r.status, 2, r.stderr.slice(-800));
-  assert.match(r.stderr, /^\[ERROR\] every host in the host file \(3\) was refused by the address guard: nothing was scanned$/m, r.stderr.slice(-800));
+  assert.match(r.stderr, /^\[ERROR\] no host was scanned: 3 refused by the address guard, 0 did not resolve$/m, r.stderr.slice(-800));
   for (const h of ['127.0.0.1', '169.254.169.254', 'fd00:ec2::23']) assert.ok(r.stdout.includes(`Scanning blocked address range is not allowed: ${h}`), h);
+});
+
+// C1 (architect v559): the multi-host branch also serves a --host LIST; the message names no host file.
+test('(dg, C1) a --host list whose every host is refused exits 2 with the same words', (t) => {
+  const d = tmp(t);
+  const r = run(['scan', '--host', '127.0.0.1,127.0.0.2', '--plugins', '001', '--out', path.join(d, 'out')]);
+  assert.equal(r.status, 2, r.stderr.slice(-800));
+  assert.match(r.stderr, /^\[ERROR\] no host was scanned: 2 refused by the address guard, 0 did not resolve$/m, r.stderr.slice(-800));
+  assert.doesNotMatch(r.stderr, /host file/);
+});
+
+// C2 (architect v559, measured): a host that does not resolve scanned nothing either; a single unresolved --host already exits 2.
+test('(dg, C2) refused + unresolved covering every host exits 2; so do unresolved names alone', (t) => {
+  const d = tmp(t);
+  fs.writeFileSync(path.join(d, 'mixed.txt'), '127.0.0.1\nno-such-host.invalid\n');
+  fs.writeFileSync(path.join(d, 'names.txt'), 'no-such-host.invalid\nanother-missing.invalid\n');
+  const mixed = run(['scan', '--host-file', path.join(d, 'mixed.txt'), '--plugins', '001', '--out', path.join(d, 'out1')]);
+  assert.equal(mixed.status, 2, mixed.stderr.slice(-800));
+  assert.match(mixed.stderr, /^\[ERROR\] no host was scanned: 1 refused by the address guard, 1 did not resolve$/m, mixed.stderr.slice(-800));
+  const names = run(['scan', '--host-file', path.join(d, 'names.txt'), '--plugins', '001', '--out', path.join(d, 'out2')]);
+  assert.equal(names.status, 2, names.stderr.slice(-800));
+  assert.match(names.stderr, /^\[ERROR\] no host was scanned: 0 refused by the address guard, 2 did not resolve$/m, names.stderr.slice(-800));
 });

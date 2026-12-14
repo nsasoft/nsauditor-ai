@@ -26,7 +26,7 @@ ALWAYS.addSubnet('127.0.0.0', 8, 'ipv4');          // loopback
 ALWAYS.addSubnet('0.0.0.0', 8, 'ipv4');            // "this network" / unspecified
 ALWAYS.addSubnet('169.254.0.0', 16, 'ipv4');       // link-local, incl. 169.254.169.254 (AWS/GCP/Azure metadata)
 ALWAYS.addAddress('100.100.100.200', 'ipv4');      // Alibaba Cloud metadata (inside 100.64/10)
-ALWAYS.addAddress('192.0.0.192', 'ipv4');          // (dg) Oracle Cloud metadata (inside 192.0.0.0/24, not global per IANA)
+ALWAYS.addAddress('192.0.0.192', 'ipv4');          // (dg) Oracle Compute Classic metadata (in 192.0.0.0/24, not global per IANA)
 ALWAYS.addAddress('::1', 'ipv6');                  // loopback
 ALWAYS.addAddress('::', 'ipv6');                   // unspecified
 ALWAYS.addSubnet('::', 96, 'ipv6');                // IPv4-compatible (::a.b.c.d), deprecated — BlockList misses ::127.0.0.1 without it
@@ -157,8 +157,9 @@ export function classifyAddress(ip) {
 const KIND_LISTS = [
   ['metadata', 'a cloud metadata endpoint', false, [['169.254.169.254', 32, 'ipv4'], ['100.100.100.200', 32, 'ipv4'], ['192.0.0.192', 32, 'ipv4'],
     ['fd00:ec2::254', 128, 'ipv6']]],
-  // (df): the rest of fd00:ec2::/32 is named as what AWS documents there, never as a unique local address with a command.
-  ['metadata', 'an AWS instance service endpoint (fd00:ec2::/32: instance metadata, Pod Identity credentials, DNS, time)', false,
+  // (df): the rest of fd00:ec2::/32 is named as the range AWS documents its services in, never as a unique local address
+  // with a command (an address there AWS documents nothing at is still in the range, not a named endpoint).
+  ['metadata', 'an address in AWS\'s instance-service range (fd00:ec2::/32: instance metadata, Pod Identity credentials, DNS, time)', false,
     [['fd00:ec2::', 32, 'ipv6']]],
   ['loopback', 'a loopback address (this machine)', true, [['127.0.0.0', 8, 'ipv4'], ['::1', 128, 'ipv6']]],
   ['unspecified', 'an unspecified address', false, [['0.0.0.0', 8, 'ipv4'], ['::', 128, 'ipv6']]],
@@ -186,7 +187,14 @@ export function describeBlockedAddress(ip) {
   const type = net.isIP(addr) === 6 ? 'ipv6' : 'ipv4';
   const hit = KIND_LISTS.find((k) => k.list.check(addr, type));
   if (!hit) return { kind: 'blocked', phrase: 'in a blocked address range', fix: false };
-  return { kind: hit.kind, phrase: v4 ? `the NAT64 address of ${v4}, ${hit.phrase}` : hit.phrase, fix: hit.fix };
+  if (!v4) return { kind: hit.kind, phrase: hit.phrase, fix: hit.fix };
+  // C3 (architect v559): through NAT64 the peer is the translator, not this machine (RFC 6052 §3.1 bars a non-global IPv4
+  // address in the well-known prefix), so a loopback inside it is never "this machine" and gets no command. A private
+  // address keeps its command: a NAT64 gateway can reach private IPv4.
+  if (hit.kind === 'loopback') {
+    return { kind: 'loopback', phrase: `the NAT64 address of ${v4}, a loopback address behind the NAT64 translator (not this machine)`, fix: false };
+  }
+  return { kind: hit.kind, phrase: `the NAT64 address of ${v4}, ${hit.phrase}`, fix: hit.fix };
 }
 
 // (dg): the NAT64 well-known prefix (RFC 6052 §2.1). Its last 32 bits ARE an IPv4 address that a NAT64 gateway connects to,

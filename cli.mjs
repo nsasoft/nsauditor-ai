@@ -3849,9 +3849,9 @@ Docs: https://www.nsauditor.com/ai/   |   Pricing: https://www.nsauditor.com/ai/
   // error is held, the record is finalised and sealed as `aborted` with its reason, and the error is
   // then re-thrown so the scan's exit is exactly what it was.
   let scanAbort = null;
-  // (dg), 1.7.0: a host file whose EVERY host the guard refused scanned nothing; it exits as one refused host does (2),
-  // after the output and the sealed run record, never 0.
-  let allHostsRefused = 0;
+  // (dg), 1.7.0: a multi-host run (a host file, a --host list or range) where every host was refused by the guard or did
+  // not resolve scanned nothing; it exits as one such host does (2), after the output and the sealed run record, never 0.
+  let noHostScanned = null;
   try {
   // Single host — preserve original behaviour (flat output)
   if (hosts.length === 1) {
@@ -3862,6 +3862,7 @@ Docs: https://www.nsauditor.com/ai/   |   Pricing: https://www.nsauditor.com/ai/
     // Multi-host with concurrency semaphore
     const concurrency = parallel;
     const refusals = [];
+    const unresolved = [];
     const allResults = [];
     let running = 0;
     let idx = 0;
@@ -3882,6 +3883,7 @@ Docs: https://www.nsauditor.com/ai/   |   Pricing: https://www.nsauditor.com/ai/
               allResults.push({ host: h, error: err?.message || String(err) });
               // (cx): a refused host stays an entry; the hint is built over EVERY refusal once the run ends (below).
               if (err?.code === 'ETARGETREFUSED') refusals.push(err);
+              if (err?.code === 'ETARGETUNRESOLVED') unresolved.push(err);
               running--;
               if (allResults.length === hosts.length) return resolve();
               tryNext();
@@ -3900,7 +3902,7 @@ Docs: https://www.nsauditor.com/ai/   |   Pricing: https://www.nsauditor.com/ai/
     }
 
     scanOutputs.push(...allResults);
-    if (refusals.length === hosts.length) allHostsRefused = hosts.length;
+    if (refusals.length + unresolved.length === hosts.length) noHostScanned = { refused: refusals.length, unresolved: unresolved.length };
 
     const out = {
       totalHosts: hosts.length,
@@ -3946,9 +3948,10 @@ Docs: https://www.nsauditor.com/ai/   |   Pricing: https://www.nsauditor.com/ai/
   }
   // The record is sealed; now the abort takes its original course.
   if (scanAbort) throw scanAbort;
-  if (allHostsRefused) {
-    throw Object.assign(new Error(`every host in the host file (${allHostsRefused}) was refused by the address guard: nothing was scanned`),
-      { code: 'ETARGETREFUSED' });
+  if (noHostScanned) {
+    const { refused, unresolved: u } = noHostScanned;
+    throw Object.assign(new Error(`no host was scanned: ${refused} refused by the address guard, ${u} did not resolve`),
+      { code: refused ? 'ETARGETREFUSED' : 'ETARGETUNRESOLVED' });
   }
 
   // --- SARIF output ---
