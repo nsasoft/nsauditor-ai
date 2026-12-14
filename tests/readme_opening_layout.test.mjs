@@ -83,8 +83,11 @@ test("What's New is the headline only: three points, the install line, a CHANGEL
   assert.match(wn, /`--internal`/);
   assert.match(wn, /DNS-SD discovery failed/);
   assert.match(wn, /scanned no host[^.]*exits 2/);
-  // Point 3, banners and the count.
-  assert.match(wn, /^3\. \*\*/m);
+  // Point 3, banners and the count. The heading names the three scanners: other plugins still write their own text
+  // into a banner (db_scanner's "TDS (no response)"; tests/banner_write_site_census.test.mjs), so "banners hold what the
+  // port sent" is a universal this release does not make true (architect [5dd4c1], C1 on feaa568).
+  assert.match(wn, /^3\. \*\*Three scanners no longer put their own placeholder text in a banner, and the count is of open services\.\*\*/m);
+  assert.doesNotMatch(wn, /banners hold what the port sent/i);
   assert.match(wn, /ProFTPD 1\.3\.4b/);
   assert.match(wn, /"Services detected" counts open services only/);
   // The peer range is a fact of the published Enterprise package; nothing here says more than that.
@@ -126,4 +129,11 @@ test('claims the Desktop review measured false or unscoped stay scoped', () => {
   assert.match(README, /OpenSSL 3\.0 or later \(the `openssl` that ships with macOS is LibreSSL and cannot load the Ed25519 key\)/);
   assert.match(README, /does not re-hash the evidence files, which `compliance verify-pack` does/);
   assert.match(section('### Prefer to buy through AWS Marketplace?'), /No offline image bundle ships/);
+});
+
+test('the 1.7.0 CHANGELOG heading scopes the banner change to three scanners (architect [5dd4c1], C1 on feaa568)', () => {
+  const heading = readFileSync(join(ROOT, 'CHANGELOG.md'), 'utf8').split('\n').find((l) => l.startsWith('## 1.7.0 ('));
+  assert.ok(heading, 'no 1.7.0 heading in CHANGELOG.md');
+  assert.match(heading, /three scanners no longer put their own placeholder text in a banner/);
+  assert.doesNotMatch(heading, /banners hold what the port sent/i);
 });
