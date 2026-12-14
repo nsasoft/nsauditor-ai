@@ -156,7 +156,16 @@ export function buildMarkdownReport(scanData) {
     lines.push(escapeCell(summaryText));
     lines.push('');
   }
-  lines.push(`- **Services detected:** ${services.length}`);
+  // (dy) A service is DETECTED when a probe identified it: status `open`, the rule the HTML report's "Open Services" table
+  // and the concluder's own "Open:" summary already use. Every other row (a probe with no answer, `unknown`; closed;
+  // filtered; a UDP `open|filtered`; a producer's own word; no status) stays in the Services table with its status, and the
+  // line says how many of those are not counted. All rows open (or none at all) prints the bare number, as before.
+  const openCount = services.filter((s) => s?.status === 'open').length;
+  const notOpen = services.length - openCount;
+  lines.push(notOpen === 0
+    ? `- **Services detected:** ${openCount}`
+    : `- **Services detected:** ${openCount} open (the Services table below also lists ${notOpen} probed `
+      + `${notOpen === 1 ? 'port whose status is not open; it is' : 'ports whose status is not open; they are'} not counted here)`);
 
   const findings = extractFindings(services, host, conclusion?.result?.evidence ?? conclusion?.evidence ?? []);
   if (findings.length > 0) {
