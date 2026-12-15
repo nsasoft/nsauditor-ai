@@ -509,7 +509,8 @@ export const TOOLS = [
   {
     name: 'get_vulnerabilities',
     description:
-      'Look up known CVEs for a given CPE (Common Platform Enumeration) string using the NVD API.',
+      'Look up known CVEs for a given CPE (Common Platform Enumeration) string using the NVD API. ' +
+      'Refused, with no request sent, when the server runs with NSAUDITOR_OFFLINE_ONLY=1.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -984,6 +985,16 @@ export async function handleGetVulnerabilities(args) {
   }
   if (args.cpe.length > 500) {
     throw new Error('CPE string too long (max 500 characters)');
+  }
+
+  // The offline posture covers this tool too (exact equality, as on the scan path). Refuse
+  // rather than return an empty list: "0 CVEs" would read as "no known vulnerabilities".
+  if (process.env.NSAUDITOR_OFFLINE_ONLY === '1') {
+    throw new Error(
+      'get_vulnerabilities sent nothing: NSAUDITOR_OFFLINE_ONLY=1 is set for this MCP server, so it makes no ' +
+      'request to services.nvd.nist.gov. To look this CPE up, remove NSAUDITOR_OFFLINE_ONLY from the ' +
+      "server's environment (for example the env block of your MCP client's config) and restart the server.",
+    );
   }
 
   const client = await getNvdClient();
