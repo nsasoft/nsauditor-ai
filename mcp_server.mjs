@@ -993,7 +993,8 @@ export async function handleGetVulnerabilities(args) {
     throw new Error(
       'get_vulnerabilities sent nothing: NSAUDITOR_OFFLINE_ONLY=1 is set for this MCP server, so it makes no ' +
       'request to services.nvd.nist.gov. To look this CPE up, remove NSAUDITOR_OFFLINE_ONLY from the ' +
-      "server's environment (for example the env block of your MCP client's config) and restart the server.",
+      "server's environment (the env block of your MCP client's config, or the file that block names with " +
+      'NSA_ENV_FILE) and restart the server.',
     );
   }
 

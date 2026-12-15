@@ -43,6 +43,7 @@ describe('get_vulnerabilities and NSAUDITOR_OFFLINE_ONLY', () => {
       assert.match(err.message, /NSAUDITOR_OFFLINE_ONLY=1/);
       assert.match(err.message, /services\.nvd\.nist\.gov/);
       assert.match(err.message, /remove NSAUDITOR_OFFLINE_ONLY/i, 'the refusal says the fix');
+      assert.match(err.message, /NSA_ENV_FILE/, 'and names the second route into the server environment: the file NSA_ENV_FILE names');
       return true;
     });
     assert.deepEqual(client.calls, []);
