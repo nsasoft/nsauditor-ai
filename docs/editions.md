@@ -23,5 +23,5 @@ If you're heading into a **SOC 2, HIPAA, NIST CSF 2.0, PCI DSS, ISO 27001, CIS C
 - 📊 **SLA / MTTR tracking + recurring-scan attestation** — the **Type II operating-effectiveness evidence** auditors actually demand (not just point-in-time snapshots)
 
 → **[See sample EE scan output](https://www.nsauditor.com/ai/docs/sample-scan/)** — the evidence pack of a fictional Acme Corp, scanned on AWS, Azure and GCP: real scanner output, sanitized, no signup required
-→ **[Buy NSAuditor AI Enterprise](https://www.nsauditor.com/ai/pricing/)** — $2k / $5k / $10k+ per year for 5 / 25 / unlimited seats + custom SLA. Onboarding call included.
+→ **[Buy NSAuditor AI Enterprise](https://www.nsauditor.com/ai/pricing/)** — $2k / $5k / $10k per year for up to 5 / 25 / 100 seats + custom SLA; more seats are further licences. Onboarding call included.
 

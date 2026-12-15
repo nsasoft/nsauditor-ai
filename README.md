@@ -107,7 +107,7 @@ Enterprise Edition is also available as an **[AWS Marketplace container listing]
 
 How Marketplace fulfillment works (ZDE and air-gap preserved — no runtime AWS dependency at scan time):
 
-1. **Subscribe** on the listing (tiers `base` / `growth` / `scale` mirror the 5 / 25 / unlimited-seat plans).
+1. **Subscribe** on the listing (tiers `base` / `growth` / `scale`).
 2. **Register** your email + AWS account ID at the URL shown in the listing's usage instructions — your **ES256 license key arrives by email**.
 3. **Pull and run** the Docker image from the Marketplace registry (commands in the listing's usage instructions and your license email) with `NSAUDITOR_LICENSE_KEY=<your key>`. One tier-agnostic image — upgrades are just a new license key, never a new image. The container runs fully offline after that; billing lives in AWS, enforcement is your local key. No offline image bundle ships, so the image must be pulled from the Marketplace registry by a host that can reach it.
 

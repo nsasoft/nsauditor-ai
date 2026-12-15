@@ -10,7 +10,7 @@ These plugins require `@nsasoft/nsauditor-ai-ee` and a Pro or Enterprise licence
 
 → **[Watch a sample scan run end-to-end](https://www.nsauditor.com/ai/docs/sample-scan/)** — a fictional Acme Corp, scanned on AWS, Azure and GCP: real scanner output, sanitized, no signup required. See the multi-region GuardDuty audit, the GCP IAM auditor's transitive service-account impersonation path, and what the evidence pack actually looks like.
 
-→ **[Buy NSAuditor AI Enterprise](https://www.nsauditor.com/ai/enterprise/)** · $2k / $5k / $10k+ per year · 5 / 25 / unlimited seats · onboarding call included.
+→ **[Buy NSAuditor AI Enterprise](https://www.nsauditor.com/ai/enterprise/)** · $2k / $5k / $10k per year · up to 5 / 25 / 100 seats · onboarding call included.
 
 **The AWS plugins are built on a shared pattern; which parts a given plugin carries varies (the SDK wrap below is in the 19 AWS plugins numbered 1040 and above):**
 
