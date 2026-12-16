@@ -189,6 +189,7 @@ describe('the feed commands\' flag surface', () => {
     assert.match(branch, /cacheDir:\s*F\.cacheDir/);
     assert.match(branch, /noExploitIntel:\s*F\.noExploitIntel === true/);
     assert.match(branch, /out\.envLines/, 'the placed KEV/EPSS files are unusable unless their env lines are printed');
+    assert.match(branch, /out\.delta\.note\)\s*console\.log\(/, 'a run with no window due says why (Enterprise\'s delta.note), else it reads as 0 changes');
     assert.match(branch, /out\.problems\.length[\s\S]{0,400}process\.exit\(2\)/, 'a sync that did not complete exits 2');
     assert.match(branch, /requires the Enterprise package/);
     assert.match(branch, /typeof ee\.syncFeedCommand !== 'function'/, 'an Enterprise package without sync is named, not a TypeError');

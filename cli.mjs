@@ -3439,6 +3439,7 @@ Docs: https://www.nsauditor.com/ai/   |   Pricing: https://www.nsauditor.com/ai/
         console.log(`store: ${out.store.path} (${out.store.source})`);
         console.log(`  NVD year files downloaded: ${out.years.downloaded.length ? out.years.downloaded.join(', ') : 'none needed'}`);
         console.log(`  NVD changes: ${out.delta.records} record(s) in ${out.delta.windows.length} window(s)`);
+        if (out.delta.note) console.log(`  ${out.delta.note}`);
         console.log(`  NVD data as of: ${out.dataAsOf ?? 'undated'}${out.missingYears?.length ? `; years missing: ${out.missingYears.join(', ')}` : ''}`);
         if (out.envLines) {
           console.log('\nKEV / EPSS placed — set these before scanning:');
