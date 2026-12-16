@@ -160,11 +160,11 @@ describe('the feed commands\' flag surface', () => {
     assert.match(branch, /epss:\s*F\.epss/, 'bundleFeedCommand is called without `epss`');
     assert.match(branch, /extrasDir:\s*F\.extrasDir/,
       'importFeedCommand is called without `extrasDir` — nothing is ever placed');
-    // The env lines are the deliverable, not a nicety: the product reads these stores from two
-    // environment variables and ships no data of its own, so a placed file the operator is never
-    // told about leaves every finding reading `kev: null` — indistinguishable from a clean host.
-    assert.match(branch, /envLines/,
-      'the import branch never prints the env lines, so the placed files are unusable');
+    // A placed file the operator is never told about leaves every finding reading `kev: null`. What is printed (the env
+    // lines under --extras-dir, Enterprise's note for the default <store>/exploit/) is driven in
+    // tests/feed_output_exploit_lines.test.mjs; this pins that the import branch prints it.
+    assert.match(branch, /importExtrasLines\(out\)/,
+      'the import branch never prints where the placed files are read from');
   });
 
   test('the CLI ROUTES `feed` — the subcommand is reachable, not merely parsed', () => {
@@ -200,7 +200,7 @@ describe('the feed commands\' flag surface', () => {
     assert.equal((await parse('feed', 'sync')).feedArgs.noExploitIntel, false);
   });
 
-  test('the CLI ROUTES `feed sync` to Enterprise\'s syncFeedCommand, forwards both flags, prints the env lines and problems, and exits 2 on any problem', () => {
+  test('the CLI ROUTES `feed sync` to Enterprise\'s syncFeedCommand, forwards both flags, prints where KEV/EPSS are read from and the problems, and exits 2 on any problem', () => {
     const src = fs.readFileSync(path.join(ROOT, 'cli.mjs'), 'utf8');
     const at = src.indexOf("sub === 'sync'");
     assert.ok(at > src.indexOf("cmd === 'feed'"), 'cli.mjs has no `feed sync` branch inside `feed`');
@@ -208,7 +208,7 @@ describe('the feed commands\' flag surface', () => {
     assert.match(branch, /ee\.syncFeedCommand\(/);
     assert.match(branch, /cacheDir:\s*F\.cacheDir/);
     assert.match(branch, /noExploitIntel:\s*F\.noExploitIntel === true/);
-    assert.match(branch, /out\.envLines/, 'the placed KEV/EPSS files are unusable unless their env lines are printed');
+    assert.match(branch, /syncExploitLines\(out\)/, 'the sync branch never says where KEV/EPSS are read from (tests/feed_output_exploit_lines.test.mjs)');
     assert.match(branch, /out\.delta\.note\)\s*console\.log\(/, 'a run with no window due says why (Enterprise\'s delta.note), else it reads as 0 changes');
     assert.match(branch, /out\.problems\.length[\s\S]{0,400}process\.exit\(2\)/, 'a sync that did not complete exits 2');
     assert.match(branch, /requires the Enterprise package/);

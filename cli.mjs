@@ -41,6 +41,7 @@ import { loadRun } from './utils/report_inputs.mjs';
 import { loadBrand } from './utils/brand.mjs';
 import { renderExecutiveReport } from './utils/executive_report.mjs';
 import { renderJiraCsv } from './utils/jira_export.mjs';
+import { importExtrasLines, syncExploitLines } from './utils/feed_output.mjs';
 
 /* ------------------------- helpers & utilities ------------------------- */
 
@@ -2150,11 +2151,12 @@ Compliance subcommands:
         --file <carrier-dir> imports a carrier: every file is checked against its manifest
         before the store is touched, then each is imported in order; a carrier of change
         files alone needs --append.
-        --extras-dir places any carried KEV/EPSS and prints the env lines to set.
+        A carrier's KEV/EPSS go to <store>/exploit/, where a scan reads them by default;
+        --extras-dir <dir> places them there instead and prints the env lines to set.
   nsauditor-ai feed sync [--cache-dir <dir>] [--no-exploit-intel]
         Builds the offline NVD store from NVD's year files, then brings it up to date from
-        the NVD API's changes, and downloads CISA KEV and FIRST EPSS (printing the env lines
-        to set). Run it yourself or from a scheduler; a scan never fetches. Sends year
+        the NVD API's changes, and downloads CISA KEV and FIRST EPSS into <store>/exploit/,
+        where a scan reads them by default. Run it yourself or from a scheduler; a scan never fetches. Sends year
         numbers and date windows only (NVD_API_KEY, if set, to NIST only). Exits 2 when any
         part did not complete. Refused under NSAUDITOR_OFFLINE_ONLY=1. Enterprise.
   nsauditor-ai compliance keygen --key <path> [--approver <name>] [--email <e>] [--role <r>]
@@ -3428,18 +3430,10 @@ Docs: https://www.nsauditor.com/ai/   |   Pricing: https://www.nsauditor.com/ai/
                   : ''));
             }
           }
-          // ⚠️ D-95.3: THE ENV LINES ARE THE DELIVERABLE, NOT A NICETY. The product reads these
-          // stores from two environment variables and ships no exploit data of its own. A file
-          // placed on the isolated host that the operator is never told to point at leaves every
-          // finding reading `kev: null` — which is exactly what a host with nothing exploited
-          // reports. Printing the resolved paths is what turns a placed file into a used one.
-          if (out.extrasPlaced?.length) {
-            console.log(`\nplaced ${out.extrasPlaced.map((p) => p.kind).join(' + ')} — set these `
-              + 'before scanning:');
-            console.log(out.envLines);
-          } else if (out.extrasNote) {
-            console.log(`\n${out.extrasNote}`);
-          }
+          // ⚠️ D-95.3: a file placed where no scan reads it is unusable unless the operator is told
+          // the env lines to set (--extras-dir). With no --extras-dir, Enterprise places carried
+          // KEV/EPSS in <store>/exploit/, which a scan reads by default, and returns a note instead.
+          for (const line of importExtrasLines(out)) console.log(line);
           if (out.problems?.length) {
             console.error(`\nfeed import did not bring the store up to date (${out.problems.length}):`);
             for (const p of out.problems) console.error(`  - ${p}`);
@@ -3482,10 +3476,8 @@ Docs: https://www.nsauditor.com/ai/   |   Pricing: https://www.nsauditor.com/ai/
         console.log(`  NVD changes: ${out.delta.records} record(s) in ${out.delta.windows.length} window(s)`);
         if (out.delta.note) console.log(`  ${out.delta.note}`);
         console.log(`  NVD data as of: ${out.dataAsOf ?? 'undated'}${out.missingYears?.length ? `; years missing: ${out.missingYears.join(', ')}` : ''}`);
-        if (out.envLines) {
-          console.log('\nKEV / EPSS placed — set these before scanning:');
-          console.log(out.envLines);
-        }
+        // Enterprise N241 (ks): KEV/EPSS are written where a scan reads them by default; its note says so.
+        for (const line of syncExploitLines(out)) console.log(line);
         if (out.problems.length) {
           console.error(`\nfeed sync did not complete (${out.problems.length}):`);
           for (const p of out.problems) console.error(`  - ${p}`);
