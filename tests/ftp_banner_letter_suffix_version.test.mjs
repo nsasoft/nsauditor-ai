@@ -42,9 +42,10 @@ const RECOGNISED = [
   // A suffix at the end of the line, with nothing after it.
   ["220 ProFTPD 1.3.4b\r\n", "ProFTPD", "1.3.4b",
     "Detected FTP server: ProFTPD 1.3.4b", "cpe:2.3:a:proftpd:proftpd:1.3.4:b:*:*:*:*:*:*"],
-  // Unchanged: a digits-and-dots version still parses as before (the other router's daemon).
+  // Unchanged: a digits-and-dots version still parses as before (the other router's daemon). The vendor is the
+  // one NVD files bftpd under today (tests/cpe_vendor_matches_nvd.test.mjs), not the 2007 `bftpd`.
   ["220 bftpd 1.6.6 at 192.0.2.1 ready.\r\n", "bftpd", "1.6.6",
-    "Detected FTP server: bftpd 1.6.6", "cpe:2.3:a:bftpd:bftpd:1.6.6:*:*:*:*:*:*:*"],
+    "Detected FTP server: bftpd 1.6.6", "cpe:2.3:a:bftpd_project:bftpd:1.6.6:*:*:*:*:*:*:*"],
 ];
 
 for (const [banner, program, version, info, cpe] of RECOGNISED) {

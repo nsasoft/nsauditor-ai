@@ -31,7 +31,7 @@ test('generateCpe OpenSSH 8.2p1', () => {
 
 test('generateCpe nginx 1.24.0', () => {
   const cpe = generateCpe('nginx', '1.24.0');
-  assert.equal(cpe, 'cpe:2.3:a:nginx:nginx:1.24.0:*:*:*:*:*:*:*');
+  assert.equal(cpe, 'cpe:2.3:a:f5:nginx:1.24.0:*:*:*:*:*:*:*');
 });
 
 test('generateCpe Apache 2.4.41', () => {
@@ -53,7 +53,7 @@ test('generateCpe MySQL 8.0.32', () => {
 
 test('generateCpe is case-insensitive (NGINX)', () => {
   const cpe = generateCpe('NGINX', '1.0');
-  assert.equal(cpe, 'cpe:2.3:a:nginx:nginx:1.0:*:*:*:*:*:*:*');
+  assert.equal(cpe, 'cpe:2.3:a:f5:nginx:1.0:*:*:*:*:*:*:*');
 });
 
 test('generateCpe is case-insensitive (OpenSSH)', () => {
@@ -79,12 +79,12 @@ test('generateCpe returns null for empty string program', () => {
 
 test('generateCpe with null version uses wildcards', () => {
   const cpe = generateCpe('nginx', null);
-  assert.equal(cpe, 'cpe:2.3:a:nginx:nginx:*:*:*:*:*:*:*:*');
+  assert.equal(cpe, 'cpe:2.3:a:f5:nginx:*:*:*:*:*:*:*:*');
 });
 
 test('generateCpe with empty string version uses wildcards', () => {
   const cpe = generateCpe('nginx', '');
-  assert.equal(cpe, 'cpe:2.3:a:nginx:nginx:*:*:*:*:*:*:*:*');
+  assert.equal(cpe, 'cpe:2.3:a:f5:nginx:*:*:*:*:*:*:*:*');
 });
 
 // --- full CPE format validation ---

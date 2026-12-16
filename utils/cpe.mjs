@@ -1,13 +1,15 @@
 // utils/cpe.mjs
 // CPE 2.3 string generator for known service programs.
+// Each vendor is the one NVD files the product's CVEs under today, not the historical one: a CPE on a vendor NVD
+// has left matches almost nothing, and an empty answer reads as no known CVEs (tests/cpe_vendor_matches_nvd.test.mjs).
 
 export const CPE_MAP = {
-  'nginx':        { vendor: 'nginx',       product: 'nginx' },
+  'nginx':        { vendor: 'f5',          product: 'nginx' },
   'openssh':      { vendor: 'openbsd',     product: 'openssh' },
   'apache':       { vendor: 'apache',      product: 'http_server' },
   'proftpd':      { vendor: 'proftpd',     product: 'proftpd' },
   'pure-ftpd':    { vendor: 'pureftpd',    product: 'pure-ftpd' },
-  'bftpd':        { vendor: 'bftpd',       product: 'bftpd' },
+  'bftpd':        { vendor: 'bftpd_project', product: 'bftpd' },
   'isc bind':     { vendor: 'isc',         product: 'bind' },
   'bind':         { vendor: 'isc',         product: 'bind' },
   'microsoft-iis':{ vendor: 'microsoft',   product: 'internet_information_services' },
@@ -20,7 +22,7 @@ export const CPE_MAP = {
   'redis':        { vendor: 'redis',       product: 'redis' },
   'opensearch':   { vendor: 'amazon',      product: 'opensearch' },
   'elasticsearch':{ vendor: 'elastic',     product: 'elasticsearch' },
-  'vsftpd':       { vendor: 'beasts',      product: 'vsftpd' },
+  'vsftpd':       { vendor: 'vsftpd_project', product: 'vsftpd' },
   'dropbear':     { vendor: 'dropbear_ssh_project', product: 'dropbear_ssh' },
   'exim':         { vendor: 'exim',        product: 'exim' },
   'postfix':      { vendor: 'postfix',     product: 'postfix' },
