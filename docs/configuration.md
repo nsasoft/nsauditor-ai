@@ -125,11 +125,13 @@ working exactly as they do today — prefixed aliases arrive in a later minor, a
 rename will never happen.
 
 ```ini
-NSAUDITOR_OFFLINE_ONLY=1          # Exact match on '1'. Forbids outbound: CVE matching reads a local
-                                  # NVD store and reports an explicit coverage gap in the scan rather
+NSAUDITOR_OFFLINE_ONLY=1          # Exact match on '1'. Forbids outbound: CVE matching reads only a
+                                  # local NVD store (the default from the Enterprise release after
+                                  # 2.7.0) and reports an explicit coverage gap in the scan rather
                                   # than a silent clean (from Enterprise 1.3.0 that gap fails, as an
                                   # evidence gap, the compliance controls the CVE rows map to). Also
-                                  # VETOES the two settings below, and (Enterprise 2.6.0) a compliance
+                                  # VETOES the two settings below, NSAUDITOR_NVD_ONLINE=1 (from the
+                                  # Enterprise release after 2.7.0), and (Enterprise 2.6.0) a compliance
                                   # scan with COMPLIANCE_GRC_PROVIDER set (exit 1) —
                                   # configuring an offline posture and an outbound destination
                                   # together is a startup error, never a quiet downgrade to weaker
@@ -145,6 +147,13 @@ NSAUDITOR_IDENTITY_REGISTRY=      # Path to the approver identity registry JSON.
                                   # Template ships at data/compliance/identity_registry.json (Enterprise).
 NSAUDITOR_SIGNING_KEY=            # A REFERENCE, never key material: keychain:LABEL | /path/to/key.pem
                                   # (mode 0600) | awskms:alias/… — see the honesty note below.
+NSAUDITOR_NVD_ONLINE=1            # From the Enterprise release after 2.7.0. Exact match on '1': lets a
+                                  # scan ask NIST's NVD API (a CPE per service) about a product the
+                                  # local store cannot answer. Off by default; refused at startup
+                                  # together with NSAUDITOR_OFFLINE_ONLY=1.
+NSAUDITOR_EXPLOIT_KEV_STORE=      # Path to a CISA KEV catalog. Unset (from the Enterprise release
+                                  # after 2.7.0): <store>/exploit/, where `feed sync` writes it.
+NSAUDITOR_EXPLOIT_EPSS_STORE=     # Path to a FIRST EPSS file. Unset: <store>/exploit/, likewise.
 ```
 
 Both of these are capabilities now, and each was proven later than it was wired — saying exactly
