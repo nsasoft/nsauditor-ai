@@ -106,6 +106,12 @@ test('(s2) EULA §6.6 does not say this package ships the egress register (measu
   const files = JSON.parse(stdout)[0].files.map((f) => f.path);
   assert.ok(files.includes('docs/EULA-nsauditor-ai.md'), 'control: the EULA ships in this package');
   assert.deepEqual(registerDefects(clause(EULA, '6.6'), files.includes(REGISTER_FILE)), []);
+  // (s2b) the document §6.6 says reproduces the register "is distributed with every edition": it is in THIS package.
+  const cite = (p66) => p66.match(/and reproduced in `([^`]+)`, which is distributed with every edition of the Software\./)?.[1] ?? null;
+  assert.equal(cite('and reproduced in its technical documentation (`docs/architecture.md`, "The egress register").'), null, 'planted: the former citation is not the ruled form');
+  const cited = cite(clause(EULA, '6.6'));
+  assert.ok(cited, '§6.6 does not cite the register document in the ruled form');
+  assert.ok(files.includes(cited), `${cited}, which §6.6 says every edition distributes, is not in this package`);
 });
 
 test('(s3) EULA §6.6 names a Community version for get_vulnerabilities that this package is not older than, or the release after this one', () => {
