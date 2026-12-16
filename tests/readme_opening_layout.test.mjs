@@ -68,31 +68,30 @@ test('Description is three sentences; Features carries eight bullets', () => {
 test("What's New is the headline only: the release's points, the install line, a CHANGELOG link", () => {
   const wn = section("## What's New");
   assert.ok(wn.split('\n').length <= 30, `What's New runs ${wn.split('\n').length} lines`);
-  // Community 1.7.1 publishes on its own, ahead of Enterprise 2.7.0 (operator, 2026-12-14: the security fix is not held
-  // for the Enterprise release): the line names no Enterprise release beside it. A PATCH release with two changes, so two
-  // points: a third would be padding.
-  assert.match(wn, /\*\*Latest: CE 1\.7\.1 \(2026-12-14\)\.\*\*/);
-  assert.equal((wn.match(/^\d\. \*\*/gm) || []).length, 2, 'two numbered points');
-  // Point 1, the image fix: called a security fix, every affected release named, the text it shows instead, and the limit
-  // a reader must act on (a report written earlier still loads the image).
-  assert.match(wn, /^1\. \*\*The HTML AI report no longer loads an image the model wrote \(a security fix\)\.\*\*/m);
-  assert.match(wn, /from 0\.1\.0 through 1\.7\.0/);
-  assert.match(wn, /`\[image not loaded: x\] https:\/\/…`/);
-  assert.match(wn, /nothing is fetched when the report opens/);
-  assert.match(wn, /A report written by an earlier release still loads the image when opened/);
-  // Point 2, the link removal on any site, the link's text kept; its limits are pointed at, not compressed (trap 800).
-  assert.match(wn, /^2\. \*\*A link the model wrote to any site whose address holds a marked CVE id is removed\.\*\*/m);
-  assert.match(wn, /percent-decoded/);
-  assert.match(wn, /removed with its text kept/);
-  // What 1.7.0 did is stated as 1.7.0 shipped it: it unlinked any link whose whole text was the marked id, on any site
-  // (measured on `git archive v1.7.0`, architect [749b70] C1 on 40025d1); the nvd.nist.gov-only scope was an unreleased
-  // intermediate step, so it is never said of 1.7.0.
-  assert.match(wn, /1\.7\.0 removed such a link only when the link's whole text was the marked id\./);
-  assert.doesNotMatch(wn, /1\.7\.0 removed such a link only on nvd\.nist\.gov/);
-  // Enterprise 2.7.0 is not published: the Community README does not announce it.
-  assert.doesNotMatch(wn, /Enterprise 2\.7\.0/);
+  // Community 1.8.0 publishes on its own, ahead of Enterprise 2.8.0 (operator, v593: "Community 1.8.0 first"): the line
+  // names no Enterprise release beside it, and nothing here names Enterprise 2.8.0, which is not on npm when this README
+  // freezes (operator, v594: "Keep \"after 2.7.0\"").
+  assert.match(wn, /\*\*Latest: CE 1\.8\.0 \(2026-12-16\)\.\*\*/);
+  assert.equal((wn.match(/^\d\. \*\*/gm) || []).length, 3, 'three numbered points');
+  // Point 1, the MCP tool under the offline setting: it refuses before any request, and why it refuses rather than
+  // answer empty.
+  assert.match(wn, /^1\. \*\*The MCP tool `get_vulnerabilities` sends nothing under `NSAUDITOR_OFFLINE_ONLY=1`\.\*\*/m);
+  assert.match(wn, /refuses before any request/);
+  assert.match(wn, /"0 CVEs" would read as "no known vulnerabilities"/);
+  // Point 2, the vendor names, with the measured figure from the CHANGELOG, and what Enterprise 2.7.0 (one name per
+  // product) loses: the window the Community-first order opens is stated where the gain is.
+  assert.match(wn, /^2\. \*\*/m);
+  assert.match(wn, /`f5:nginx`, `vsftpd_project:vsftpd` and `bftpd_project:bftpd`/);
+  assert.match(wn, /Asked under the old name, Enterprise's lookup returned 0 CVEs for nginx 1\.18\.0, where NVD lists 6 under the new one/);
+  assert.match(wn, /bftpd 1\.6\.6 loses CVE-2007-2010/);
+  assert.match(wn, /the four CVEs NVD files only under a former name/);
+  assert.match(wn, /not as a fix/);
+  // Point 3, the EULA: its version, and that §6 says what leaves the machine.
+  assert.match(wn, /^3\. \*\*The EULA is Version 2\.1/m);
+  assert.match(wn, /\]\(\.\/docs\/EULA-nsauditor-ai\.md\)/);
+  assert.doesNotMatch(wn, /Enterprise 2\.8\.0/);
   // The peer range is a fact of the published Enterprise package; nothing here says more than that.
-  assert.match(wn, /Enterprise 2\.6\.0 accepts Community 1\.3\.0 or newer/);
+  assert.match(wn, /Enterprise 2\.7\.0 accepts Community 1\.7\.0 or newer/);
   assert.match(wn, /npm install -g nsauditor-ai@latest @nsasoft\/nsauditor-ai-ee@latest/);
   assert.match(wn, /\]\(\.\/CHANGELOG\.md\)/);
   // No account of who asked, and nothing internal.

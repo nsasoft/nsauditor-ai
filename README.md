@@ -40,12 +40,13 @@ Scan → Analyze → Prioritize → Track → Act
 
 ## What's New
 
-**Latest: CE 1.7.1 (2026-12-14).** Two changes to the HTML AI report:
+**Latest: CE 1.8.0 (2026-12-16).** Three changes lead this release:
 
-1. **The HTML AI report no longer loads an image the model wrote (a security fix).** Every release from 0.1.0 through 1.7.0 rendered a markdown image in the AI text as an image, so opening `scan_response_ai.html` fetched the address the model wrote. Text from the scanned host reaches the prompt, so a hostile banner could steer the model to write an image address that carries scan data. Each such image is now shown as text, its alt text and its address (`[image not loaded: x] https://…`), and nothing is fetched when the report opens. A report written by an earlier release still loads the image when opened: write it again with 1.7.1, or do not open one from a scan of a host you do not trust.
-2. **A link the model wrote to any site whose address holds a marked CVE id is removed.** 1.7.0 removed such a link only when the link's whole text was the marked id. The address is now read percent-decoded on any site, such as cve.org, MITRE or a vendor page, and the link is removed with its text kept.
+1. **The MCP tool `get_vulnerabilities` sends nothing under `NSAUDITOR_OFFLINE_ONLY=1`.** The setting stopped a scan's NVD lookups, but this tool still sent the CPE its caller supplied to services.nvd.nist.gov on every call. With the setting (exactly `1`) in the MCP server's environment, the tool now refuses before any request, and its message says how to lift the setting. It refuses rather than answer with an empty list, because "0 CVEs" would read as "no known vulnerabilities".
+2. **The CVE lookup asks NVD under the vendor names it files nginx, vsftpd and bftpd under today.** The CPE table named `nginx:nginx`, `beasts:vsftpd` and `bftpd:bftpd`; NVD files these products' CVEs under `f5:nginx`, `vsftpd_project:vsftpd` and `bftpd_project:bftpd`. Asked under the old name, Enterprise's lookup returned 0 CVEs for nginx 1.18.0, where NVD lists 6 under the new one (measured 2026-12-16). Enterprise 2.7.0 asks one name per product, so beside it the four CVEs NVD files only under a former name (two of vsftpd's, two of bftpd's; measured 2026-12-16) are no longer reported where a service's version is in their range: bftpd 1.6.6 loses CVE-2007-2010, and the delta reads that row as changed vulnerability data, not as a fix. Each NVD client also keeps to the request limit when many requests wait (the limit is per client).
+3. **The EULA is Version 2.1, and its §6 says what leaves the machine.** [§6](./docs/EULA-nsauditor-ai.md) now reads the same as the Enterprise copy's: it lists every kind of outbound connection the Software makes, says what AI redaction leaves in, and a new §6.6 says how vulnerability data is looked up and when a lookup reaches NIST.
 
-Install: `npm install -g nsauditor-ai@latest @nsasoft/nsauditor-ai-ee@latest` (Node.js 24.24.0 or newer; Enterprise needs a licence). Enterprise 2.6.0 accepts Community 1.3.0 or newer. Plugin counts are unchanged at 27 Community + 29 Enterprise. Every change, and what each does not cover, is in the [CHANGELOG](./CHANGELOG.md).
+Install: `npm install -g nsauditor-ai@latest @nsasoft/nsauditor-ai-ee@latest` (Node.js 24.24.0 or newer; Enterprise needs a licence). Enterprise 2.7.0 accepts Community 1.7.0 or newer. Plugin counts are unchanged at 27 Community + 29 Enterprise. Every change, and what each does not cover, is in the [CHANGELOG](./CHANGELOG.md).
 
 ## Editions
 
