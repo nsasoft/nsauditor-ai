@@ -2151,12 +2151,13 @@ Compliance subcommands:
         --file <carrier-dir> imports a carrier: every file is checked against its manifest
         before the store is touched, then each is imported in order; a carrier of change
         files alone needs --append.
-        A carrier's KEV/EPSS go to <store>/exploit/, where a scan reads them by default;
-        --extras-dir <dir> places them there instead and prints the env lines to set.
+        A carrier's KEV/EPSS go to <store>/exploit/, where a scan reads them by default (from
+        the Enterprise release after 2.7.0); --extras-dir <dir> places them there instead and
+        prints the env lines to set.
   nsauditor-ai feed sync [--cache-dir <dir>] [--no-exploit-intel]
         Builds the offline NVD store from NVD's year files, then brings it up to date from
         the NVD API's changes, and downloads CISA KEV and FIRST EPSS into <store>/exploit/,
-        where a scan reads them by default. Run it yourself or from a scheduler; a scan never fetches. Sends year
+        where a scan reads them by default (from the Enterprise release after 2.7.0). Run it yourself or from a scheduler; a scan never fetches. Sends year
         numbers and date windows only (NVD_API_KEY, if set, to NIST only). Exits 2 when any
         part did not complete. Refused under NSAUDITOR_OFFLINE_ONLY=1. Enterprise.
   nsauditor-ai compliance keygen --key <path> [--approver <name>] [--email <e>] [--role <r>]
