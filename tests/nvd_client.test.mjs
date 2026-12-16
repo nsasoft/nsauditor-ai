@@ -203,4 +203,66 @@ describe('RateLimiter', () => {
     // Should have waited roughly 200ms for the window to slide
     assert.ok(elapsed >= 150, `Expected >= 150ms delay, got ${elapsed}ms`);
   });
+
+  // EE board (architect C4, the multi-name lookup): every waiter that found the window full slept ONCE and then took a
+  // slot without looking again, so all the waiters a window held back woke together and went out together. Twelve
+  // waiters on the no-key limit (5 per 30 s) sent 5 at once and then 7 in the same instant: 7 requests inside one 30 s
+  // window, which the NVD API refuses. Now a waiter takes a slot only when the window has one, and in arrival order.
+  describe('under concurrent waiters (mock timers: setTimeout and Date)', () => {
+    beforeEach(() => mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 }));
+    afterEach(() => mock.timers.reset());
+    const flush = () => new Promise((r) => setImmediate(r));
+
+    async function grantsOf(limiter, n) {
+      const grants = [];
+      const all = Promise.all(Array.from({ length: n }, (_, i) => limiter.wait().then(() => grants.push({ i, at: Date.now() }))));
+      let done = false;
+      all.then(() => { done = true; });
+      for (let t = 0; !done && t <= 600_000; t += 1000) {
+        await flush();
+        await flush();
+        if (!done) mock.timers.tick(1000);
+      }
+      await flush();
+      return grants;
+    }
+
+    it('twelve waiters on 5 per 30 s: 5 at 0 s, 5 at 30 s, 2 at 60 s; no 30 s window holds more than 5', async () => {
+      const { RateLimiter } = await import('../utils/nvd_client.mjs');
+      const grants = await grantsOf(new RateLimiter(5, 30_000), 12);
+      assert.equal(grants.length, 12, 'every waiter is granted');
+      assert.deepEqual(grants.map((g) => g.at), [0, 0, 0, 0, 0, 30_000, 30_000, 30_000, 30_000, 30_000, 60_000, 60_000]);
+      const at = grants.map((g) => g.at).sort((a, b) => a - b);
+      for (let k = 5; k < at.length; k++) {
+        assert.ok(at[k] - at[k - 5] >= 30_000, `grants ${k - 5} and ${k} are ${at[k] - at[k - 5]} ms apart: 6 in one window`);
+      }
+    });
+
+    it('slots are granted in the order the waiters asked', async () => {
+      const { RateLimiter } = await import('../utils/nvd_client.mjs');
+      const grants = await grantsOf(new RateLimiter(5, 30_000), 12);
+      assert.deepEqual(grants.map((g) => g.i), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    });
+
+    // A caller that arrives the instant a slot frees, before a waiter already asleep has woken, does not take the slot
+    // ahead of it. Enterprise's lookup ceiling counts the requests queued ahead of a service, so it relies on this order.
+    it('a late caller does not take a slot ahead of a waiter already asleep', async () => {
+      const { RateLimiter } = await import('../utils/nvd_client.mjs');
+      const limiter = new RateLimiter(2, 1000);
+      const order = [];
+      const ask = (who) => limiter.wait().then(() => order.push(`${who}@${Date.now()}`));
+      ask('A');
+      await flush();
+      mock.timers.tick(500);
+      ask('B'); // the window holds A@0 and B@500
+      await flush();
+      mock.timers.tick(100);
+      setTimeout(() => ask('late'), 900); // created now (600 ms), due at 1500 ms: the instant B's slot frees
+      ask('W1');
+      ask('W2'); // both find the window full at 600 ms
+      for (let t = 600; t < 4000; t += 100) { await flush(); await flush(); mock.timers.tick(100); }
+      await flush();
+      assert.deepEqual(order, ['A@0', 'B@500', 'W1@1000', 'W2@1500', 'late@2000']);
+    });
+  });
 });

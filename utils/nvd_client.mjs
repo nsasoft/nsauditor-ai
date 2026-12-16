@@ -7,21 +7,33 @@ const NVD_BASE = 'https://services.nvd.nist.gov/rest/json/cves/2.0';
 
 // --- Rate limiter (sliding window) ---
 
+// A waiter takes a slot only when the window has one, and waiters are served one at a time in the order they asked.
+// Before, a waiter that found the window full slept once and then took a slot without looking again, so every waiter
+// a window held back woke together and went out together: twelve on the no-key limit sent 5, then 7 in one instant.
 export class RateLimiter {
   constructor(maxRequests, windowMs) {
     this.max = maxRequests;
     this.windowMs = windowMs;
     this.timestamps = [];
+    this._turn = Promise.resolve();
   }
 
-  async wait() {
-    const now = Date.now();
-    this.timestamps = this.timestamps.filter(t => now - t < this.windowMs);
-    if (this.timestamps.length >= this.max) {
-      const waitMs = this.windowMs - (now - this.timestamps[0]);
-      if (waitMs > 0) await new Promise(r => setTimeout(r, waitMs));
+  wait() {
+    const granted = this._turn.then(() => this._acquire());
+    this._turn = granted.catch(() => {});
+    return granted;
+  }
+
+  async _acquire() {
+    for (;;) {
+      const now = Date.now();
+      this.timestamps = this.timestamps.filter(t => now - t < this.windowMs);
+      if (this.timestamps.length < this.max) {
+        this.timestamps.push(now);
+        return;
+      }
+      await new Promise(r => setTimeout(r, this.windowMs - (now - this.timestamps[0])));
     }
-    this.timestamps.push(Date.now());
   }
 }
 
