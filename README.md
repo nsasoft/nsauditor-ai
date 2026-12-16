@@ -68,7 +68,7 @@ NSAuditor AI comes in three tiers. **Community** is free and open source (MIT): 
 | Risk scoring + prioritization | — | ✅ | ✅ |
 | Exploit intelligence — **CISA KEV** + **FIRST EPSS** joined onto the CVE matches, exploit-first ordering (a KEV-listed MEDIUM outranks an unexploited CRITICAL); stores are operator-populated — no feed data ships | — | ✅ | ✅ |
 | Parallel analysis agents | — | ✅ | ✅ |
-| **Client reporting** — `report --format executive` renders a completed run as a self-contained, print-ready HTML report with optional cover-page branding (`--brand`); `--format jira` writes a Jira-importer CSV. ⚠️ The Jira import mapping is done in Jira and has **not been verified against a live Jira instance**. | — | ✅ | ✅ |
+| **Executive reporting** — `report --format executive` renders a completed run as a self-contained, print-ready HTML report with optional cover-page branding (`--brand`); `--format jira` writes a Jira-importer CSV. ⚠️ The Jira import mapping is done in Jira and has **not been verified against a live Jira instance**. | — | ✅ | ✅ |
 | **Enterprise — cloud scanning** | | | |
 | 29 enterprise plugins — 28 cloud (AWS / Azure / GCP) + 1 network-scan zero-trust check | — | — | ✅ |
 | Zero Trust assessment | — | — | ✅ |
@@ -564,7 +564,7 @@ HEALTHCHECK --interval=60s --timeout=5s --start-period=10s --retries=3 \
 
 ### `report` command (Pro/Enterprise)
 
-`nsauditor-ai report --from <dir> --format executive|jira` turns a completed scan run under `--from` into a client-facing deliverable — an HTML report a consultant sends to their customer, or a Jira-importer CSV.
+`nsauditor-ai report --from <dir> --format executive|jira` turns a completed scan run under `--from` into a report for your own organisation — an HTML report for leadership, the board or the IT manager, or a Jira-importer CSV for the security team.
 
 **What it reads.** A scan record keeps findings in more than one place, and the report reads all of them: each plugin's `result.findings` (an array, or a dict of categories as the DNS auditor emits), zero-trust dimension findings, per-port TLS issues, and the **finding queue** (`scan_finding_queue.json`) that carries the CVE/KEV/EPSS-enriched entries. `result.data` is deliberately NOT read — on a network scan it holds probe telemetry, not findings. The container inventory is enforced by a census: a container holding findings that no reader opens fails the build rather than rendering as a clean report.
 
@@ -622,7 +622,7 @@ renders unbranded with the default title.
 that it opens with no external network reference of any kind:**
 
 - **A URL is refused and never fetched.** A remote logo is egress at render time and a tracking
-  pixel every time your client opens the file.
+  pixel every time anyone opens the file.
 - **A UNC share (`\\host\share\...`) is refused** for the same reason: it is a network reference.
 - **SVG is refused.** SVG is markup and can carry a script, which would break the report's
   no-script guarantee from inside the image. Use PNG or JPEG.
