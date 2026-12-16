@@ -1026,6 +1026,8 @@ export async function parseArgs(argv) {
     kev: str('kev'),
     epss: str('epss'),
     extrasDir: str('extras-dir') ?? str('extras_dir'),
+    // `feed sync` (Enterprise, N241): skip the KEV and EPSS downloads. Boolean, false when absent.
+    noExploitIntel: get('no-exploit-intel') === true,
   };
   args.approvalArgs = {
     suppressions: str('suppressions'),
@@ -2132,6 +2134,12 @@ Compliance subcommands:
   nsauditor-ai feed import --file <feed-or-bundle.json.gz> [--cache-dir <dir>] [--append]
                            [--extras-dir <dir>]
         --extras-dir places any carried KEV/EPSS and prints the env lines to set.
+  nsauditor-ai feed sync [--cache-dir <dir>] [--no-exploit-intel]
+        Builds the offline NVD store from NVD's year files, then brings it up to date from
+        the NVD API's changes, and downloads CISA KEV and FIRST EPSS (printing the env lines
+        to set). Run it yourself or from a scheduler; a scan never fetches. Sends year
+        numbers and date windows only (NVD_API_KEY, if set, to NIST only). Exits 2 when any
+        part did not complete. Refused under NSAUDITOR_OFFLINE_ONLY=1. Enterprise.
   nsauditor-ai compliance keygen --key <path> [--approver <name>] [--email <e>] [--role <r>]
                                  [--team <t>] [--force]
                                  Generate an Ed25519 approval keypair (private 0600) and print
@@ -3407,7 +3415,48 @@ Docs: https://www.nsauditor.com/ai/   |   Pricing: https://www.nsauditor.com/ai/
       }
     }
 
-    console.error('Usage: nsauditor-ai feed <bundle|import> …');
+    // ── `feed sync` (Enterprise, N241 decision 31 (a)) ─────────────────────
+    // Builds and updates the offline NVD store from NIST (the year files, then the API's changes by last-modified date)
+    // and fetches CISA KEV and FIRST EPSS. A scan never runs it. Same thin forward: EE decides everything, including the
+    // NSAUDITOR_OFFLINE_ONLY refusal; this prints what it did and exits 2 when any part did not complete.
+    if (sub === 'sync') {
+      let ee;
+      try {
+        ee = await import('@nsasoft/nsauditor-ai-ee');
+      } catch {
+        console.error('feed sync requires the Enterprise package (@nsasoft/nsauditor-ai-ee).');
+        process.exit(2);
+      }
+      if (typeof ee.syncFeedCommand !== 'function') {
+        console.error('feed sync needs a newer Enterprise package (@nsasoft/nsauditor-ai-ee), one that has it.');
+        process.exit(2);
+      }
+      const F = feedArgs ?? {};
+      try {
+        const out = await ee.syncFeedCommand({
+          cacheDir: F.cacheDir || undefined, noExploitIntel: F.noExploitIntel === true,
+        }, { onProgress: (line) => console.log(`  ${line}`) });
+        console.log(`store: ${out.store.path} (${out.store.source})`);
+        console.log(`  NVD year files downloaded: ${out.years.downloaded.length ? out.years.downloaded.join(', ') : 'none needed'}`);
+        console.log(`  NVD changes: ${out.delta.records} record(s) in ${out.delta.windows.length} window(s)`);
+        console.log(`  NVD data as of: ${out.dataAsOf ?? 'undated'}${out.missingYears?.length ? `; years missing: ${out.missingYears.join(', ')}` : ''}`);
+        if (out.envLines) {
+          console.log('\nKEV / EPSS placed — set these before scanning:');
+          console.log(out.envLines);
+        }
+        if (out.problems.length) {
+          console.error(`\nfeed sync did not complete (${out.problems.length}):`);
+          for (const p of out.problems) console.error(`  - ${p}`);
+          process.exit(2);
+        }
+        process.exit(0);
+      } catch (err) {
+        console.error(`Fatal: ${err.message}`);
+        process.exit(2);
+      }
+    }
+
+    console.error('Usage: nsauditor-ai feed <bundle|import|sync> …');
     process.exit(2);
   }
 

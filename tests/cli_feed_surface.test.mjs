@@ -172,9 +172,32 @@ describe('the feed commands\' flag surface', () => {
       'exit 2 is this CLI\'s "could not do what you asked" code');
   });
 
+  // ── `feed sync` (Enterprise N241, decision 31 (a)) ─────────────────────────────────────────
+  test('`feed sync` flags parse: --cache-dir and the boolean --no-exploit-intel (false when absent)', async () => {
+    const a = await parse('feed', 'sync', '--cache-dir', '/tmp/store', '--no-exploit-intel');
+    assert.equal(a.feedArgs.cacheDir, '/tmp/store');
+    assert.equal(a.feedArgs.noExploitIntel, true);
+    assert.equal((await parse('feed', 'sync')).feedArgs.noExploitIntel, false);
+  });
+
+  test('the CLI ROUTES `feed sync` to Enterprise\'s syncFeedCommand, forwards both flags, prints the env lines and problems, and exits 2 on any problem', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'cli.mjs'), 'utf8');
+    const at = src.indexOf("sub === 'sync'");
+    assert.ok(at > src.indexOf("cmd === 'feed'"), 'cli.mjs has no `feed sync` branch inside `feed`');
+    const branch = src.slice(at, at + 4000);
+    assert.match(branch, /ee\.syncFeedCommand\(/);
+    assert.match(branch, /cacheDir:\s*F\.cacheDir/);
+    assert.match(branch, /noExploitIntel:\s*F\.noExploitIntel === true/);
+    assert.match(branch, /out\.envLines/, 'the placed KEV/EPSS files are unusable unless their env lines are printed');
+    assert.match(branch, /out\.problems\.length[\s\S]{0,400}process\.exit\(2\)/, 'a sync that did not complete exits 2');
+    assert.match(branch, /requires the Enterprise package/);
+    assert.match(branch, /typeof ee\.syncFeedCommand !== 'function'/, 'an Enterprise package without sync is named, not a TypeError');
+  });
+
   test('the usage text documents both subcommands', () => {
     const src = fs.readFileSync(path.join(ROOT, 'cli.mjs'), 'utf8');
     assert.match(src, /nsauditor-ai feed bundle/, 'usage does not document `feed bundle`');
     assert.match(src, /nsauditor-ai feed import/, 'usage does not document `feed import`');
+    assert.match(src, /nsauditor-ai feed sync/, 'usage does not document `feed sync`');
   });
 });
