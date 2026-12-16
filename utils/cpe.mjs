@@ -3,33 +3,44 @@
 // Each vendor is the one NVD files the product's CVEs under today, not the historical one: a CPE on a vendor NVD
 // has left matches almost nothing, and an empty answer reads as no known CVEs (tests/cpe_vendor_matches_nvd.test.mjs).
 
+// `alsoFiledAs`: the other names NVD files the SAME software under (a product rename, a former vendor, a split vendor).
+// The lookup queries the primary name and every one of these and merges the answers by CVE id: nginx 1.24.0 returns
+// 2 CVEs under f5:nginx and 28 more under f5:nginx_open_source (measured 2026-12-16). The lists, and what is NOT the
+// same software, are declared in tests/cpe_vendor_matches_nvd.test.mjs.
+const n = (vendor, product) => ({ vendor, product });
+const IIS = { vendor: 'microsoft', product: 'internet_information_services', alsoFiledAs: [n('microsoft', 'internet_information_server')] };
+const BIND = { vendor: 'isc', product: 'bind' };
+
 export const CPE_MAP = {
-  'nginx':        { vendor: 'f5',          product: 'nginx' },
+  'nginx':        { vendor: 'f5',          product: 'nginx', alsoFiledAs: [n('f5', 'nginx_open_source'), n('nginx', 'nginx')] },
   'openssh':      { vendor: 'openbsd',     product: 'openssh' },
   'apache':       { vendor: 'apache',      product: 'http_server' },
-  'proftpd':      { vendor: 'proftpd',     product: 'proftpd' },
-  'pure-ftpd':    { vendor: 'pureftpd',    product: 'pure-ftpd' },
-  'bftpd':        { vendor: 'bftpd_project', product: 'bftpd' },
-  'isc bind':     { vendor: 'isc',         product: 'bind' },
-  'bind':         { vendor: 'isc',         product: 'bind' },
-  'microsoft-iis':{ vendor: 'microsoft',   product: 'internet_information_services' },
-  'iis':          { vendor: 'microsoft',   product: 'internet_information_services' },
+  'proftpd':      { vendor: 'proftpd',     product: 'proftpd', alsoFiledAs: [n('proftpd_project', 'proftpd')] },
+  'pure-ftpd':    { vendor: 'pureftpd',    product: 'pure-ftpd', alsoFiledAs: [n('pureftpd', 'pureftpd')] },
+  'bftpd':        { vendor: 'bftpd_project', product: 'bftpd',
+                    alsoFiledAs: [n('bftpd', 'bftpd'), n('max-wilhelm_bruker', 'bftpd'), n('jesse_smith', 'bftpd')] },
+  'isc bind':     BIND,
+  'bind':         BIND,
+  'microsoft-iis': IIS,
+  'iis':          IIS,
   'lighttpd':     { vendor: 'lighttpd',    product: 'lighttpd' },
   'tomcat':       { vendor: 'apache',      product: 'tomcat' },
-  'mysql':        { vendor: 'oracle',      product: 'mysql' },
+  'mysql':        { vendor: 'oracle',      product: 'mysql',
+                    alsoFiledAs: [n('oracle', 'mysql_server'), n('mysql', 'mysql'), n('mysql', 'community_server'),
+                      n('mysql', 'mysql_server'), n('mysql', 'mysql_community_server'), n('mysql', 'mysql_enterprise_server')] },
   'postgresql':   { vendor: 'postgresql',  product: 'postgresql' },
   'mongodb':      { vendor: 'mongodb',     product: 'mongodb' },
-  'redis':        { vendor: 'redis',       product: 'redis' },
+  'redis':        { vendor: 'redis',       product: 'redis', alsoFiledAs: [n('redislabs', 'redis')] },
   'opensearch':   { vendor: 'amazon',      product: 'opensearch' },
-  'elasticsearch':{ vendor: 'elastic',     product: 'elasticsearch' },
-  'vsftpd':       { vendor: 'vsftpd_project', product: 'vsftpd' },
+  'elasticsearch':{ vendor: 'elastic',     product: 'elasticsearch', alsoFiledAs: [n('elasticsearch', 'elasticsearch')] },
+  'vsftpd':       { vendor: 'vsftpd_project', product: 'vsftpd', alsoFiledAs: [n('beasts', 'vsftpd')] },
   'dropbear':     { vendor: 'dropbear_ssh_project', product: 'dropbear_ssh' },
-  'exim':         { vendor: 'exim',        product: 'exim' },
-  'postfix':      { vendor: 'postfix',     product: 'postfix' },
-  'dovecot':      { vendor: 'dovecot',     product: 'dovecot' },
+  'exim':         { vendor: 'exim',        product: 'exim', alsoFiledAs: [n('university_of_cambridge', 'exim')] },
+  'postfix':      { vendor: 'postfix',     product: 'postfix', alsoFiledAs: [n('wietse_venema', 'postfix')] },
+  'dovecot':      { vendor: 'dovecot',     product: 'dovecot', alsoFiledAs: [n('timo_sirainen', 'dovecot'), n('open-xchange', 'dovecot')] },
   'openssl':      { vendor: 'openssl',     product: 'openssl' },
-  'dnsmasq':      { vendor: 'thekelleys', product: 'dnsmasq' },
-  'unbound':      { vendor: 'nlnetlabs',  product: 'unbound' },
+  'dnsmasq':      { vendor: 'thekelleys', product: 'dnsmasq', alsoFiledAs: [n('dnsmasq', 'dnsmasq'), n('the_kelleys', 'dnsmasq')] },
+  'unbound':      { vendor: 'nlnetlabs',  product: 'unbound', alsoFiledAs: [n('unbound', 'unbound')] },
   'net-snmp':     { vendor: 'net-snmp',   product: 'net-snmp' },
   'samba':        { vendor: 'samba',       product: 'samba' },
 };
