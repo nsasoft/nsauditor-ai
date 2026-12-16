@@ -143,6 +143,9 @@ describe('the feed commands\' flag surface', () => {
     assert.match(branch, /outDir:\s*F\.outDir/, 'bundleFeedCommand is called without `outDir`');
     assert.match(branch, /deltasOnly:\s*F\.deltasOnly === true/, 'bundleFeedCommand is called without `deltasOnly`');
     assert.match(branch, /out\.carrier\b/, 'a carrier run prints what it carried (files, deltas, the manifest)');
+    assert.match(branch, /out\.dataAsOf/, 'a carrier import prints the store\'s NVD data date');
+    assert.match(branch, /out\.problems\?\.length[\s\S]{0,400}process\.exit\(2\)/,
+      'a carrier import that left a year behind its newest change file exits 2 (Enterprise\'s problems)');
     assert.match(src, /feed bundle --from <dir[^>]*> --out-dir <carrier-dir>/, 'usage does not document --out-dir');
     assert.match(src, /--deltas-only/, 'usage does not document --deltas-only');
   });

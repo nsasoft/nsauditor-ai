@@ -3400,6 +3400,11 @@ Docs: https://www.nsauditor.com/ai/   |   Pricing: https://www.nsauditor.com/ai/
           // WHERE it went — the same location every scan reads, from any directory (Enterprise 1.1.0).
           // Printed because an import into a place the operator did not expect is an import nobody uses.
           if (out.store?.path) console.log(`  store: ${out.store.path} (${out.store.source})`);
+          // A carrier (Enterprise N241 session 3): the files imported, the date the store reached, and what it could not.
+          if (out.carrier) {
+            console.log(`  carrier: ${out.files?.length ?? 0} file(s) imported in order; NVD data as of: `
+              + `${out.dataAsOf ?? 'undated'}`);
+          }
           // ⚠️ THE SKIP SPLIT PRINTS HERE BECAUSE THE DATA-LOSS TICKET ORIGINATES HERE.
           // On a real NVD year file ~24% of records are skipped (measured on the 2024 feed:
           // 39,219 in, 29,866 imported, 9,353 skipped). An operator reading a bare "skipped 9353"
@@ -3430,6 +3435,11 @@ Docs: https://www.nsauditor.com/ai/   |   Pricing: https://www.nsauditor.com/ai/
             console.log(out.envLines);
           } else if (out.extrasNote) {
             console.log(`\n${out.extrasNote}`);
+          }
+          if (out.problems?.length) {
+            console.error(`\nfeed import did not bring the store up to date (${out.problems.length}):`);
+            for (const p of out.problems) console.error(`  - ${p}`);
+            process.exit(2);
           }
         }
         process.exit(0);
