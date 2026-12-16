@@ -281,10 +281,24 @@ export function withoutLocalPaths(text) {
  * WHERE A RUN'S VULNERABILITY DATA CAME FROM, in words, from its run record's `nvdCache` — never a local path, which
  * would carry the operator's directory layout into a client artifact. `state` is the offline store's (`absent` means
  * none was imported, so the NVD API answered, through the response cache when it held the entry).
+ *
+ * ⚠️ N241 (e) (Enterprise, the release after 2.7.0): the online lookup is OFF unless NSAUDITOR_NVD_ONLINE=1, and the
+ * response cache is not read while it is off. `onlineLookup` (from Enterprise's store descriptor) says which held; a
+ * record that carries only `offlineOnly: true` had it off too. With the lookup off, a run whose store answered nothing
+ * checked nothing, and says so: never the API, never the cache. A record with neither field was written while the lookup
+ * was on by default, and keeps the words it was written under (architect [117bb1] C1).
  */
 export function vulnerabilityDataSource(nvdCache) {
   if (!nvdCache || typeof nvdCache !== 'object') return 'not recorded';
-  if (['fresh', 'stale', 'undated'].includes(nvdCache.state)) return `an offline NVD store (${nvdCache.state})`;
+  const lookupOff = nvdCache.onlineLookup === false || (typeof nvdCache.onlineLookup !== 'boolean' && nvdCache.offlineOnly === true);
+  const postureKnown = typeof nvdCache.onlineLookup === 'boolean' || nvdCache.offlineOnly === true;
+  const storeStates = postureKnown ? ['fresh', 'stale', 'undated', 'expired'] : ['fresh', 'stale', 'undated'];
+  if (storeStates.includes(nvdCache.state)) return `an offline NVD store (${nvdCache.state})`;
+  if (lookupOff) {
+    return ['absent', 'unreadable'].includes(nvdCache.state)
+      ? 'none: no local NVD store answered and the online lookup was off (not checked)'
+      : 'not recorded (the online lookup was off)';
+  }
   const rc = nvdCache.responseCache;
   const day = (t) => (typeof t === 'string' ? t.slice(0, 10) : null);
   if (rc?.present === true && day(rc.oldestAt)) {

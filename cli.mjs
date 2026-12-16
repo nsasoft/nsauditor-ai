@@ -1373,7 +1373,11 @@ export async function scanSingleHost(pm, host, plugins, opts, promptMode) {
     epssDataAsOf = stores?.epss?.dataAsOf ?? null;
     const nvd = eeEnrichment?.nvdStore;
     nvdCache = (nvd && typeof nvd.path === 'string')
-      ? { path: nvd.path, source: nvd.source ?? null, state: nvd.state ?? null, responseCache: nvd.responseCache ?? null }
+      // Enterprise's N241 (e) posture rides along: whether this run could ask the live NVD API, and whether offline-only
+      // was set. null from an Enterprise that did not report them (the reader then keeps that record's words).
+      ? { path: nvd.path, source: nvd.source ?? null, state: nvd.state ?? null, responseCache: nvd.responseCache ?? null,
+        onlineLookup: typeof nvd.onlineLookup === 'boolean' ? nvd.onlineLookup : null,
+        offlineOnly: typeof nvd.offlineOnly === 'boolean' ? nvd.offlineOnly : null }
       : null;
     if (eeEnrichment?.enrichedPrompt) {
       conclusion.result = conclusion.result || {};

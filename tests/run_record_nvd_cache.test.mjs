@@ -28,7 +28,9 @@ const LOC = (p, source = 'env:NVD_CACHE_DIR', entries = 4) => ({
 test('FOURTH QUADRANT — hosts that agree are recorded, and the vintage is the FIRST host\'s', () => {
   const r = aggregateNvdCache([LOC('/nvd', 'env:NVD_CACHE_DIR', 4), LOC('/nvd', 'env:NVD_CACHE_DIR', 6)]);
   assert.equal(r.warning, null);
-  assert.deepEqual(r.value, { path: '/nvd', source: 'env:NVD_CACHE_DIR', state: 'absent', responseCache: LOC('/nvd').responseCache });
+  // An Enterprise before N241 (e) reported no posture: null, never a guess (the reader keeps that record's words).
+  assert.deepEqual(r.value, { path: '/nvd', source: 'env:NVD_CACHE_DIR', state: 'absent', responseCache: LOC('/nvd').responseCache,
+    onlineLookup: null, offlineOnly: null });
 });
 test('no host reported one (Community alone) → null, and NOTHING to warn about', () => {
   assert.deepEqual(aggregateNvdCache([null, null]), { value: null, warning: null });
@@ -76,7 +78,19 @@ async function drive(hosts, importEE, extra = {}) {
 test('THROUGH main() — two hosts reporting the same location put it in the run record', async () => {
   const rec = await drive(['127.0.0.1', '127.0.0.2'], fakeEE({ '127.0.0.1': LOC('/nvd'), '127.0.0.2': LOC('/nvd') }));
   assert.equal(rec.hostsWritten.length, 2);
-  assert.deepEqual(rec.nvdCache, { path: '/nvd', source: 'env:NVD_CACHE_DIR', state: 'absent', responseCache: LOC('/nvd').responseCache });
+  assert.deepEqual(rec.nvdCache, { path: '/nvd', source: 'env:NVD_CACHE_DIR', state: 'absent', responseCache: LOC('/nvd').responseCache,
+    onlineLookup: null, offlineOnly: null });
+});
+
+// N241 (e), architect [117bb1] C1: Enterprise's descriptor says whether the run could ask the live NVD API. Dropping it here
+// let the delta credit "the NVD API, asked live" to a run whose lookup was off.
+test('THROUGH main() — the run record keeps the NVD posture Enterprise reported (onlineLookup, offlineOnly)', async () => {
+  const off = { ...LOC('/nvd'), onlineLookup: false, offlineOnly: false };
+  const rec = await drive(['127.0.0.1', '127.0.0.2'], fakeEE({ '127.0.0.1': off, '127.0.0.2': off }));
+  assert.equal(rec.nvdCache.onlineLookup, false);
+  assert.equal(rec.nvdCache.offlineOnly, false);
+  const on = { ...LOC('/nvd'), onlineLookup: true, offlineOnly: false };
+  assert.equal((await drive(['127.0.0.1'], fakeEE({ '127.0.0.1': on }))).nvdCache.onlineLookup, true);
 });
 
 test('THROUGH main(), FOURTH QUADRANT — without Enterprise the record says null, not a guess', async () => {

@@ -329,7 +329,9 @@ export function aggregateNvdCache(perHost) {
   const first = reported[0];
   return {
     value: { path: first.path, source: first.source ?? null, state: first.state ?? null,
-      responseCache: first.responseCache ?? null },
+      responseCache: first.responseCache ?? null,
+      onlineLookup: typeof first.onlineLookup === 'boolean' ? first.onlineLookup : null,
+      offlineOnly: typeof first.offlineOnly === 'boolean' ? first.offlineOnly : null },
     warning: null,
   };
 }
