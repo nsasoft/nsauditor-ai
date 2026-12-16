@@ -266,3 +266,43 @@ describe('RateLimiter', () => {
     });
   });
 });
+
+// EE board (architect [d282d6] C1): a COLD client (its cache file not yet read) started one file read PER concurrent
+// lookup, so the lookups reached the rate limiter in the order their reads finished, not the order they were asked.
+// The limiter serves in arrival order, and Enterprise's lookup ceiling counts on arrival order being ask order. Now
+// one read serves every lookup that waits for it, and they continue in the order asked.
+describe('a cold client reaches the rate limiter in the order the lookups were asked', () => {
+  let dir;
+  const realFetch = globalThis.fetch;
+  beforeEach(async () => {
+    dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'nvd-cold-order-'));
+    const seed = {};
+    for (let i = 0; i < 300; i++) {
+      seed[`cpe:seed:${i}`] = { data: [{ cveId: `CVE-2099-${i}`, description: 'x'.repeat(600) }], timestamp: Date.now() };
+    }
+    await fsp.writeFile(path.join(dir, 'nvd_cache.json'), JSON.stringify(seed, null, 2));
+  });
+  afterEach(async () => {
+    globalThis.fetch = realFetch;
+    await fsp.rm(dir, { recursive: true, force: true });
+  });
+
+  it('20 lookups asked at once on a cache file of 300 other entries: fetched in ask order, on every one of 20 cold clients', async () => {
+    const { createNvdClient } = await import('../utils/nvd_client.mjs');
+    let order;
+    globalThis.fetch = async (url) => {
+      order.push(Number(new URL(String(url)).searchParams.get('cpeName').split(':')[1]));
+      return { ok: true, status: 200, headers: new Map(), json: async () => ({ vulnerabilities: [] }) };
+    };
+    const asked = Array.from({ length: 20 }, (_, i) => i);
+    const reordered = [];
+    for (let trial = 0; trial < 20; trial++) {
+      order = [];
+      const client = createNvdClient({ apiKey: 'test-key-never-sent', cacheDir: dir }); // 50 per window: no waiting
+      client.cache.set = async () => {}; // keep the seeded file as it is for the next cold client
+      await Promise.all(asked.map((i) => client.queryCvesByCpe(`q:${i}`)));
+      if (order.join() !== asked.join()) reordered.push(order.join(' '));
+    }
+    assert.deepEqual(reordered, [], `cold clients whose lookups reached the limiter out of ask order:\n${reordered.join('\n')}`);
+  });
+});

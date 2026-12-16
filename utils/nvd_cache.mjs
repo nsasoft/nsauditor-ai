@@ -45,8 +45,16 @@ export class NvdCache {
     this._writeQueue = Promise.resolve();
   }
 
-  async _load() {
-    if (this._data) return;
+  // ONE read of the cache file, shared by every lookup that waits for it. Each concurrent lookup on a cold cache used to
+  // start its own read, so lookups went on in the order their reads finished, not the order they were asked (and a
+  // late read replaced `_data` that a set had already written to). The NVD client's rate limiter serves in arrival
+  // order; Enterprise's lookup ceiling counts on arrival order being ask order.
+  _load() {
+    this._loading ??= this._read();
+    return this._loading;
+  }
+
+  async _read() {
     try {
       const raw = await fsp.readFile(this.cacheFile, 'utf8');
       this._data = JSON.parse(raw);
