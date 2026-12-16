@@ -130,11 +130,28 @@ describe('the feed commands\' flag surface', () => {
       '--extras-dir does not parse, so a carried KEV/EPSS can never be PLACED on the isolated host');
   });
 
+  test('the carrier (Enterprise N241 session 3): --out-dir and the boolean --deltas-only parse (false when absent)', async () => {
+    const a = await parse('feed', 'bundle', '--from', '/tmp/nvd', '--out-dir', '/tmp/carrier', '--deltas-only');
+    assert.equal(a.feedArgs.outDir, '/tmp/carrier');
+    assert.equal(a.feedArgs.deltasOnly, true);
+    assert.equal((await parse('feed', 'bundle', '--from', '/tmp/nvd', '--out-dir', '/tmp/c')).feedArgs.deltasOnly, false);
+  });
+
+  test('the carrier flags are FORWARDED to bundleFeedCommand, and its output names the carrier', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'cli.mjs'), 'utf8');
+    const branch = src.slice(src.indexOf("cmd === 'feed'"), src.indexOf("sub === 'sync'")); // bundle + import
+    assert.match(branch, /outDir:\s*F\.outDir/, 'bundleFeedCommand is called without `outDir`');
+    assert.match(branch, /deltasOnly:\s*F\.deltasOnly === true/, 'bundleFeedCommand is called without `deltasOnly`');
+    assert.match(branch, /out\.carrier\b/, 'a carrier run prints what it carried (files, deltas, the manifest)');
+    assert.match(src, /feed bundle --from <dir[^>]*> --out-dir <carrier-dir>/, 'usage does not document --out-dir');
+    assert.match(src, /--deltas-only/, 'usage does not document --deltas-only');
+  });
+
   test('D-95.3: the extras flags are FORWARDED, not merely parsed', () => {
     // Parsing without forwarding is the same false reachability one layer down: the flags would
     // read fine and the call would still drop them on the floor.
     const src = fs.readFileSync(path.join(ROOT, 'cli.mjs'), 'utf8');
-    const branch = src.slice(src.indexOf("cmd === 'feed'"), src.indexOf("cmd === 'feed'") + 6000);
+    const branch = src.slice(src.indexOf("cmd === 'feed'"), src.indexOf("sub === 'sync'")); // bundle + import
     assert.match(branch, /kev:\s*F\.kev/,
       'bundleFeedCommand is called without `kev` — the flag parses into nothing');
     assert.match(branch, /epss:\s*F\.epss/, 'bundleFeedCommand is called without `epss`');

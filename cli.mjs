@@ -1026,6 +1026,10 @@ export async function parseArgs(argv) {
     kev: str('kev'),
     epss: str('epss'),
     extrasDir: str('extras-dir') ?? str('extras_dir'),
+    // `feed bundle --out-dir` (Enterprise, N241 session 3): a CARRIER directory of whole files instead of one merged
+    // file; `--deltas-only` carries only `feed sync`'s deltas (the daily carry). Boolean, false when absent.
+    outDir: str('out-dir'),
+    deltasOnly: get('deltas-only') === true,
     // `feed sync` (Enterprise, N241): skip the KEV and EPSS downloads. Boolean, false when absent.
     noExploitIntel: get('no-exploit-intel') === true,
   };
@@ -2131,8 +2135,17 @@ Compliance subcommands:
         exploit data ships with this product; in an air-gapped enclave the archive is the only
         way across. Both are validated here, on the connected host, where a bad file can still
         be re-downloaded.
+  nsauditor-ai feed bundle --from <dir-of-downloaded-NVD-feeds> --out-dir <carrier-dir> [--deltas-only]
+                           [--kev <file>] [--epss <file>]
+        Writes a CARRIER directory: every NVD year file and every \`feed sync\` change file
+        (delta) whole, under its own name, with a manifest of their SHA-256s. Use it to carry
+        a synced store (--from <store>/downloads); one merged file cannot hold all the years.
+        --deltas-only carries the change files alone, for a store already built from a carrier.
   nsauditor-ai feed import --file <feed-or-bundle.json.gz> [--cache-dir <dir>] [--append]
                            [--extras-dir <dir>]
+        --file <carrier-dir> imports a carrier: every file is checked against its manifest
+        before the store is touched, then each is imported in order; a carrier of change
+        files alone needs --append.
         --extras-dir places any carried KEV/EPSS and prints the env lines to set.
   nsauditor-ai feed sync [--cache-dir <dir>] [--no-exploit-intel]
         Builds the offline NVD store from NVD's year files, then brings it up to date from
@@ -3355,11 +3368,25 @@ Docs: https://www.nsauditor.com/ai/   |   Pricing: https://www.nsauditor.com/ai/
       try {
         if (sub === 'bundle') {
           const out = await ee.bundleFeedCommand({
-            from: F.from, out: F.out, kev: F.kev, epss: F.epss,
+            from: F.from, out: F.out || undefined, kev: F.kev, epss: F.epss,
+            outDir: F.outDir || undefined, deltasOnly: F.deltasOnly === true,
           });
-          console.log(`bundled ${out.vulnerabilities} CVE(s) from ${out.sourceFiles} feed file(s)`
-            + `${out.duplicatesDropped ? ` (${out.duplicatesDropped} duplicate(s) dropped)` : ''}`
-            + ` -> ${out.out} (${(out.bytes / 1048576).toFixed(1)} MB)`);
+          if (out.carrier) {
+            // A carrier: each file crossed whole; Enterprise's import checks each against the manifest first.
+            const y = out.yearsDeclared ?? [];
+            console.log(`carried ${out.sourceFiles} feed file(s) whole, ${out.vulnerabilities} CVE record(s) -> `
+              + `${out.out} (${(out.bytes / 1048576).toFixed(1)} MB; manifest ${out.manifest})`);
+            console.log(`  NVD year files: ${y.length ? `${y.length} (${y[0]}-${y[y.length - 1]})` : 'none'}; `
+              + `NVD change files (deltas): ${out.deltas?.length ?? 0}`);
+            if (out.filesSkipped?.length) {
+              console.log(`  not NVD feeds, not carried: ${out.filesSkipped.map((f) => f.name).join(', ')}`);
+            }
+            if (out.filesLeftOut?.length) console.log(`  left out by --deltas-only: ${out.filesLeftOut.length} file(s)`);
+          } else {
+            console.log(`bundled ${out.vulnerabilities} CVE(s) from ${out.sourceFiles} feed file(s)`
+              + `${out.duplicatesDropped ? ` (${out.duplicatesDropped} duplicate(s) dropped)` : ''}`
+              + ` -> ${out.out} (${(out.bytes / 1048576).toFixed(1)} MB)`);
+          }
           // ⚠️ ABSENCE IS STATED, NEVER OMITTED. An operator who is not told the bundle carries no
           // KEV discovers it from empty scan output on the isolated side, where `kev: null` on
           // every finding is indistinguishable from a host with nothing exploited.
