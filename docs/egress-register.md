@@ -5,7 +5,7 @@ This document is generated from the Software's egress register and is cited by t
 <!-- nsa:derived id="egress-register-table" -->
 Every outbound network connection the Software can make, 22 in all, generated from the egress register (`utils/egress_register.mjs` in the @nsasoft/nsauditor-ai-ee package). No customer data is collected, transmitted, or stored by Nsasoft US LLC; no connection below goes to Nsasoft.
 
-"Every edition" is a connection the Community package makes, which every edition installs; "Pro and Enterprise" is one the @nsasoft/nsauditor-ai-ee package makes. Each row describes this release; where an earlier Enterprise release lacks a connection or had another default, the row names that release.
+"Every edition" is a connection the Community package makes, which every edition installs; "Pro and Enterprise" is one the @nsasoft/nsauditor-ai-ee package makes. Each row describes this release. A row for a connection that an earlier Enterprise release lacked names the release it starts in; a row whose default was different in earlier releases gives that default and the last release that had it.
 
 | Connection | Editions | Destination | Trigger | Default | To turn it off | Data that leaves |
 |---|---|---|---|---|---|---|
