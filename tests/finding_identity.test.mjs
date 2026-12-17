@@ -167,7 +167,7 @@ test('region-unknown does NOT resurrect rule 2 — a bare region cannot be judge
 //
 // ⚠️ STEP 3 IS A STRUCTURED PARSE AND NEVER A SCAN, and that is a measurement not a preference.
 // A free "find a region-shaped token anywhere in the string" scan matches **562 of the 1786**
-// stored resources — `s3:bucket:s3-violator-bucket-522412052794` contains `ator-bucket-52` — and
+// stored resources — `s3:bucket:s3-violator-bucket-123456789012` contains `ator-bucket-12` — and
 // every one of those would attribute a fabricated region to a finding, desynchronising the very
 // sides this function exists to synchronise.
 import { regionOf } from '../utils/finding_identity.mjs';
@@ -197,7 +197,7 @@ test('WITHDRAWN BY MEASUREMENT — regionOf must NOT recover a region from a sto
     + 'which is what keeps an old prior equal to a clean current; it is not a region source');
   assert.equal(regionOf({ resource: 'arn:aws:sqs:us-east-1:123456789012:q' }), null,
     'the ARN parse is WITHDRAWN — zero occupants in 69,792 stored violations');
-  assert.equal(regionOf({ resource: 's3:bucket:s3-violator-bucket-522412052794' }), null);
+  assert.equal(regionOf({ resource: 's3:bucket:s3-violator-bucket-123456789012' }), null);
   assert.equal(regionOf({ resource: 'us-east-1' }), null,
     'a bare region is the basis-bumped producers\' population, declared and not guessed');
 });

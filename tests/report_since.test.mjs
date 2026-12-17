@@ -688,7 +688,7 @@ test('G10 REGRESSION — a producer whose issue text is IDENTICAL across resourc
   });
   const outRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nsa-g10d-'));
   const runId = await mkRun(outRoot, { startedAt: '2026-09-01T10:00:00.000Z',
-    findings: [ownership('aws-config-logs-522412052794'), ownership('cloudtrail-violator-logs-522412052794')] });
+    findings: [ownership('aws-config-logs-123456789012'), ownership('cloudtrail-violator-logs-123456789012')] });
   const loaded = await loadRun(outRoot, { runId, allowPartial: false }, { tier: 'pro' });
 
   assert.equal(new Set(loaded.model.findings.map((f) => f.contentDigest)).size, 1,
