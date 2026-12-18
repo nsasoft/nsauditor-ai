@@ -57,13 +57,20 @@ function buildBanner(status, headers) {
 }
 
 // A Server header's first product, "name/version" (RFC 9110 §10.2.4), split ONLY when the name is a CPE_MAP key and a
-// version follows the slash: dotted numbers only (1 to 8 parts of 1 to 9 digits), ending at whitespace or the end. A
-// suffix ("1.18.0-1ubuntu1") is not split: parseVersion would file it as the CPE update, a name NVD files nothing under,
-// and a stated gap would become a silent zero. Anything else returns null and the header stays the program, whole.
+// WHOLE version follows the slash: dotted numbers only (parts of 1 to 9 digits, at most 8), ending at whitespace or the
+// end, with at least three parts — or two for a name whose own scheme is two parts (IIS: "10.0" is its whole version). A
+// shortened version (Apache `ServerTokens Minor` "Apache/2.4", `Major` "Apache/2") is not split: matched against a CVE's
+// range, "2.4" both lists CVEs a 2.4.57 host is not exposed to and misses ones it is. A suffix ("1.18.0-1ubuntu1") is not
+// split: parseVersion would file it as the CPE update, a name NVD files nothing under, and a stated gap would become a
+// silent zero. Anything else returns null and the header stays the program, whole, with its coverage gap.
 const SERVER_NAME_VERSION = /^([A-Za-z][A-Za-z0-9-]*)\/(\d{1,9}(?:\.\d{1,9}){0,7})(?=\s|$)/;
+const TWO_PART_VERSION_SCHEME = new Set(['microsoft-iis']);
 export function splitServerHeader(server) {
   const m = SERVER_NAME_VERSION.exec(String(server));
-  if (!m || !Object.hasOwn(CPE_MAP, m[1].toLowerCase())) return null;
+  if (!m) return null;
+  const key = m[1].toLowerCase();
+  if (!Object.hasOwn(CPE_MAP, key)) return null;
+  if (m[2].split('.').length < (TWO_PART_VERSION_SCHEME.has(key) ? 2 : 3)) return null;
   return { name: m[1], version: m[2] };
 }
 

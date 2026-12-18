@@ -57,3 +57,9 @@ test('a null, undefined or empty version keeps today\'s CPE (the * version), pin
     assert.equal(generateCpe('nginx', v), 'cpe:2.3:a:f5:nginx:*:*:*:*:*:*:*:*', `version ${JSON.stringify(v)}`);
   }
 });
+
+test('a program that is an Object.prototype property, not a CPE_MAP key, gives no CPE (no cpe:2.3:a:undefined:undefined)', () => {
+  for (const p of ['constructor', '__proto__', 'Constructor']) {
+    assert.equal(generateCpe(p, '1.0'), null, p);
+  }
+});

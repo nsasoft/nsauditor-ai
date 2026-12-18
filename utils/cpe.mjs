@@ -87,8 +87,9 @@ export function generateCpe(program, version) {
   if (UNREAD_VERSION.has(version)) return null;
 
   const key = String(program).toLowerCase();
+  // An own key only: CPE_MAP['constructor'] is Object, and built cpe:2.3:a:undefined:undefined:… for that program name.
+  if (!Object.hasOwn(CPE_MAP, key)) return null;
   const entry = CPE_MAP[key];
-  if (!entry) return null;
 
   const { version: ver, update } = parseVersion(version || null);
 

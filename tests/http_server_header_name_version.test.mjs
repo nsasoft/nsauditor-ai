@@ -40,9 +40,18 @@ const FIXTURES = [
   // NVD files nothing under, and the stated gap would become a silent zero), and a version part over 9 digits
   { header: 'nginx/1.18.0-1ubuntu1', program: 'nginx/1.18.0-1ubuntu1', version: 'Unknown', cpe: null, today: true },
   { header: 'Apache/2.4.57a', program: 'Apache/2.4.57a', version: 'Unknown', cpe: null, today: true },
-  { header: `nginx/${'1'.repeat(40)}`, program: `nginx/${'1'.repeat(40)}`, version: 'Unknown', cpe: null, today: true },
+  { header: `nginx/1.18.${'0'.repeat(40)}`, program: `nginx/1.18.${'0'.repeat(40)}`, version: 'Unknown', cpe: null, today: true },
+  // today's row: a SHORTENED version (Apache `ServerTokens Minor` / `Major`, nginx's two parts): the header did not give
+  // the whole version, and matching "2.4" against a CVE's range both lists CVEs a 2.4.57 host is not exposed to and
+  // misses ones it is (architect [a6719a] G1, measured on Enterprise's _matchVersion)
+  { header: 'Apache/2', program: 'Apache/2', version: 'Unknown', cpe: null, today: true },
+  { header: 'Apache/2.4', program: 'Apache/2.4', version: 'Unknown', cpe: null, today: true },
+  { header: 'Apache/2.4 (Ubuntu)', program: 'Apache/2.4 (Ubuntu)', version: 'Unknown', cpe: null, today: true },
+  { header: 'nginx/1.18', program: 'nginx/1.18', version: 'Unknown', cpe: null, today: true },
+  // today's row: IIS's own scheme is two parts, so one part is short for it too
+  { header: 'Microsoft-IIS/10', program: 'Microsoft-IIS/10', version: 'Unknown', cpe: null, today: true },
   // today's row: a name that is an Object.prototype key, not a CPE_MAP key (no split through the prototype)
-  { header: 'constructor/1.0', program: 'constructor/1.0', version: 'Unknown', cpe: null, today: true },
+  { header: 'constructor/1.0.0', program: 'constructor/1.0.0', version: 'Unknown', cpe: null, today: true },
 ];
 
 function serve(serverHeader) {
