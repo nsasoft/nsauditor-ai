@@ -16,6 +16,7 @@
 
 import dns from 'node:dns/promises';
 import nodeTls from 'node:tls';
+import net from 'node:net';
 
 // The TLS API is node:tls, imported statically. No environment variable chooses it: a scan's --env file reaches
 // process.env before the plugins load, so a variable here would let a credentials file choose code to run (EE board
@@ -236,7 +237,10 @@ export default {
         const options = {
           host,
           port,
-          servername: hostname,
+          // RFC 6066 §3: a server name is never an IP literal. Node 24 warns (DEP0123) and Node 26 throws
+          // ERR_INVALID_ARG_VALUE, which read every TLS port of a host scanned by IP as NOT MEASURED. An IP — the target's
+          // own, or a TLS_SCANNER_SNI that is one — is not sent; a hostname is (tests/tls_scanner_servername_ip_literal).
+          ...(net.isIP(hostname) ? {} : { servername: hostname }),
           rejectUnauthorized: false,
           minVersion: version,
           maxVersion: version,

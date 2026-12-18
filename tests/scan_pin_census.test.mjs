@@ -744,8 +744,10 @@ const NET_IMPORTERS = {
     tokens: { lookup: 0, agent: 0, createConnection: 1, Agent: 0, globalAgent: 0, keepAlive: 0 }, why: 'reads the target\'s SSH banner' },
   'plugins/sunrpc_scanner.mjs': { modules: ['dgram', 'net'], agent: RAW_SOCKET, lookup: RESOLVES, createConnection: 'absent',
     tokens: { lookup: 0, agent: 0, createConnection: 0, Agent: 0, globalAgent: 0, keepAlive: 0 }, dgram: { createSocket: 1, send: 1 }, why: 'portmapper queries to the target over UDP and TCP' },
-  'plugins/tls_scanner.mjs': { modules: ['tls'], agent: RAW_SOCKET, lookup: RESOLVES, createConnection: 'absent',
-    tokens: { lookup: 0, agent: 1, createConnection: 0, Agent: 0, globalAgent: 0, keepAlive: 0 }, why: 'tls.connect (or its test seam\'s connect) for protocol and cipher probes; its one `agent` token is prose' },
+  'plugins/tls_scanner.mjs': { modules: ['net', 'tls'], agent: RAW_SOCKET, lookup: RESOLVES, createConnection: 'absent',
+    tokens: { lookup: 0, agent: 1, createConnection: 0, Agent: 0, globalAgent: 0, keepAlive: 0 },
+    witness: [[NET_BEYOND_ISIP, 0]],
+    why: 'tls.connect (or its test seam\'s connect) for protocol and cipher probes; net only for isIP (an IP literal is never sent as the TLS server name, Community 1.8.1); its one `agent` token is prose' },
   // G96 (EE VERDICT-v509 P4): 028's multicast discovery runs inside node-upnp-utils (a package, outside this census); the
   // unicast search is 028's own socket. It speaks SSDP — HTTP/1.1 over UDP — so it is a hand-written HTTP/1.1 request line
   // too (HAND_WRITTEN_HTTP below), not on the waist: the waist is TCP. It sends to the pinned ADDRESS only, never a name.
