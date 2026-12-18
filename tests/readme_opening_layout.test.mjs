@@ -68,30 +68,33 @@ test('Description is three sentences; Features carries eight bullets', () => {
 test("What's New is the headline only: the release's points, the install line, a CHANGELOG link", () => {
   const wn = section("## What's New");
   assert.ok(wn.split('\n').length <= 30, `What's New runs ${wn.split('\n').length} lines`);
-  // Community 1.8.0 publishes on its own, ahead of Enterprise 2.8.0 (operator, v593: "Community 1.8.0 first"): the line
-  // names no Enterprise release beside it, and nothing here names Enterprise 2.8.0, which is not on npm when this README
-  // freezes (operator, v594: "Keep \"after 2.7.0\"").
-  assert.match(wn, /\*\*Latest: CE 1\.8\.0 \(2026-12-16\)\.\*\*/);
+  // Community 1.8.1 is a Community-only patch; Enterprise 2.8.0 is on npm and its peer floor is Community 1.8.0.
+  // The date is the operator's (v612: "2026-12-18 (Recommended)"), the Pacific day of the publish.
+  assert.match(wn, /\*\*Latest: CE 1\.8\.1 \(2026-12-18\)\.\*\*/);
   assert.equal((wn.match(/^\d\. \*\*/gm) || []).length, 3, 'three numbered points');
-  // Point 1, the MCP tool under the offline setting: it refuses before any request, and why it refuses rather than
-  // answer empty.
-  assert.match(wn, /^1\. \*\*The MCP tool `get_vulnerabilities` sends nothing under `NSAUDITOR_OFFLINE_ONLY=1`\.\*\*/m);
-  assert.match(wn, /refuses before any request/);
-  assert.match(wn, /"0 CVEs" would read as "no known vulnerabilities"/);
-  // Point 2, the vendor names, with the measured figure from the CHANGELOG, and what Enterprise 2.7.0 (one name per
-  // product) loses: the window the Community-first order opens is stated where the gain is.
-  assert.match(wn, /^2\. \*\*/m);
-  assert.match(wn, /`f5:nginx`, `vsftpd_project:vsftpd` and `bftpd_project:bftpd`/);
-  assert.match(wn, /Asked under the old name, Enterprise's lookup returned 0 CVEs for nginx 1\.18\.0, where NVD lists 6 under the new one/);
-  assert.match(wn, /bftpd 1\.6\.6 loses CVE-2007-2010/);
-  assert.match(wn, /the four CVEs NVD files only under a former name/);
-  assert.match(wn, /not as a fix/);
-  // Point 3, the EULA: its version, and that §6 says what leaves the machine.
-  assert.match(wn, /^3\. \*\*The EULA is Version 2\.1/m);
-  assert.match(wn, /\]\(\.\/docs\/EULA-nsauditor-ai\.md\)/);
-  assert.doesNotMatch(wn, /Enterprise 2\.8\.0/);
+  // Point 1, the "name/version" Server header, in the CHANGELOG's words: the CVEs were never matched before, not newly
+  // published; `report --since` reads them not comparable (appeared), never new findings; statuses can move to fail
+  // (architect a6719a on 61b16ba: the patch's own words for the identity drive).
+  assert.match(wn, /^1\. \*\*A web server identified by a "name\/version" Server header now reaches CVE matching\.\*\*/m);
+  assert.match(wn, /they were never matched before, not newly published/);
+  assert.match(wn, /not comparable \(appeared\)/);
+  assert.doesNotMatch(wn, /(?<!not as )new findings/, 'never "new findings" for them');
+  assert.match(wn, /not as new findings/);
+  assert.match(wn, /can move to fail/);
+  assert.match(wn, /`Apache\/2\.4`[^.]*keeps its row and its coverage gap/);
+  // Point 2, the unread version, with the measured figure from the CHANGELOG.
+  assert.match(wn, /^2\. \*\*No CPE is built for a version the scan did not read\.\*\*/m);
+  assert.match(wn, /170 CVE ids/);
+  assert.match(wn, /one coverage gap with no CVE/);
+  // Point 3, the TLS server name. A fix measured on Node 26, never a support or tested claim (architect a6719a,
+  // verdict-v612-close: "No README, press or post sentence may say Node 26 is supported or tested").
+  assert.match(wn, /^3\. \*\*On Node 26 the TLS scanner reads a target scanned by IP again\.\*\*/m);
+  assert.match(wn, /measured on Node 26\.15\.1/);
+  assert.doesNotMatch(wn, /Node(?:\.js)? 26[^.]*\b(?:supported|tested)\b/i);
+  // The install line's runtime text is unchanged (operator, v612: the README Node text is not ruled).
+  assert.match(wn, /\(Node\.js 24\.24\.0 or newer; Enterprise needs a licence\)/);
   // The peer range is a fact of the published Enterprise package; nothing here says more than that.
-  assert.match(wn, /Enterprise 2\.7\.0 accepts Community 1\.7\.0 or newer/);
+  assert.match(wn, /Enterprise 2\.8\.0 accepts Community 1\.8\.0 or newer/);
   assert.match(wn, /npm install -g nsauditor-ai@latest @nsasoft\/nsauditor-ai-ee@latest/);
   assert.match(wn, /\]\(\.\/CHANGELOG\.md\)/);
   // No account of who asked, and nothing internal.
