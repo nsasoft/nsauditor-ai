@@ -13,22 +13,29 @@ import dnsP from 'node:dns/promises';
 const { default: tlsScanner, __setTlsModuleForTests } = await import('../plugins/tls_scanner.mjs');
 
 const seen = [];
-class RefusingSocket extends EventEmitter {
+let accept = false; // false: every connect is refused; true: every connect completes a handshake at the probed version
+class StubSocket extends EventEmitter {
+  constructor(options) { super(); this._v = options.minVersion; }
   setTimeout() {}
-  end() {}
+  getProtocol() { return this._v; }
+  getCipher() { return { name: 'TLS_STUB_CIPHER' }; }
+  end() { this.emit('end'); }
   destroy() { this.emit('close'); }
 }
 __setTlsModuleForTests({
-  connect(options) {
+  connect(options, onSecure) {
     seen.push({ ...options });
-    const s = new RefusingSocket();
-    queueMicrotask(() => s.emit('error', Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' })));
+    const s = new StubSocket(options);
+    queueMicrotask(() => {
+      if (accept) { if (typeof onSecure === 'function') onSecure(); s.emit('secureConnect'); }
+      else s.emit('error', Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }));
+    });
     return s;
   },
 });
 const realReverse = dnsP.reverse;
 after(() => { __setTlsModuleForTests(null); dnsP.reverse = realReverse; });
-afterEach(() => { dnsP.reverse = realReverse; delete process.env.TLS_SCANNER_SNI; });
+afterEach(() => { dnsP.reverse = realReverse; delete process.env.TLS_SCANNER_SNI; accept = false; });
 
 const ENV = { TLS_SCANNER_PORTS: '443:https', TLS_SCANNER_VERSIONS: 'TLSv1.2', TLS_SCANNER_TIMEOUT_MS: '2000' };
 Object.assign(process.env, ENV);
@@ -66,3 +73,23 @@ test('the rest of the options are unchanged: host, port, the probed version', as
   assert.equal(seen[0].minVersion, 'TLSv1.2');
   assert.equal(seen[0].rejectUnauthorized, false);
 });
+
+// The row names the server name only when one was SENT (architect [a6719a] S1): until 1.8.0 an IP TLS_SCANNER_SNI was
+// sent on Node 24 and the row said so truly; it is no longer sent, so the row no longer names it.
+const ROWS = [
+  { name: 'TLS_SCANNER_SNI an IPv4 other than the target', host: '192.168.0.1', sni: '10.0.0.5', info: 'TLS: TLSv1.2' },
+  { name: 'TLS_SCANNER_SNI an IPv6 other than the target', host: '192.168.0.1', sni: 'fe80::1', info: 'TLS: TLSv1.2' },
+  { name: 'TLS_SCANNER_SNI a hostname', host: '192.168.0.1', sni: 'localhost', info: 'TLS: TLSv1.2 | SNI: localhost' },
+  { name: 'a reverse name', host: '192.168.1.1', reverse: 'router.example.lan', info: 'TLS: TLSv1.2 | SNI: router.example.lan' },
+  { name: 'an IPv4 target, no reverse name, no TLS_SCANNER_SNI', host: '192.168.0.1', info: 'TLS: TLSv1.2' },
+];
+for (const f of ROWS) {
+  test(`row text: ${f.name} -> ${JSON.stringify(f.info)}`, async () => {
+    dnsP.reverse = async () => { if (f.reverse) return [f.reverse]; throw Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' }); };
+    if (f.sni) process.env.TLS_SCANNER_SNI = f.sni;
+    accept = true;
+    const result = await tlsScanner.run(f.host, 0, {});
+    const row = result.data.find((d) => d.probe_port === 443);
+    assert.equal(row.probe_info, f.info);
+  });
+}

@@ -389,7 +389,8 @@ export default {
       }
       if (r.supportedVersions.length) infoBits.push(`TLS: ${r.supportedVersions.join(', ')}`);
       if (r.supportsOld) infoBits.push('OLD: yes');
-      if (r.hostname && r.hostname !== r.ip) infoBits.push(`SNI: ${r.hostname}`);
+      // Only a server name that was SENT: an IP literal never is (the connect options above).
+      if (r.hostname && r.hostname !== r.ip && !net.isIP(r.hostname)) infoBits.push(`SNI: ${r.hostname}`);
       // (cp), architect [95530b] G1: the versions none of whose probes got an answer are named on the row, so the scan's own
       // reading of the port is not clean over them. Only where the row has no transport class (that class already says
       // every attempt failed). No error code and no "timed out" in it: Enterprise's input-gap check matches those words in
