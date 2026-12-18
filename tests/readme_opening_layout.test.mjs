@@ -65,6 +65,24 @@ test('Description is three sentences; Features carries eight bullets', () => {
   assert.ok(headingIndex("## What's New") < headingIndex('## Editions'), "What's New before the rest");
 });
 
+/** Every "Node 26" mention with a support or test verb within 60 characters on either side (a version's dots do not
+ * end the window, so "Node 26.15.1 is supported" is read). Returns the windows it flagged. */
+export function node26SupportClaims(text) {
+  const out = [];
+  for (const m of text.matchAll(/Node(?:\.js)?\s+26\b/gi)) {
+    const w = text.slice(Math.max(0, m.index - 60), m.index + m[0].length + 60);
+    if (/\b(?:support(?:s|ed|ing)?|tested|tests|testing)\b/i.test(w)) out.push(w);
+  }
+  return out;
+}
+
+test('the Node 26 guard is not vacuous: each planted support or tested phrasing is caught, the measured one passes', () => {
+  for (const planted of ['Node 26.15.1 is supported.', 'tested on Node 26.15.1.', 'It supports Node 26.', 'Node.js 26 is a supported runtime.', 'Node 26 support is tested.']) {
+    assert.equal(node26SupportClaims(planted).length, 1, planted);
+  }
+  assert.deepEqual(node26SupportClaims('measured on Node 26.15.1 against a router scanned by IP, port 443 now reads TLS 1.2 and 1.3'), [], 'control');
+});
+
 test("What's New is the headline only: the release's points, the install line, a CHANGELOG link", () => {
   const wn = section("## What's New");
   assert.ok(wn.split('\n').length <= 30, `What's New runs ${wn.split('\n').length} lines`);
@@ -86,11 +104,17 @@ test("What's New is the headline only: the release's points, the install line, a
   assert.match(wn, /^2\. \*\*No CPE is built for a version the scan did not read\.\*\*/m);
   assert.match(wn, /170 CVE ids/);
   assert.match(wn, /one coverage gap with no CVE/);
+  // C1 (architect c256b2 on 91db6e5): the other direction. On such a host a CVE-reading control can go FAIL -> PASS
+  // while the service is a coverage gap routed to no control; the note says what that pass does not mean.
+  assert.match(wn, /Enterprise controls that read CVE findings can move from fail to pass \(measured on that Apache server with Enterprise 2\.8\.0: SOC 2 CC6\.8 and CC7\.1, PCI DSS 6\.3\.1, 6\.3\.3 and 11\.3\.1\)/);
+  assert.match(wn, /the pass means no CVE finding was produced, not that the server was checked/);
+  assert.match(wn, /Its version was not read, and the coverage gap the scan reports for it is routed to no control/);
   // Point 3, the TLS server name. A fix measured on Node 26, never a support or tested claim (architect a6719a,
   // verdict-v612-close: "No README, press or post sentence may say Node 26 is supported or tested").
   assert.match(wn, /^3\. \*\*On Node 26 the TLS scanner reads a target scanned by IP again\.\*\*/m);
   assert.match(wn, /measured on Node 26\.15\.1/);
-  assert.doesNotMatch(wn, /Node(?:\.js)? 26[^.]*\b(?:supported|tested)\b/i);
+  assert.match(wn, /no reverse DNS name and no `TLS_SCANNER_SNI`/);
+  assert.deepEqual(node26SupportClaims(wn), []);
   // The install line's runtime text is unchanged (operator, v612: the README Node text is not ruled).
   assert.match(wn, /\(Node\.js 24\.24\.0 or newer; Enterprise needs a licence\)/);
   // The peer range is a fact of the published Enterprise package; nothing here says more than that.
