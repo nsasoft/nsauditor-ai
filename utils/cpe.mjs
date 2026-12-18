@@ -72,12 +72,19 @@ export function parseVersion(versionString) {
   };
 }
 
+// The probes' word for a version they did not read. A CPE built on it named no real version, and a local CVE store read
+// it as EVERY version: a bare "Server: nginx" gave 42 CVE ids (Enterprise 2.8.0, measured 2026-12-17). The set is the
+// one tests/cpe_unread_version_placeholder.test.mjs derives from the plugins' fallbacks; a null or empty version is not
+// in it and keeps the `*` version below.
+const UNREAD_VERSION = new Set(['Unknown']);
+
 /**
  * Generate a CPE 2.3 formatted string for a known program/version.
- * Returns null when the program is not in CPE_MAP.
+ * Returns null when the program is not in CPE_MAP, or when the version is a probe's placeholder for an unread one.
  */
 export function generateCpe(program, version) {
   if (!program) return null;
+  if (UNREAD_VERSION.has(version)) return null;
 
   const key = String(program).toLowerCase();
   const entry = CPE_MAP[key];

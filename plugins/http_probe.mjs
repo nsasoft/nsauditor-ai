@@ -10,6 +10,7 @@ import net from 'node:net';
 import { pinnedAddressFor, canonicalHost } from '../utils/scan_pin.mjs';
 import { canonicalIp } from '../utils/net_validation.mjs';
 import { redactSetCookie, redactLocation } from '../utils/cookie_redaction.mjs';
+import { CPE_MAP } from '../utils/cpe.mjs';
 
 const execFileP = promisify(execFile);
 
@@ -53,6 +54,17 @@ function buildBanner(status, headers) {
     }
   }
   return lines.join('\r\n').slice(0, 512); // Limit banner size
+}
+
+// A Server header's first product, "name/version" (RFC 9110 §10.2.4), split ONLY when the name is a CPE_MAP key and a
+// version follows the slash: dotted numbers only (1 to 8 parts of 1 to 9 digits), ending at whitespace or the end. A
+// suffix ("1.18.0-1ubuntu1") is not split: parseVersion would file it as the CPE update, a name NVD files nothing under,
+// and a stated gap would become a silent zero. Anything else returns null and the header stays the program, whole.
+const SERVER_NAME_VERSION = /^([A-Za-z][A-Za-z0-9-]*)\/(\d{1,9}(?:\.\d{1,9}){0,7})(?=\s|$)/;
+export function splitServerHeader(server) {
+  const m = SERVER_NAME_VERSION.exec(String(server));
+  if (!m || !Object.hasOwn(CPE_MAP, m[1].toLowerCase())) return null;
+  return { name: m[1], version: m[2] };
 }
 
 function parseNetgear(headers) {
@@ -237,10 +249,19 @@ export default {
           }
         }
 
-        // Fallback to Server header if program still unknown
+        // Fallback to Server header if program still unknown. A "name/version" header whose name is in the CPE alias
+        // table is recorded as that name and that version, so the service reaches CVE matching; any other header stays
+        // the program, whole. The raw header stays on the row either way: `info` ("Server: …") and `banner`
+        // (tests/http_server_header_name_version.test.mjs).
         const server = headers['server'];
         if (!result.program && server) {
-          result.program = String(server);
+          const nv = splitServerHeader(server);
+          if (nv) {
+            result.program = nv.name;
+            result.version = nv.version;
+          } else {
+            result.program = String(server);
+          }
         }
 
         // If Epson is detected via headers, hint "printer" and stable program label
