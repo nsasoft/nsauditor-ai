@@ -12,6 +12,7 @@
 //
 // Every leg drives the whole plugin against a real localhost DNS server (helpers/fake_dns_server.mjs). Accept first.
 // ─────────────────────────────────────────────────────────────────────────────
+import './helpers/resolver_follows_dns_stubs.mjs'; // 060 asks a Resolver of its own (Community 1.8.2): the dns.promises stubs below still answer it
 import './helpers/no_operator_home.mjs';
 import './helpers/no_operator_dotenv.mjs';
 import { test } from 'node:test';

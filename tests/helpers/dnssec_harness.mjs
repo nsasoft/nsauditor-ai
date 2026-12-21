@@ -17,6 +17,7 @@
 //                              deleted by (b); a leg asserts it is never called.
 // Import this module BEFORE the plugin.
 // ─────────────────────────────────────────────────────────────────────────────
+import './resolver_follows_dns_stubs.mjs'; // 060 asks a Resolver of its own (Community 1.8.2): the dns.promises stubs below still answer it
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);

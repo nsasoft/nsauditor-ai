@@ -71,8 +71,43 @@ async function safeResolve(fn, ...args) {
   }
 }
 
-async function resolveTxtFlat(host) {
-  const result = await safeResolve(dns.resolveTxt, host);
+// ── Community 1.8.2 (board (nw), route (a)): EVERY RECORD LOOKUP OF A RUN IS BOUNDED ─────────────────────────────────
+// The lookups went to Node's default resolver, which no setting of this plugin bounds: against a resolver that never
+// answers (Docker's embedded DNS for a container name, measured v615) each one waited c-ares's own timeout and retries,
+// and the DKIM selectors were asked one after another, so the plugin ran 10-11 s there and hit the 30 s plugin budget
+// against a silent upstream. A run now asks ONE resolver of its own, sent to the same servers (dns.getServers(), the
+// operator's configuration — nowhere else), with a first attempt of a third of DNS_AUDIT_TIMEOUT_MS and two tries:
+// measured (v637, c-ares in Node 24), a reply to an earlier attempt is not taken once c-ares has retried and the retry
+// waits about twice as long, so this hears an answer of up to about two thirds of the bound — after one lost datagram
+// too — and c-ares gives up near the bound itself. On top, each lookup waits at most DNS_AUDIT_TIMEOUT_MS (c-ares adds
+// jitter to the retry), and all of a run's lookups share one deadline of twice that: the records first, then the checks
+// that follow from them. A lookup the bound cuts — or one the deadline leaves
+// unasked — fails with ETIMEOUT, which is not an absence code, so its check is recorded NOT MEASURED (a gap), never "no
+// record exists". The run cancels whatever its resolver still has outstanding when it ends.
+const LOOKUP_METHODS = ["resolve4", "resolve6", "resolveCname", "resolveMx", "resolveNs", "resolveSoa", "resolveTxt", "resolveCaa"];
+function boundedLookups(config, startTime) {
+  const resolver = new dns.Resolver({ timeout: Math.max(50, Math.floor(config.timeoutMs / 3)), tries: 2 });
+  try { resolver.setServers(dns.getServers()); } catch { /* an entry it cannot take: the resolver keeps the system's servers */ }
+  const deadline = startTime + 2 * config.timeoutMs;
+  const timedOut = (method, name) => Object.assign(new Error(`${method} ${name} ETIMEOUT`), { code: "ETIMEOUT" });
+  const ask = (method, name) => {
+    const ms = Math.min(config.timeoutMs, deadline - Date.now());
+    if (ms <= 0) return Promise.reject(timedOut(method, name));
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(timedOut(method, name)), ms);
+      resolver[method](name).then(
+        (value) => { clearTimeout(timer); resolve(value); },
+        (err) => { clearTimeout(timer); reject(err); },
+      );
+    });
+  };
+  const L = Object.fromEntries(LOOKUP_METHODS.map((m) => [m, (name) => ask(m, name)]));
+  L.close = () => resolver.cancel();
+  return L;
+}
+
+async function resolveTxtFlat(L, host) {
+  const result = await safeResolve(L.resolveTxt, host);
   if (result?.error) return { records: [], error: result.error };
   return { records: result.flat().map(String), error: null };
 }
@@ -164,16 +199,16 @@ function notMeasuredReason(notMeasured, ran) {
 
 // ── Module 1: Core Record Collection ─────────────────────────────────────────
 
-async function collectRecords(host) {
+async function collectRecords(host, L) {
   const [a, aaaa, cname, mx, ns, soa, txt, caa] = await Promise.all([
-    safeResolve(dns.resolve4, host),
-    safeResolve(dns.resolve6, host),
-    safeResolve(dns.resolveCname, host),
-    safeResolve(dns.resolveMx, host),
-    safeResolve(dns.resolveNs, host),
-    safeResolve(dns.resolveSoa, host),
-    resolveTxtFlat(host),
-    safeResolve(dns.resolveCaa, host),
+    safeResolve(L.resolve4, host),
+    safeResolve(L.resolve6, host),
+    safeResolve(L.resolveCname, host),
+    safeResolve(L.resolveMx, host),
+    safeResolve(L.resolveNs, host),
+    safeResolve(L.resolveSoa, host),
+    resolveTxtFlat(L, host),
+    safeResolve(L.resolveCaa, host),
   ]);
 
   return {
@@ -195,7 +230,7 @@ async function collectRecords(host) {
 
 // ── Module 2: Dangling CNAME Detection ───────────────────────────────────────
 
-async function checkDanglingCname(records, host, notMeasured) {
+async function checkDanglingCname(records, host, notMeasured, L) {
   const issues = [];
 
   if (failedToMeasure(records.errors.CNAME)) {
@@ -211,8 +246,8 @@ async function checkDanglingCname(records, host, notMeasured) {
 
     // Try both A and AAAA resolution
     const [a4, a6] = await Promise.all([
-      safeResolve(dns.resolve4, targetStr),
-      safeResolve(dns.resolve6, targetStr),
+      safeResolve(L.resolve4, targetStr),
+      safeResolve(L.resolve6, targetStr),
     ]);
 
     const a4Failed = a4?.error && isAbsence(a4.error);
@@ -392,9 +427,9 @@ function analyzeSPF(txtRecords, txtError, host, notMeasured) {
 
 // ── Module 4: DMARC Analysis ─────────────────────────────────────────────────
 
-async function analyzeDMARC(host, notMeasured) {
+async function analyzeDMARC(host, notMeasured, L) {
   const issues = [];
-  const { records, error } = await resolveTxtFlat(`_dmarc.${host}`);
+  const { records, error } = await resolveTxtFlat(L, `_dmarc.${host}`);
   if (failedToMeasure(error)) {
     notMeasured.push({ check: "dmarc", rrtype: "TXT", name: `_dmarc.${host}`, code: error });
     return { record: null, issues };
@@ -511,14 +546,17 @@ async function analyzeDMARC(host, notMeasured) {
 
 // ── Module 5: DKIM Discovery ─────────────────────────────────────────────────
 
-async function discoverDKIM(host, selectors, notMeasured) {
+async function discoverDKIM(host, selectors, notMeasured, L) {
   const issues = [];
   const found = [];
   const failures = [];   // EVERY selector query that failed to measure, in selector order
 
-  for (const selector of selectors) {
+  // Community 1.8.2 (board (nw)): the selectors are asked together, under the run's shared deadline — one after another
+  // they cost one lookup each; the answers are then read in selector order, so `found` and `failures` keep it.
+  const answers = await Promise.all(selectors.map((selector) => resolveTxtFlat(L, `${selector}._domainkey.${host}`)));
+  for (const [i, selector] of selectors.entries()) {
     const name = `${selector}._domainkey.${host}`;
-    const { records, error } = await resolveTxtFlat(name);
+    const { records, error } = answers[i];
     if (failedToMeasure(error)) failures.push({ name, code: error });
     if (records.length === 0) continue;
 
@@ -583,7 +621,7 @@ async function discoverDKIM(host, selectors, notMeasured) {
 
 // ── Module 6: NS Delegation Hygiene ──────────────────────────────────────────
 
-async function analyzeNS(records, host, notMeasured) {
+async function analyzeNS(records, host, notMeasured, L) {
   const issues = [];
   const ns = records.NS;
   // A nameserver the public internet cannot reach: an address the shared classifier blocks — loopback, RFC 1918, CGNAT,
@@ -630,7 +668,7 @@ async function analyzeNS(records, host, notMeasured) {
     const entry = { nameserver: nsStr, resolves: false, ips: [] };
 
     try {
-      const ips = await dns.resolve4(nsStr);
+      const ips = await L.resolve4(nsStr);
       entry.resolves = true;
       entry.ips = ips;
 
@@ -638,7 +676,7 @@ async function analyzeNS(records, host, notMeasured) {
     } catch (err) {
       const code = err?.code || err?.message;
       // NODATA on A says the name exists with no IPv4 address — it may answer over IPv6. NXDOMAIN answers for every type.
-      const v6 = code === "ENODATA" ? await safeResolve(dns.resolve6, nsStr) : null;
+      const v6 = code === "ENODATA" ? await safeResolve(L.resolve6, nsStr) : null;
       if (v6 && !v6.error) {
         entry.resolves = true;
         entry.ips6 = v6;
@@ -1261,7 +1299,7 @@ function buildAXFRQuery(domain) {
 
 // ── Module 9: MX Security ────────────────────────────────────────────────────
 
-async function analyzeMX(records, host, notMeasured) {
+async function analyzeMX(records, host, notMeasured, L) {
   const issues = [];
   const mx = records.MX;
 
@@ -1271,7 +1309,7 @@ async function analyzeMX(records, host, notMeasured) {
   }
   if (!mx || mx.length === 0) {
     // Check for null MX (RFC 7505)
-    const { records: txtRecs } = await resolveTxtFlat(host);
+    const { records: txtRecs } = await resolveTxtFlat(L, host);
     // With no A or AAAA answer, "no fallback" is a measurement only when neither lookup failed to measure.
     if (!records.A && !records.AAAA && (failedToMeasure(records.errors.A) || failedToMeasure(records.errors.AAAA))) {
       const [rrtype, code] = failedToMeasure(records.errors.A) ? ["A", records.errors.A] : ["AAAA", records.errors.AAAA];
@@ -1320,7 +1358,7 @@ async function analyzeMX(records, host, notMeasured) {
     }
 
     // MX pointing to CNAME (also bad practice)
-    const cnameCheck = await safeResolve(dns.resolveCname, exchange);
+    const cnameCheck = await safeResolve(L.resolveCname, exchange);
     if (failedToMeasure(cnameCheck?.error)) {
       notMeasured.push({ check: "mx", rrtype: "CNAME", name: exchange, code: cnameCheck.error });
     } else if (!cnameCheck?.error) {
@@ -1382,11 +1420,11 @@ function analyzeCAA(records, host, notMeasured) {
 
 // ── Module 11: Wildcard DNS Detection ────────────────────────────────────────
 
-async function checkWildcard(host, notMeasured) {
+async function checkWildcard(host, notMeasured, L) {
   const issues = [];
   const randomSub = `nsauditor-wildcard-probe-${Date.now()}.${host}`;
 
-  const result = await safeResolve(dns.resolve4, randomSub);
+  const result = await safeResolve(L.resolve4, randomSub);
   if (failedToMeasure(result?.error)) {
     notMeasured.push({ check: "wildcard", rrtype: "A", name: randomSub, code: result.error });
   } else if (!result?.error) {
@@ -1424,6 +1462,11 @@ export default {
   tier: "community",
   protocols: ["dns"],
   ports: [],
+  // Community 1.8.2 (board (nw)): every record lookup is bounded by DNS_AUDIT_TIMEOUT_MS under one run deadline and the
+  // DKIM selectors are asked together, so a row measured on the unbounded code (up to the 30 s plugin budget against a
+  // silent resolver) measures code that no longer ships. Enterprise's budget census binds only rows produced by
+  // Community 1.8.2 or later; it runs under the default budget, with no declaration.
+  budgetBasisSince: "1.8.2",
 
   requirements: {},
 
@@ -1442,23 +1485,25 @@ export default {
     }
     const config = loadConfig(opts);
     const startTime = Date.now();
+    const L = boundedLookups(config, startTime);
+    try {
 
     // 1. Collect all DNS records
-    const records = await collectRecords(host);
+    const records = await collectRecords(host, L);
 
     // 2. Run all analysis modules. Each records the lookups that failed to MEASURE (anything but NODATA / NXDOMAIN) in
     // `notMeasured` and grades nothing from them; the list is sorted into the result's check order below.
     const notMeasured = [];
     const [cname, spf, dmarc, dkim, nsCheck, dnssec, mx, caa, wildcard] = await Promise.all([
-      checkDanglingCname(records, host, notMeasured),
+      checkDanglingCname(records, host, notMeasured, L),
       Promise.resolve(analyzeSPF(records.TXT, records.errors.TXT, host, notMeasured)),
-      analyzeDMARC(host, notMeasured),
-      discoverDKIM(host, config.dkimSelectors, notMeasured),
-      analyzeNS(records, host, notMeasured),
+      analyzeDMARC(host, notMeasured, L),
+      discoverDKIM(host, config.dkimSelectors, notMeasured, L),
+      analyzeNS(records, host, notMeasured, L),
       probeDNSSEC(host, notMeasured, config),
-      analyzeMX(records, host, notMeasured),
+      analyzeMX(records, host, notMeasured, L),
       Promise.resolve(analyzeCAA(records, host, notMeasured)),
-      checkWildcard(host, notMeasured),
+      checkWildcard(host, notMeasured, L),
     ]);
     // 3. Zone transfer check (depends on NS results; opt-in) — it records its own not-measured nameservers too.
     const axfr = await checkZoneTransfer(host, nsCheck.nameservers, config, notMeasured);
@@ -1552,6 +1597,9 @@ export default {
         notMeasured,
       },
     };
+    } finally {
+      L.close();
+    }
   },
 
   // ── Conclude ────────────────────────────────────────────────────────────

@@ -14,6 +14,7 @@
 // L6 drives the nine cells through the real decision function AND end to end on a real localhost server; L7 asserts the
 // conclude line for each row and for a not-measured run (the WRITTEN-md form of L7 is a CLI leg).
 // ─────────────────────────────────────────────────────────────────────────────
+import './helpers/resolver_follows_dns_stubs.mjs'; // 060 asks a Resolver of its own (Community 1.8.2): the dns.promises stubs below still answer it
 import './helpers/no_operator_home.mjs';
 import './helpers/no_operator_dotenv.mjs';
 import { test } from 'node:test';

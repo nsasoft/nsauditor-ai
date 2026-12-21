@@ -21,6 +21,7 @@
 // FOURTH QUADRANT FIRST: a real transfer is still `axfr_open` and nothing else — or the narrowing could pass by never
 // grading one.
 // ─────────────────────────────────────────────────────────────────────────────
+import './helpers/resolver_follows_dns_stubs.mjs'; // 060 asks a Resolver of its own (Community 1.8.2): the dns.promises stubs below still answer it
 import './helpers/no_operator_home.mjs';
 import './helpers/no_operator_dotenv.mjs';   // the C3 leg below imports cli.mjs
 import { test } from 'node:test';

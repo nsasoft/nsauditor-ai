@@ -13,6 +13,7 @@
 // Legs (architect rulings VERDICT-v404 L1–L3, v407 L3b–L3e, v413 L3g/L9/L10 and the socket rule, v415 S1–S2), each with
 // its accept case FIRST — a check that refused every reply would pass every veto below and fail only the accepts.
 // ─────────────────────────────────────────────────────────────────────────────
+import './helpers/resolver_follows_dns_stubs.mjs'; // 060 asks a Resolver of its own (Community 1.8.2): the dns.promises stubs below still answer it
 import './helpers/no_operator_home.mjs';
 import './helpers/no_operator_dotenv.mjs';
 import { test } from 'node:test';

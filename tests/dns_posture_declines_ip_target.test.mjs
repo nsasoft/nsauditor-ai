@@ -13,6 +13,7 @@
 //
 // FOURTH QUADRANT FIRST. Every DNS query here answers NXDOMAIN and every non-loopback socket throws, in-process and in
 // the spawned CLI alike, so not even the red phase of these legs can reach the network.
+import './helpers/resolver_follows_dns_stubs.mjs'; // 060 asks a Resolver of its own (Community 1.8.2): the dns.promises stubs below still answer it
 import { withNoDotenv } from './helpers/no_operator_dotenv.mjs';
 import './helpers/no_operator_home.mjs';
 import { test, after } from 'node:test';

@@ -15,6 +15,7 @@
 // through the real manager, the real concluder and the real writer — except the one declared absence (050, B30).
 //
 // FOURTH QUADRANT FIRST: a 040 that RAN adds no line, on both writers.
+import './helpers/resolver_follows_dns_stubs.mjs'; // 060 asks a Resolver of its own (Community 1.8.2): the dns.promises stubs below still answer it
 import './helpers/no_operator_home.mjs';   // FIRST: the MCP call log is computed from homedir() at load
 import { withNoDotenv } from './helpers/no_operator_dotenv.mjs';
 import { test, after, afterEach } from 'node:test';

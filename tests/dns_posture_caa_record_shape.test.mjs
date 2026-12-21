@@ -13,6 +13,7 @@
 // FOURTH QUADRANT FIRST: a domain with an issue restriction and NO iodef still reports the missing iodef — or the fix
 // could pass by never reporting it.
 // ─────────────────────────────────────────────────────────────────────────────
+import './helpers/resolver_follows_dns_stubs.mjs'; // 060 asks a Resolver of its own (Community 1.8.2): the dns.promises stubs below still answer it
 import './helpers/no_operator_home.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

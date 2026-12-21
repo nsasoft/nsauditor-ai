@@ -16,6 +16,7 @@
 //
 // FOURTH QUADRANT FIRST: a domain on which 060 RAN carries no such line, and neither does a run that did not request it.
 // Every DNS query answers NXDOMAIN and every socket throws, so no leg reaches the network.
+import './helpers/resolver_follows_dns_stubs.mjs'; // 060 asks a Resolver of its own (Community 1.8.2): the dns.promises stubs below still answer it
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

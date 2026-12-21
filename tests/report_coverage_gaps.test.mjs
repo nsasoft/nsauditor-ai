@@ -21,6 +21,7 @@
 // real record writers. The queue file is the one file written here: no EE producer runs in CE.
 // ─────────────────────────────────────────────────────────────────────────────
 import './helpers/no_ssdp_egress.mjs';
+import './helpers/resolver_follows_dns_stubs.mjs'; // 060 asks a Resolver of its own (Community 1.8.2): the dns.promises stubs below still answer it
 import './helpers/no_operator_dotenv.mjs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';

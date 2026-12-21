@@ -16,6 +16,7 @@
 // FOURTH QUADRANT FIRST: two IPv4 nameservers in different /24s grade nothing, and in one /24 still grade
 // ns_same_subnet — or the diversity fix could pass by never grading it.
 // ─────────────────────────────────────────────────────────────────────────────
+import './helpers/resolver_follows_dns_stubs.mjs'; // 060 asks a Resolver of its own (Community 1.8.2): the dns.promises stubs below still answer it
 import './helpers/no_operator_home.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

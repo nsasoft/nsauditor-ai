@@ -7,6 +7,7 @@
 // looked up by the guard, so a leg asserting that a declined literal made NO query still measures the plugin. Loopback TCP is let through (a scan of 127.0.0.1 may need it). The number of DNS queries is
 // written to stderr at exit as `[dns-stub] queries <n>`, so a leg can assert that a declined target made NONE.
 // A `.mjs` under tests/helpers/, never `*.test.mjs`: the suite glob does not run it.
+import './resolver_follows_dns_stubs.mjs'; // 060 asks a Resolver of its own (Community 1.8.2): the dns.promises stubs below still answer it
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);

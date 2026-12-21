@@ -15,6 +15,7 @@
 //
 // FOURTH QUADRANT FIRST: opted in, the attempt is made — or every "no connection" leg below proves nothing.
 // ─────────────────────────────────────────────────────────────────────────────
+import './helpers/resolver_follows_dns_stubs.mjs'; // 060 asks a Resolver of its own (Community 1.8.2): the dns.promises stubs below still answer it
 import './helpers/no_operator_home.mjs';
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';

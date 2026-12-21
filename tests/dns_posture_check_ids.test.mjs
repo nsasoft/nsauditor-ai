@@ -9,6 +9,7 @@
 // or removed finding id fails the build here, and cannot silently de-anchor a reader. The function that implements each
 // check is the oracle this test DECLARES; everything else is read from the plugin's source and from a driven run.
 // ─────────────────────────────────────────────────────────────────────────────
+import './helpers/resolver_follows_dns_stubs.mjs'; // 060 asks a Resolver of its own (Community 1.8.2): the dns.promises stubs below still answer it
 import './helpers/no_operator_home.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

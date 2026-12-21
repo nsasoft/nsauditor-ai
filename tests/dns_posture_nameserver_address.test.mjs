@@ -13,6 +13,7 @@
 // FOURTH QUADRANT FIRST: a public nameserver — the documentation ranges included, which the classifier leaves public —
 // is not graded, or the widening could pass by grading everything.
 // ─────────────────────────────────────────────────────────────────────────────
+import './helpers/resolver_follows_dns_stubs.mjs'; // 060 asks a Resolver of its own (Community 1.8.2): the dns.promises stubs below still answer it
 import './helpers/no_operator_home.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

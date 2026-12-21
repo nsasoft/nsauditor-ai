@@ -22,6 +22,7 @@
 // FOURTH QUADRANT FIRST: a fully answered zone and a genuinely empty zone grade exactly as before — or every
 // not-measured leg below could be satisfied by refusing to grade anything.
 // ─────────────────────────────────────────────────────────────────────────────
+import './helpers/resolver_follows_dns_stubs.mjs'; // 060 asks a Resolver of its own (Community 1.8.2): the dns.promises stubs below still answer it
 import './helpers/no_operator_home.mjs';
 import './helpers/no_operator_dotenv.mjs';
 import { test } from 'node:test';
