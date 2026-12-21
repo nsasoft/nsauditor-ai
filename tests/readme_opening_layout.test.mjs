@@ -86,39 +86,23 @@ test('the Node 26 guard is not vacuous: each planted support or tested phrasing 
 test("What's New is the headline only: the release's points, the install line, a CHANGELOG link", () => {
   const wn = section("## What's New");
   assert.ok(wn.split('\n').length <= 30, `What's New runs ${wn.split('\n').length} lines`);
-  // Community 1.8.1 is a Community-only patch; Enterprise 2.8.0 is on npm and its peer floor is Community 1.8.0.
-  // The date is the operator's (v612: "2026-12-18 (Recommended)"), the Pacific day of the publish.
-  assert.match(wn, /\*\*Latest: CE 1\.8\.1 \(2026-12-18\)\.\*\*/);
-  assert.equal((wn.match(/^\d\. \*\*/gm) || []).length, 3, 'three numbered points');
-  // Point 1, the "name/version" Server header, in the CHANGELOG's words: the CVEs were never matched before, not newly
-  // published; `report --since` reads them not comparable (appeared), never new findings; statuses can move to fail
-  // (architect a6719a on 61b16ba: the patch's own words for the identity drive).
-  assert.match(wn, /^1\. \*\*A web server identified by a "name\/version" Server header now reaches CVE matching\.\*\*/m);
-  assert.match(wn, /they were never matched before, not newly published/);
-  assert.match(wn, /not comparable \(appeared\)/);
-  assert.doesNotMatch(wn, /(?<!not as )new findings/, 'never "new findings" for them');
-  assert.match(wn, /not as new findings/);
-  assert.match(wn, /can move to fail/);
-  assert.match(wn, /`Apache\/2\.4`[^.]*keeps its row and its coverage gap/);
-  // Point 2, the unread version, with the measured figure from the CHANGELOG.
-  assert.match(wn, /^2\. \*\*No CPE is built for a version the scan did not read\.\*\*/m);
-  assert.match(wn, /170 CVE ids/);
-  assert.match(wn, /one coverage gap with no CVE/);
-  // C1 (architect c256b2 on 91db6e5): the other direction. On such a host a CVE-reading control can go FAIL -> PASS
-  // while the service is a coverage gap routed to no control; the note says what that pass does not mean.
-  assert.match(wn, /Enterprise controls that read CVE findings can move from fail to pass \(measured on that Apache server with Enterprise 2\.8\.0: SOC 2 CC6\.8 and CC7\.1, PCI DSS 6\.3\.1, 6\.3\.3 and 11\.3\.1\)/);
-  assert.match(wn, /the pass means no CVE finding was produced, not that the server was checked/);
-  assert.match(wn, /Its version was not read, and the coverage gap the scan reports for it is routed to no control/);
-  // Point 3, the TLS server name. A fix measured on Node 26, never a support or tested claim (architect a6719a,
-  // verdict-v612-close: "No README, press or post sentence may say Node 26 is supported or tested").
-  assert.match(wn, /^3\. \*\*On Node 26 the TLS scanner reads a target scanned by IP again\.\*\*/m);
-  assert.match(wn, /measured on Node 26\.15\.1/);
-  assert.match(wn, /no reverse DNS name and no `TLS_SCANNER_SNI`/);
+  // Community 1.8.2 is a Community-only patch; Enterprise 2.9.0 is on npm and its peer floor is Community 1.8.0.
+  // The date is the Pacific day of the publish (operator, v596).
+  assert.match(wn, /\*\*Latest: CE 1\.8\.2 \(2026-12-21\)\.\*\*/);
+  assert.equal((wn.match(/^\d\. \*\*/gm) || []).length, 2, 'two numbered points');
+  // Point 1, the DNS audit: the bound, what a cut lookup reads as, and the cost to a slow resolver with its remedy.
+  assert.match(wn, /^1\. \*\*The DNS security audit \(plugin 060\) bounds every record lookup, and a lookup the bound cuts is recorded as not measured, never as a missing record\.\*\*/m);
+  assert.match(wn, /ended with no result/);
+  assert.match(wn, /where 1\.8\.1 waited for it/);
+  assert.match(wn, /raise `DNS_AUDIT_TIMEOUT_MS`/);
+  // Point 2, the OpenSearch scanner, with the measured before and after.
+  assert.match(wn, /^2\. \*\*The OpenSearch scanner \(plugin 012\) asks its ports and schemes at once\.\*\*/m);
+  assert.match(wn, /24 s before and 6 s now/);
   assert.deepEqual(node26SupportClaims(wn), []);
   // The install line's runtime text is unchanged (operator, v612: the README Node text is not ruled).
   assert.match(wn, /\(Node\.js 24\.24\.0 or newer; Enterprise needs a licence\)/);
   // The peer range is a fact of the published Enterprise package; nothing here says more than that.
-  assert.match(wn, /Enterprise 2\.8\.0 accepts Community 1\.8\.0 or newer/);
+  assert.match(wn, /Enterprise 2\.9\.0 accepts Community 1\.8\.0 or newer/);
   assert.match(wn, /npm install -g nsauditor-ai@latest @nsasoft\/nsauditor-ai-ee@latest/);
   assert.match(wn, /\]\(\.\/CHANGELOG\.md\)/);
   // No account of who asked, and nothing internal.
@@ -171,4 +155,16 @@ test('the 1.7.0 CHANGELOG carries the WS-Discovery double-close fix as its own P
   assert.match(sec, /^- \*\*A scan no longer ends when the WS-Discovery probe cannot be sent \(PATCH /m);
   assert.match(sec, /ERR_SOCKET_DGRAM_NOT_RUNNING/);
   assert.match(sec, /tests\/wsd_send_error_no_crash\.test\.mjs/);
+});
+
+test('the 1.8.2 CHANGELOG states the slow-resolver limit as measured, and the setting it names is documented', () => {
+  const log = readFileSync(join(ROOT, 'CHANGELOG.md'), 'utf8');
+  const start = log.indexOf('## 1.8.2 (2026-12-21)');
+  assert.notEqual(start, -1, 'no dated 1.8.2 heading');
+  const sec = log.slice(start, log.indexOf('## 1.8.1 ('));
+  // Architect befa0e W1: read up to about a third of the setting, never above about two thirds, varying between.
+  assert.match(sec, /longer than about a third of the setting on every attempt can be recorded as not measured, and one that takes longer than about two thirds always is/);
+  for (const rel of ['docs/configuration.md', '.env.example']) {
+    assert.match(readFileSync(join(ROOT, rel), 'utf8'), /^DNS_AUDIT_TIMEOUT_MS=5000$/m, rel);
+  }
 });
