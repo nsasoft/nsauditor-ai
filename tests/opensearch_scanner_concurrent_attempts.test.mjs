@@ -57,7 +57,7 @@ test('(first) ALL-DROP — the four attempts run at once: the run ends near ONE 
   const r = await plugin.run('192.0.2.10');
   const ms = Date.now() - t0;
   assert.deepEqual(CALLS.map((c) => c.key).sort(), ['http:5601', 'http:9200', 'https:5601', 'https:9200'], 'every port x scheme attempt is made');
-  assert.ok(ms < 1000, `four 400 ms attempts in sequence take 1600 ms; at once they take about 400 (took ${ms} ms)`);
+  assert.ok(ms < 700, `four 400 ms attempts in sequence take 1600 ms, two per port 800; at once they take about 400 (took ${ms} ms)`);
   assert.ok(ms >= 380, `the per-attempt timeout is kept: nothing ends before it (took ${ms} ms)`);
   assert.equal(r.up, false);
   assert.deepEqual(r.data.map((d) => d.probe_port), [5601, 9200], 'rows in ascending port order, as before');

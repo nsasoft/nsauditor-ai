@@ -15,7 +15,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { startFakeDns, T } from './helpers/fake_dns_server.mjs';
+import { startFakeDns, T, encodeName } from './helpers/fake_dns_server.mjs';
 
 const require = createRequire(import.meta.url);
 const dnsP = require('node:dns').promises;
@@ -113,6 +113,22 @@ test('DKIM — the selectors are asked together under the shared deadline: 18 sl
   assert.ok(ms < 1500, `18 selectors x 300 ms one after another is 5.4 s; together, about 450 ms (took ${ms} ms)`);
   assert.deepEqual(result.details.notMeasured.filter((e) => e.check === 'dkim'), [], 'every selector answered inside the deadline');
   assert.deepEqual(result.details.dkimSelectors.map((s) => s.selector), ['s1', 'k3'], 'found selectors keep the configured order');
+});
+
+test('DEADLINE — the run\'s lookups share ONE deadline of twice the bound: four nameservers whose A lookups never answer end near 2T, each a gap, none lame', async () => {
+  const NS = ['ns1', 'ns2', 'ns3', 'ns4'].map((l) => `${l}.${ZONE}`);
+  HANDLER = (q) => {
+    const name = q.name.toLowerCase();
+    if (q.type === T.NS && name === ZONE) return { answers: NS.map((n) => ({ type: 'NS', data: encodeName(n) })) };
+    if ((q.type === T.A || q.type === T.AAAA) && NS.includes(name)) return null; // silent
+    return { answers: [] };
+  };
+  const { result, ms } = await run(400, { dkimSelectors: 'google' });
+  assert.notEqual(result, 'HUNG');
+  assert.ok(ms < 1300, `the nameservers are asked one after another: 4 x 400 ms with no shared deadline; about 800 with it (took ${ms} ms)`);
+  const ns = result.details.notMeasured.filter((e) => e.check === 'ns');
+  assert.deepEqual(ns.map((e) => [e.name, e.code]), NS.map((n) => [n, 'ETIMEOUT']), 'every nameserver is a gap — asked and cut, or left unasked by the deadline');
+  assert.ok(!result.findings.ns.some((i) => i.check === 'ns_lame_delegation'), 'a nameserver that was not answered is never "lame"');
 });
 
 test('BUDGET BASIS — 060 declares the release its timing basis changed at; it runs under the default budget', () => {
