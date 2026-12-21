@@ -699,7 +699,7 @@ const NET_IMPORTERS = {
   'plugins/060_dns_sec_auditor.mjs': { modules: ['dgram', 'net'], agent: RAW_SOCKET,
     lookup: 'absent — every `lookup` token is prose; it speaks the DNS protocol: resolve* for six checks (since Community 1.8.2 through a Resolver of its own, bounded and set to dns.getServers()), and since G-75 (b) raw DNS for DNSSEC (SOA, DNSKEY, DS) to the configured resolvers, the ADDRESSES dns.getServers() returns, so nothing resolves; its zone transfer connects to an ADDRESS from resolve4, outside the pin (declared in DECLARED above)',
     createConnection: `${NET_CC} — two sites: DNSSEC's raw DNS over TCP to a configured resolver after a UDP reply with TC=1, and the opt-in zone transfer to a nameserver address`,
-    tokens: { lookup: 20, agent: 0, createConnection: 2, Agent: 0, globalAgent: 0, keepAlive: 0 }, dgram: { createSocket: 1, send: 1 },
+    tokens: { lookup: 21, agent: 0, createConnection: 2, Agent: 0, globalAgent: 0, keepAlive: 0 }, dgram: { createSocket: 1, send: 1 },
     why: 'DNS posture of the domain; DNSSEC asks SOA, DNSKEY and DS by raw DNS over UDP (an unconnected socket, the reply matched on source address AND port) and TCP to the configured resolvers (dns.getServers()) — never to the target, never to an address taken from a reply (held by dns_posture_dnssec_raw_query L9)' },
   'plugins/db_scanner.mjs': { modules: ['net'], agent: RAW_SOCKET, lookup: RESOLVES, createConnection: 'absent',
     tokens: { lookup: 0, agent: 0, createConnection: 0, Agent: 0, globalAgent: 0, keepAlive: 0 }, why: 'a net.Socket connect to the target\'s database ports' },

@@ -76,17 +76,18 @@ async function safeResolve(fn, ...args) {
 // answers (Docker's embedded DNS for a container name, measured v615) each one waited c-ares's own timeout and retries,
 // and the DKIM selectors were asked one after another, so the plugin ran 10-11 s there and hit the 30 s plugin budget
 // against a silent upstream. A run now asks ONE resolver of its own, sent to the same servers (dns.getServers(), the
-// operator's configuration — nowhere else), with a first attempt of a third of DNS_AUDIT_TIMEOUT_MS and two tries:
-// measured (v637, c-ares in Node 24), a reply to an earlier attempt is not taken once c-ares has retried and the retry
-// waits about twice as long, so this hears an answer of up to about two thirds of the bound — after one lost datagram
-// too — and c-ares gives up near the bound itself. On top, each lookup waits at most DNS_AUDIT_TIMEOUT_MS (c-ares adds
-// jitter to the retry), and all of a run's lookups share one deadline of twice that: the records first, then the checks
-// that follow from them. A lookup the bound cuts — or one the deadline leaves
-// unasked — fails with ETIMEOUT, which is not an absence code, so its check is recorded NOT MEASURED (a gap), never "no
-// record exists". The run cancels whatever its resolver still has outstanding when it ends.
+// operator's configuration — nowhere else), and each lookup waits at most DNS_AUDIT_TIMEOUT_MS: its own timer cuts it there.
+// Inside that bound c-ares asks again: a first attempt of a third of the bound and four tries (Node's default count).
+// Measured (v637, c-ares 1.34.9 in Node 24.24.0): c-ares SHORTENS its retry timeouts to a server's observed latency —
+// behind Docker's embedded DNS, which answers a container's A record at once, two tries gave up at 3 s and then 2 s
+// with a 5 s bound, so a slow upstream would have been cut early;
+// four tries keep asking past the bound (6 s and 5 s), so the timer, not c-ares, ends the lookup. All of a run's lookups
+// share one deadline of twice the bound: the records first, then the checks that follow from them. A lookup the bound
+// cuts — or one the deadline leaves unasked — fails with ETIMEOUT, which is not an absence code, so its check is recorded
+// NOT MEASURED (a gap), never "no record exists". The run cancels whatever its resolver still has outstanding when it ends.
 const LOOKUP_METHODS = ["resolve4", "resolve6", "resolveCname", "resolveMx", "resolveNs", "resolveSoa", "resolveTxt", "resolveCaa"];
 function boundedLookups(config, startTime) {
-  const resolver = new dns.Resolver({ timeout: Math.max(50, Math.floor(config.timeoutMs / 3)), tries: 2 });
+  const resolver = new dns.Resolver({ timeout: Math.max(50, Math.floor(config.timeoutMs / 3)), tries: 4 });
   try { resolver.setServers(dns.getServers()); } catch { /* an entry it cannot take: the resolver keeps the system's servers */ }
   const deadline = startTime + 2 * config.timeoutMs;
   const timedOut = (method, name) => Object.assign(new Error(`${method} ${name} ETIMEOUT`), { code: "ETIMEOUT" });
