@@ -93,6 +93,10 @@ export default {
   description: "Detects OpenSearch and extracts version; heuristically parses Linux/Node.js versions from banners.",
   priority: 360,
   requirements: {},
+  // Community 1.8.2 (board (qg)): the attempts run at once, so a row measured by the sequential code (up to ports x
+  // schemes x the per-attempt timeout) measures code that no longer ships. Enterprise's budget census binds only rows
+  // produced by Community 1.8.2 or later; it runs under the default budget, with no declaration.
+  budgetBasisSince: '1.8.2',
 
   async run(host, _port, opts = {}) {
     const timeoutMs = Number(process.env.OPENSEARCH_SCANNER_TIMEOUT_MS || 6000);
@@ -106,104 +110,120 @@ export default {
     const debug = /^(1|true|yes|on)$/i.test(String(process.env.OPENSEARCH_SCANNER_DEBUG || ''));
     const doFetch = await getFetch();
 
-    const perPort = [];
+    // ── Community 1.8.2 (board (qg)): THE ATTEMPTS RUN AT ONCE ───────────────────────────────────────────────────────
+    // Each port's schemes were asked one after another, each up to timeoutMs, so a host that drops every packet held the
+    // plugin for ports x schemes x timeoutMs (2 x 2 x 6000 = 24 s, measured 24 050 ms on an all-DROP drive). Every
+    // attempt now starts at once and the run waits for all of them, so the cost is one attempt's timeout. Kept from the
+    // sequential loop: EVERY attempt is made (an https attempt is never skipped after an http timeout — an abort cannot
+    // tell a dropped SYN from a slow answer); each port keeps the FIRST scheme in the configured order that answered;
+    // a port where none answered reports the last scheme's error; the rows keep their order. The per-attempt timeout
+    // now also covers the body read (it was cleared once the headers arrived, so a server that sent headers and then
+    // stalled held the run past any budget); the headers that arrived are kept.
+    const attempt = async (port, scheme) => {
+      const url = `${scheme}://${host}:${port}/`;
+      const ctrl = new AbortController();
+      const to = setTimeout(() => ctrl.abort(), timeoutMs);
+      try {
+        const agent = await buildAgentIfNeeded(scheme, insecure);
+        // 1.3.0 lane 2 (R2): never follow a redirect. The banner and version are read at `/`; a 3xx is
+        // the target's answer. Followed, a target could send the scanner to any host — loopback and
+        // cloud metadata included — with no SSRF check at the hop.
+        const res = await doFetch(url, {
+          method: 'GET',
+          redirect: 'manual',
+          headers: {
+            'User-Agent': 'opensearch-js/3.4.0 (opensearch-scanner)'
+          },
+          signal: ctrl.signal,
+          agent
+        });
 
-    for (const [pStr, svc] of Object.entries(portsMap)) {
-      const port = Number(pStr);
+        const statusText = `${res.status}`;
+        // Record headers into a plain object
+        const headersRecord = {};
+        try {
+          for (const [k, v] of res.headers) headersRecord[k.toLowerCase()] = String(v);
+        } catch {}
+
+        // Try JSON first
+        let parsed = null;
+        let bodyStr = null;
+        try {
+          const ct = headersRecord['content-type'] || '';
+          if (/json/i.test(ct)) {
+            parsed = await res.json();
+            bodyStr = trunc(JSON.stringify(parsed));
+          } else {
+            // fallback to text (may include hint)
+            const t = await res.text();
+            bodyStr = trunc(t);
+            try { parsed = JSON.parse(t); } catch {}
+          }
+        } catch {
+          // ignore parse errors — and a body the per-attempt timeout cut: the headers are the answer
+        }
+
+        const version = firstDefined(parsed?.version?.number, parsed?.version?.distribution === 'opensearch' ? parsed?.version?.number : null, null);
+
+        // Heuristic UA extraction: look for opensearch-js UA within *any* bannerish header
+        const bannerish = headersRecord['server'] || headersRecord['x-powered-by'] || headersRecord['user-agent'] || '';
+        const uaBits = normalizeUaBanner(bannerish);
+        let osKernel = uaBits.osKernel || null;
+        let nodeVersion = uaBits.nodeVersion || null;
+
+        // Some proxies echo request headers back; try to read from body if present
+        if (!osKernel && bodyStr && /opensearch-js\//i.test(bodyStr)) {
+          const uaBody = normalizeUaBanner(bodyStr);
+          osKernel = uaBody.osKernel || osKernel;
+          nodeVersion = uaBody.nodeVersion || nodeVersion;
+        }
+
+        const success = !!(version || bodyStr || Object.keys(headersRecord).length);
+        return { answered: true, scheme, success, version, osKernel, nodeVersion, headersRecord, bodyStr, statusText };
+      } catch (e) {
+        return { answered: false, scheme, errMsg: e && e.message ? String(e.message) : 'fetch error' };
+      } finally {
+        clearTimeout(to);
+      }
+    };
+
+    const ports = Object.entries(portsMap).map(([pStr, svc]) => [Number(pStr), svc]);
+    const settled = await Promise.all(ports.map(([port]) =>
+      port === 9300 ? null : Promise.all(schemes.map((scheme) => attempt(port, scheme)))));
+
+    const perPort = [];
+    ports.forEach(([port, svc], i) => {
       if (port === 9300) {
         // Not HTTP; we just note transport port present if opted in
         perPort.push({
           port, service: svc, success: false, status: 'unknown', version: null,
           osKernel: null, nodeVersion: null, headers: {}, body: null, error: 'transport port (not HTTP)'
         });
-        continue;
+        return;
       }
-
-      let success = false, pickedScheme = null, version = null, osKernel = null, nodeVersion = null;
-      let headersRecord = {}, bodyStr = null, statusText = null, errMsg = null;
-
-      for (const scheme of schemes) {
-        const url = `${scheme}://${host}:${port}/`;
-        try {
-          const agent = await buildAgentIfNeeded(scheme, insecure);
-          const ctrl = new AbortController();
-          const to = setTimeout(() => ctrl.abort(), timeoutMs);
-          // 1.3.0 lane 2 (R2): never follow a redirect. The banner and version are read at `/`; a 3xx is
-          // the target's answer. Followed, a target could send the scanner to any host — loopback and
-          // cloud metadata included — with no SSRF check at the hop.
-          const res = await doFetch(url, {
-            method: 'GET',
-            redirect: 'manual',
-            headers: {
-              'User-Agent': 'opensearch-js/3.4.0 (opensearch-scanner)'
-            },
-            signal: ctrl.signal,
-            agent
-          }).catch(e => { throw e; });
-          clearTimeout(to);
-
-          statusText = `${res.status}`;
-          // Record headers into a plain object
-          headersRecord = {};
-          try {
-            for (const [k, v] of res.headers) headersRecord[k.toLowerCase()] = String(v);
-          } catch {}
-
-          // Try JSON first
-          let parsed = null;
-          try {
-            const ct = headersRecord['content-type'] || '';
-            if (/json/i.test(ct)) {
-              parsed = await res.json();
-              bodyStr = trunc(JSON.stringify(parsed));
-            } else {
-              // fallback to text (may include hint)
-              const t = await res.text();
-              bodyStr = trunc(t);
-              try { parsed = JSON.parse(t); } catch {}
-            }
-          } catch {
-            // ignore parse errors
-          }
-
-          version = firstDefined(parsed?.version?.number, parsed?.version?.distribution === 'opensearch' ? parsed?.version?.number : null, null);
-
-          // Heuristic UA extraction: look for opensearch-js UA within *any* bannerish header
-          const bannerish = headersRecord['server'] || headersRecord['x-powered-by'] || headersRecord['user-agent'] || '';
-          const uaBits = normalizeUaBanner(bannerish);
-          osKernel = uaBits.osKernel || null;
-          nodeVersion = uaBits.nodeVersion || null;
-
-          // Some proxies echo request headers back; try to read from body if present
-          if (!osKernel && bodyStr && /opensearch-js\//i.test(bodyStr)) {
-            const uaBody = normalizeUaBanner(bodyStr);
-            osKernel = uaBody.osKernel || osKernel;
-            nodeVersion = uaBody.nodeVersion || nodeVersion;
-          }
-
-          success = !!(version || bodyStr || Object.keys(headersRecord).length);
-          pickedScheme = scheme;
-          break; // stop after first scheme that returns
-        } catch (e) {
-          errMsg = e && e.message ? String(e.message) : 'fetch error';
-          // Try next scheme
-        }
+      // The sequential loop's choice, over results that all arrived: the first scheme in order that answered; the
+      // error of each scheme that failed before it (the last one stands).
+      let errMsg = null;
+      let picked = null;
+      for (const r of settled[i]) {
+        if (r.answered) { picked = r; break; }
+        errMsg = r.errMsg;
       }
-
+      const success = picked ? picked.success : false;
       perPort.push({
         port,
         service: svc,
-        scheme: pickedScheme,
+        scheme: picked ? picked.scheme : null,
         success,
         status: success ? 'open' : 'unknown',
-        version: version || null,
-        osKernel,
-        nodeVersion,
-        headers: headersRecord,
-        body: bodyStr,
-        error: success ? null : (errMsg || statusText || null)
+        version: picked?.version || null,
+        osKernel: picked?.osKernel ?? null,
+        nodeVersion: picked?.nodeVersion ?? null,
+        headers: picked ? picked.headersRecord : {},
+        body: picked ? picked.bodyStr : null,
+        error: success ? null : (errMsg || picked?.statusText || null)
       });
-    }
+    });
 
     // Build data rows for evidence
     const data = perPort.map(r => {
