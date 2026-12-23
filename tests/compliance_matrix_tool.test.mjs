@@ -58,8 +58,8 @@ test('outOfScope is the FLATTENED id count, not the GROUP count — the document
   // rather than spot-checked: gdpr's group count (2) EQUALS its id count (2), so a gdpr-only
   // smoke test of a broken flatten reads GREEN.
   const soc2 = await handleComplianceMatrix({ framework: 'soc2' });
-  assert.equal(soc2.covered, 10);
-  assert.equal(soc2.partial, 4);
+  assert.equal(soc2.covered, 9);
+  assert.equal(soc2.partial, 5);
   assert.equal(soc2.outOfScope, 37, 'the OOS groups were published instead of their flattened ids');
   assert.equal(soc2.total, 51);
 });
@@ -101,7 +101,7 @@ test('the numbers are DERIVED from the shipped JSON at call time, not transcribe
 
 test('a single-framework response carries the control IDS, so a reader need not re-derive them', async () => {
   const m = await handleComplianceMatrix({ framework: 'soc2' });
-  assert.ok(Array.isArray(m.coveredIds) && m.coveredIds.length === 10);
+  assert.ok(Array.isArray(m.coveredIds) && m.coveredIds.length === 9);
   assert.ok(m.coveredIds.includes('CC6.1'), 'covered ids must be the real control ids');
   assert.ok(Array.isArray(m.outOfScopeGroups) && m.outOfScopeGroups.length === 11,
     'the OOS GROUPS carry the per-group reason an assessor asks for — keep them alongside the count');
@@ -158,7 +158,7 @@ test('a constant cannot pass: the handler reports the numbers of the root it was
   assert.equal(m.covered, 2);
   assert.equal(m.partial, 1);
   assert.equal(m.outOfScope, 3, 'the OOS ids of the GIVEN root must be flattened, not the shipped ones');
-  assert.equal(m.total, 6, 'a constant matching the shipped 10/4/37=51 would fail here');
+  assert.equal(m.total, 6, 'a constant matching the shipped 9/5/37=51 would fail here');
 });
 
 test('FAILS CLOSED on a framework file that parses but carries no usable coverageSummary', async () => {
