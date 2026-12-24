@@ -6,12 +6,16 @@ For Enterprise Edition release notes, see [`@nsasoft/nsauditor-ai-ee`](https://w
 
 ---
 
-## Unreleased
+## 1.8.3 (2026-12-24) — documentation: the README and the edition pages state the Enterprise coverage matrices as shipped; the scanner's code is unchanged from 1.8.2
+
+PATCH under Enterprise's contract-v1 §9: documentation only. In the npm package, only `README.md` and the version in `package.json` differ from 1.8.2.
 
 - **The edition pages and the README state the Enterprise coverage matrices as Enterprise 2.11.0 ships them (documentation only).** SOC 2 reads
   9 covered and 5 partial, NIST CSF 12 and 11, PCI DSS 10 and 18, ISO/IEC 27001 16 and 15, and CIS Controls v8 12 and 28; each was stated
   with more controls covered. The pages name IG1 with CIS's own term, essential cyber hygiene, and no longer state what share of
   cyber-insurance policies require an IG1 attestation: no source is held for it.
+- **The repository's `package-lock.json` moves hono from 4.13.21 to 4.13.26 (GHSA-fchq-xxfc-3c5m, low).** The lockfile is not in the npm
+  package, so an install from npm resolves hono by its own range, as before.
 
 ## 1.8.2 (2026-12-21) — the DNS security audit bounds every record lookup, and a cut lookup is a gap, never a missing record; the OpenSearch scanner asks its ports and schemes at once
 

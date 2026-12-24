@@ -40,12 +40,13 @@ Scan → Analyze → Prioritize → Track → Act
 
 ## What's New
 
-**Latest: CE 1.8.2 (2026-12-21).** A patch release with two fixes:
+**Latest: CE 1.8.3 (2026-12-24).** A documentation release. The scanner's code is unchanged from 1.8.2, whose two fixes follow:
 
-1. **The DNS security audit (plugin 060) bounds every record lookup, and a lookup the bound cuts is recorded as not measured, never as a missing record.** Against a resolver that never answers, the audit took 10-11 s, or ran into the 30 s plugin budget and ended with no result. Each lookup now waits at most `DNS_AUDIT_TIMEOUT_MS` (5000 ms by default) and all of a run's lookups share one deadline of twice that. A check whose lookup was cut is listed as not measured, and no "missing" finding (no SPF, no DMARC, no DKIM selector found, no CAA) is drawn from it. An answer that arrives after the bound is also recorded as not measured, where 1.8.1 waited for it: for a slow resolver, raise `DNS_AUDIT_TIMEOUT_MS`.
-2. **The OpenSearch scanner (plugin 012) asks its ports and schemes at once.** It asked 9200 and 5601 over http and https one after another, so a host that drops every packet cost four timeouts in a row: 24 s before and 6 s now (measured). Every attempt is still made. The timeout now also covers reading the response body, so a server that sends its headers and then stalls no longer holds the scan.
+1. **The feature table states Enterprise's SOC 2 coverage as Enterprise ships it: 9 covered and 5 partial controls.** Enterprise 2.11.0 moved SOC 2 CC7.3 from covered to partial, and 1.8.2's README read 10 and 4. The edition pages on GitHub are corrected for five frameworks.
+2. **The DNS security audit (plugin 060) bounds every record lookup, and a lookup the bound cuts is recorded as not measured, never as a missing record (1.8.2).** Against a resolver that never answers, the audit took 10-11 s, or ran into the 30 s plugin budget and ended with no result. Each lookup now waits at most `DNS_AUDIT_TIMEOUT_MS` (5000 ms by default) and all of a run's lookups share one deadline of twice that. A check whose lookup was cut is listed as not measured, and no "missing" finding (no SPF, no DMARC, no DKIM selector found, no CAA) is drawn from it. An answer that arrives after the bound is also recorded as not measured, where 1.8.1 waited for it: for a slow resolver, raise `DNS_AUDIT_TIMEOUT_MS`.
+3. **The OpenSearch scanner (plugin 012) asks its ports and schemes at once (1.8.2).** It asked 9200 and 5601 over http and https one after another, so a host that drops every packet cost four timeouts in a row: 24 s before and 6 s now (measured). Every attempt is still made. The timeout now also covers reading the response body, so a server that sends its headers and then stalls no longer holds the scan.
 
-Install: `npm install -g nsauditor-ai@latest @nsasoft/nsauditor-ai-ee@latest` (Node.js 24.24.0 or newer; Enterprise needs a licence). Enterprise 2.9.0 accepts Community 1.8.0 or newer. Plugin counts are unchanged at 27 Community + 29 Enterprise. Every change, and what each does not cover, is in the [CHANGELOG](./CHANGELOG.md).
+Install: `npm install -g nsauditor-ai@latest @nsasoft/nsauditor-ai-ee@latest` (Node.js 24.24.0 or newer; Enterprise needs a licence). Enterprise 2.11.1 accepts Community 1.8.0 or newer. Plugin counts are unchanged at 27 Community + 29 Enterprise. Every change, and what each does not cover, is in the [CHANGELOG](./CHANGELOG.md).
 
 ## Editions
 
