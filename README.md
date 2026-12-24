@@ -73,7 +73,7 @@ NSAuditor AI comes in three tiers. **Community** is free and open source (MIT): 
 | 29 enterprise plugins — 28 cloud (AWS / Azure / GCP) + 1 network-scan zero-trust check | — | — | ✅ |
 | Zero Trust assessment | — | — | ✅ |
 | **Enterprise — compliance (8 frameworks)** | | | |
-| SOC 2 (AICPA TSC 2017) — 10 covered + 4 partial controls | — | — | ✅ |
+| SOC 2 (AICPA TSC 2017) — 9 covered + 5 partial controls | — | — | ✅ |
 | HIPAA Security Rule §164.312 — no BAA with Nsasoft required | — | — | ✅ |
 | NIST CSF 2.0 Core — Subcategory-level mapping (106 of 107 Subcategories) | — | — | ✅ |
 | PCI DSS v4.0.1 — Sub-requirement-level mapping for QSA RoC | — | — | ✅ |

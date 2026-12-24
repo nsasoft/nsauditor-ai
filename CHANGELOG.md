@@ -6,6 +6,13 @@ For Enterprise Edition release notes, see [`@nsasoft/nsauditor-ai-ee`](https://w
 
 ---
 
+## Unreleased
+
+- **The edition pages and the README state the Enterprise coverage matrices as Enterprise 2.11.0 ships them (documentation only).** SOC 2 reads
+  9 covered and 5 partial, NIST CSF 12 and 11, PCI DSS 10 and 18, ISO/IEC 27001 16 and 15, and CIS Controls v8 12 and 28; each was stated
+  with more controls covered. The pages name IG1 with CIS's own term, essential cyber hygiene, and no longer state what share of
+  cyber-insurance policies require an IG1 attestation: no source is held for it.
+
 ## 1.8.2 (2026-12-21) — the DNS security audit bounds every record lookup, and a cut lookup is a gap, never a missing record; the OpenSearch scanner asks its ports and schemes at once
 
 - **The OpenSearch scanner (plugin 012) asks its ports and schemes at once, so a host that drops every packet costs one attempt's timeout instead of four (PATCH under Enterprise's contract-v1 §9: a bug fix; the OpenSearch rows keep their shape and order).** It asked 9200 and 5601 over http and then https one after another, each up to `OPENSEARCH_SCANNER_TIMEOUT_MS` (6000 ms), so a firewalled host that answers nothing held it for 24 s (measured 24 050 ms). The four attempts now start together and the scan waits for all of them, so they cost one attempt's timeout. Every attempt is still made: https is asked even when http timed out, because a timeout cannot tell a dropped packet from a slow server. Each port still reports the first scheme in `OPENSEARCH_SCANNER_SCHEMES` that answered, and the error of the last scheme asked when none did. The per-attempt timeout now also covers reading the response body: a server that sent its headers and then stalled held the scan with no limit, and now ends at the timeout with the headers it sent kept as its answer. The plugin declares `budgetBasisSince: '1.8.2'`, so Enterprise's budget census no longer reads timings measured on the sequential code.
