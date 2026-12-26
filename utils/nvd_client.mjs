@@ -120,16 +120,22 @@ class NvdClient {
   }
 
   async queryCvesByCpe(cpeString) {
+    return (await this.lookupCvesByCpe(cpeString)).cves;
+  }
+
+  /** The same lookup with its provenance: `answeredAt` is when NVD answered (ISO), which for a saved answer is not now. */
+  async lookupCvesByCpe(cpeString) {
     const cacheKey = `cpe:${cpeString}`;
-    const cached = await this.cache.get(cacheKey);
-    if (cached) return cached;
+    const saved = await this.cache.getEntry(cacheKey);
+    if (saved?.data) return { cves: saved.data, answeredAt: new Date(saved.timestamp).toISOString(), fromCache: true };
 
     const url = `${NVD_BASE}?cpeName=${encodeURIComponent(cpeString)}`;
     const body = await this._fetch(url);
     const results = vulnerabilitiesOf(body).map(parseCve);
+    const answeredAt = new Date().toISOString();
 
     await this.cache.set(cacheKey, results);
-    return results;
+    return { cves: results, answeredAt, fromCache: false };
   }
 
   async validateCveId(cveId) {

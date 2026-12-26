@@ -103,6 +103,11 @@ export class NvdCache {
   }
 
   async get(key) {
+    return (await this.getEntry(key))?.data ?? null;
+  }
+
+  /** The saved entry, `{ data, timestamp }` (`timestamp`: when it was saved, ms), or null when absent or expired. */
+  async getEntry(key) {
     await this._load();
     const entry = this._data[key];
     if (!entry) return null;
@@ -110,7 +115,7 @@ export class NvdCache {
       delete this._data[key];
       return null;
     }
-    return entry.data;
+    return entry;
   }
 
   async set(key, data) {

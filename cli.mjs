@@ -42,7 +42,7 @@ import { loadRun } from './utils/report_inputs.mjs';
 import { loadBrand } from './utils/brand.mjs';
 import { renderExecutiveReport } from './utils/executive_report.mjs';
 import { renderJiraCsv } from './utils/jira_export.mjs';
-import { importExtrasLines, syncExploitLines } from './utils/feed_output.mjs';
+import { importExtrasLines, importSkipLines, syncExploitLines } from './utils/feed_output.mjs';
 
 /* ------------------------- helpers & utilities ------------------------- */
 
@@ -3418,25 +3418,9 @@ Docs: https://www.nsauditor.com/ai/   |   Pricing: https://www.nsauditor.com/ai/
             console.log(`  carrier: ${out.files?.length ?? 0} file(s) imported in order; NVD data as of: `
               + `${out.dataAsOf ?? 'undated'}`);
           }
-          // ⚠️ THE SKIP SPLIT PRINTS HERE BECAUSE THE DATA-LOSS TICKET ORIGINATES HERE.
-          // On a real NVD year file ~24% of records are skipped (measured on the 2024 feed:
-          // 39,219 in, 29,866 imported, 9,353 skipped). An operator reading a bare "skipped 9353"
-          // files that as data loss, and a docs-only note is read AFTER the ticket, not before.
-          // So the reasons are named at the terminal, in one line, with what they mean.
-          if (out.skipped > 0) {
-            const parts = [];
-            if (out.skippedRejected) parts.push(`${out.skippedRejected} withdrawn by NVD (Rejected)`);
-            if (out.skippedNoCpe) parts.push(`${out.skippedNoCpe} with no CPE match data`);
-            if (out.skippedMalformed) parts.push(`${out.skippedMalformed} malformed (no CVE id)`);
-            if (parts.length) {
-              console.log(`  skipped breakdown: ${parts.join(', ')}`);
-              console.log('  Skips are expected — NVD publishes withdrawn CVEs and entries with no '
-                + 'CPE data, and neither can ever match a scan. This is not data loss.'
-                + (out.skippedMalformed
-                  ? ' ⚠️ Malformed records are NOT expected: re-download the feed and check its checksum.'
-                  : ''));
-            }
-          }
+          // ⚠️ THE SKIP SPLIT PRINTS HERE, at the terminal where the question starts: a large share of a real NVD file is
+          // left out, and an operator reading a bare "skipped 9353" cannot tell what the scan will not see.
+          for (const line of importSkipLines(out)) console.log(line);
           // ⚠️ D-95.3: a file placed where no scan reads it is unusable unless the operator is told
           // the env lines to set (--extras-dir). With no --extras-dir, Enterprise places carried
           // KEV/EPSS in <store>/exploit/, which a scan reads by default, and returns a note instead.

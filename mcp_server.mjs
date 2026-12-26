@@ -509,7 +509,9 @@ export const TOOLS = [
   {
     name: 'get_vulnerabilities',
     description:
-      'Look up known CVEs for a given CPE (Common Platform Enumeration) string using the NVD API. ' +
+      'Look up known CVEs for a given CPE (Common Platform Enumeration) string using the NVD API. Matched by CPE name: ' +
+      'NVD lists many CVEs without product data (CPE), and this lookup cannot return them, so zero results is not a ' +
+      'statement that the product has no known vulnerabilities. Report the answer\'s lookup.note with it. ' +
       'Refused, with no request sent, when the server runs with NSAUDITOR_OFFLINE_ONLY=1.',
     inputSchema: {
       type: 'object',
@@ -999,13 +1001,30 @@ export async function handleGetVulnerabilities(args) {
   }
 
   const client = await getNvdClient();
-  let cves = await client.queryCvesByCpe(args.cpe);
+  const { cves: matched, answeredAt, fromCache } = typeof client.lookupCvesByCpe === 'function'
+    ? await client.lookupCvesByCpe(args.cpe)
+    : { cves: await client.queryCvesByCpe(args.cpe), answeredAt: null, fromCache: null };
+  let cves = matched;
 
   if (args.maxResults && typeof args.maxResults === 'number' && args.maxResults > 0) {
     cves = cves.slice(0, args.maxResults);
   }
 
-  return { cpe: args.cpe, totalResults: cves.length, cves };
+  // `lookup` says what the answer is, before the list: a bare `cves: []` reads as "no known vulnerabilities".
+  return { cpe: args.cpe, totalResults: cves.length,
+    lookup: { matchedBy: 'CPE name', source: 'NVD API (services.nvd.nist.gov)', answeredAt, fromCache,
+      matched: matched.length, note: _lookupNote(matched.length, cves.length, fromCache) },
+    cves };
+}
+
+function _lookupNote(matched, listed, fromCache) {
+  const head = matched === 0 ? 'No CVE matched this CPE name.'
+    : `${matched} CVE${matched === 1 ? '' : 's'} matched this CPE name`
+      + (listed < matched ? `; ${listed} ${listed === 1 ? 'is' : 'are'} listed here.` : '.');
+  return `${head} NVD lists many CVEs without product data (CPE), and a lookup by CPE name cannot return them. `
+    + (matched === 0 ? 'This is not a statement that the product has no known vulnerabilities.'
+      : 'The product may have CVEs that are not in this answer.')
+    + (fromCache ? ' This is a saved answer: `answeredAt` is when NVD gave it.' : '');
 }
 
 export async function handleListPlugins() {
