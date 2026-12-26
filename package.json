@@ -5,7 +5,7 @@
   "type": "module",
   "private": false,
   "scripts": {
-    "prepublishOnly": "node -e \"console.error('Publish the .tgz that scripts/pack_clean.mjs wrote, by path.');process.exit(1)\"",
+    "prepublishOnly": "node -e \"console.error('Publish the release .tgz, by path.');process.exit(1)\"",
     "start": "node cli.mjs",
     "test": "node --test 'tests/**/*.test.mjs'",
     "mcp": "node mcp_server.mjs"

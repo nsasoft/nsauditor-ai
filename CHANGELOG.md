@@ -6,7 +6,7 @@ For Enterprise Edition release notes, see [`@nsasoft/nsauditor-ai-ee`](https://w
 
 ---
 
-## 1.9.0 (2026-12-30) — `get_vulnerabilities` says how its answer was matched and when; the NVD import command says what a scan cannot match; `report --since` keeps a corrected Enterprise message as one finding
+## 1.9.0 (2026-12-26) — `get_vulnerabilities` says how its answer was matched and when; the NVD import command says what a scan cannot match; `report --since` keeps a corrected Enterprise message as one finding
 
 MINOR under Enterprise's contract-v1 §9: one optional key is added to an MCP answer, and nothing is removed or renamed. Released with Enterprise 2.12.0, which accepts Community 1.8.0 or newer.
 

@@ -88,7 +88,7 @@ test("What's New is the headline only: the release's points, the install line, a
   assert.ok(wn.split('\n').length <= 30, `What's New runs ${wn.split('\n').length} lines`);
   // Community 1.9.0 is released with Enterprise 2.12.0, whose peer floor is Community 1.8.0.
   // The date is the Pacific day of the publish (operator, v596).
-  assert.match(wn, /\*\*Latest: CE 1\.9\.0 \(2026-12-30\)\.\*\*/);
+  assert.match(wn, /\*\*Latest: CE 1\.9\.0 \(2026-12-26\)\.\*\*/);
   assert.equal((wn.match(/^\d\. \*\*/gm) || []).length, 3, 'three numbered points');
   // Point 1: what an empty answer does not prove, and that no older key moved.
   assert.match(wn, /^1\. \*\*The MCP tool `get_vulnerabilities` says how its answer was matched, and when\.\*\*/m);

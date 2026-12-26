@@ -40,7 +40,7 @@ Scan → Analyze → Prioritize → Track → Act
 
 ## What's New
 
-**Latest: CE 1.9.0 (2026-12-30).** Three changes that make an answer say what it rests on:
+**Latest: CE 1.9.0 (2026-12-26).** Three changes that make an answer say what it rests on:
 
 1. **The MCP tool `get_vulnerabilities` says how its answer was matched, and when.** NVD lists many CVEs with no product data (CPE), and a lookup by CPE cannot return them, so an empty list is not proof that a product has no known vulnerability. Every answer now carries `lookup`: the match method, the source, the time NVD answered, the number of matches in NVD's first 2,000, and a note with those limits. The older keys are unchanged.
 2. **Importing an NVD feed says what a scan cannot match.** The command states that NVD lists some CVEs without product data, so a scan reports none of them, even for a product they affect. With Enterprise 2.12.0 or newer it also counts them by publication year and NVD status.
