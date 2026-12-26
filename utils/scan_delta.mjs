@@ -636,7 +636,7 @@ export const DECLARED_ABSENT_FINDING_FIELDS = {
   portBasis: {
     paths: ['queue'],
     reason: 'The ports a producer judged open, published by a producer whose rows are derived from the open-port list '
-      + '(N342: Enterprise\'s Zero Trust Assessment, a PLUGIN). Analysis agents on the queue judge no port list and carry '
+      + '(Enterprise\'s Zero Trust Assessment, a PLUGIN). Analysis agents on the queue judge no port list and carry '
       + 'no `details` at all; a queue row without a basis is read by the port-basis leg only when the run it is compared '
       + 'with holds a basis from the same producer, and no agent writes one.',
     disclosedBy: 'AGENT_SCOPE_FROM_TIER',
