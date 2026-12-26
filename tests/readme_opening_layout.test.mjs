@@ -100,7 +100,7 @@ test("What's New is the headline only: the release's points, the install line, a
   // Point 3: where the list comes from, and what happens without it.
   assert.match(wn, /^3\. \*\*`report --since` keeps a finding whose Enterprise message was corrected as one finding\.\*\*/m);
   assert.match(wn, /reads the list of corrected messages from the installed Enterprise/);
-  assert.match(wn, /Where that list cannot be read, the report says so in one line/);
+  assert.match(wn, /When the two runs come from different Enterprise versions and that list cannot be read, or is older than one of the runs, the report says so in one line/);
   assert.deepEqual(node26SupportClaims(wn), []);
   // The install line's runtime text is unchanged (operator, v612: the README Node text is not ruled).
   assert.match(wn, /\(Node\.js 24\.24\.0 or newer; Enterprise needs a licence\)/);

@@ -2,7 +2,7 @@ import './helpers/no_operator_dotenv.mjs';
 import './helpers/no_operator_keychain.mjs';   // FIRST: this file imports cli.mjs
 // tests/ai_stage_record_matches_request.test.mjs
 // ─────────────────────────────────────────────────────────────────────────────
-// THE TWO FILES ARE WHAT LEFT THE MACHINE (EE 2.0.0, marketing task #204 finding 2). On Pro and Enterprise the intelligence
+// THE TWO FILES ARE WHAT LEFT THE MACHINE (EE 2.0.0). On Pro and Enterprise the intelligence
 // block travels in the SYSTEM PROMPT, which no file recorded, so the payload file alone was not the record docs/openai.md
 // called it. The AI stage now writes scan_response_ai_system_prompt.txt beside scan_response_ai_payload.json, both before the
 // request. Asserted on the ARTIFACTS against what a stand-in provider RECEIVED, byte for byte — never against the strings

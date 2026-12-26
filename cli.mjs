@@ -92,9 +92,8 @@ export function scrubIPv4KeepingProductIds(str, replaceAddress) {
  * of its rules. `tests/redact_product_ids.test.mjs` is that census.
  */
 // ── AWS ACCOUNT IDs AND BARE 12-DIGIT IDS (EE 2.0.0) ──────────────────────────────────────────────────────────────────
-// Marketing task #204's real AWS run measured the account ID 20 times in one payload — bare, in bucket names, an SQS URL,
-// six SNS ARNs and an IAM user ARN — and the operator ruled "State it now, fix in 2.0.0". TWO PASSES, as the architect
-// seat ruled: (1) an ID found in a CERTAIN context — an ARN's account field in any partition, the account segment of an
+// An account ID can stand bare in a payload, or inside a bucket name, a queue URL or an ARN. TWO PASSES:
+// (1) an ID found in a CERTAIN context — an ARN's account field in any partition, the account segment of an
 // `amazonaws.com/<12 digits>` URL — is an account, and every literal occurrence of it is masked as [ACCOUNT_ID], inside
 // resource names too (the names stay: remediation text that cannot name the bucket is useless to the customer); (2) any
 // OTHER bare 12-digit run is masked with a NEUTRAL label, [REDACTED_ID] — a 12-digit number in a router banner is not an AWS
@@ -210,7 +209,7 @@ export function buildAIPayload({ host, hostOsHint = null, summary, results, conc
   if (redact) {
     // `_meta.redactor` names what ran: 'builtin', Community's redactor, the same at every tier. Until EE 2.0.0 a Pro-tier
     // branch here deferred to a `globalThis.redactSensitiveForAI` hook that neither package installs, and the record started
-    // as 'fallback' and stayed there, so every normal run said "fallback" (marketing task #204, finding 3). The branch is
+    // as 'fallback' and stayed there, so every normal run said "fallback". The branch is
     // deleted (the architect seat's ruling), and so is its retry: the redactor builds a new object and never modifies its
     // input, so a second call on the same input throws again. A throw propagates to maybeSendToOpenAI, which has then written
     // and sent nothing.
@@ -275,7 +274,7 @@ export function buildAIPayload({ host, hostOsHint = null, summary, results, conc
 /* ------------------------- OpenAI & reporting -------------------------- */
 
 /**
- * The OpenAI model used when OPENAI_MODEL is unset (EE 2.0.0, marketing task #203 — the small model it named until then was a generation stale). Chosen on
+ * The OpenAI model used when OPENAI_MODEL is unset (EE 2.0.0 — the small model it named until then was a generation stale). Chosen on
  * 2026-10-11 against OpenAI's own pages, read raw: https://developers.openai.com/api/docs/models lists `gpt-6-luna` as
  * "Our most efficient model for focused, high-volume tasks" ($0.10 / $0.50 per MTok, 128K max output, 1.05M context), and
  * https://developers.openai.com/api/docs/deprecations maps the previous small model (`gpt-5.4-nano`) to it. The request
@@ -453,7 +452,7 @@ async function maybeSendToOpenAI({ host, results, conclusion, promptMode = 'basi
   const eeBlock = conclusion?.result?.eeEnrichment?.enrichedPrompt;
   if (eeBlock) promptText = eeBlock + '\n\n---\n\n' + promptText;
 
-  // --- Write the SYSTEM PROMPT we plan to send, beside the payload (EE 2.0.0, marketing task #204 finding 2) ---
+  // --- Write the SYSTEM PROMPT we plan to send, beside the payload (EE 2.0.0) ---
   // On Pro and Enterprise the intelligence block above travels here, not in the payload, so the payload file alone was not
   // the record of what left the machine. Written BEFORE the request, as the payload is: the two files together are the
   // request's content (the model name and the key are the rest).

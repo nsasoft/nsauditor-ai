@@ -2,9 +2,8 @@ import './helpers/no_operator_dotenv.mjs';
 import './helpers/no_operator_keychain.mjs';   // FIRST: this file imports cli.mjs
 // tests/redact_aws_account_ids.test.mjs
 // ─────────────────────────────────────────────────────────────────────────────
-// THE AI PAYLOAD NO LONGER CARRIES AN AWS ACCOUNT ID, AND NO BARE 12-DIGIT ID (EE 2.0.0 — marketing task #204 measured 20
-// occurrences of the account ID in one real AWS payload; the operator ruled "State it now, fix in 2.0.0"). The shape, as
-// the architect seat ruled — TWO PASSES:
+// THE AI PAYLOAD NO LONGER CARRIES AN AWS ACCOUNT ID, AND NO BARE 12-DIGIT ID (EE 2.0.0).
+// TWO PASSES:
 //   1. an ID in a CERTAIN context — an ARN's account field in any partition, an `amazonaws.com/<12 digits>` URL segment —
 //      is an account: every literal occurrence of it becomes [ACCOUNT_ID], inside resource names too; the names stay;
 //   2. any OTHER bare 12-digit run becomes the NEUTRAL [REDACTED_ID]: masking it is safe, naming it an account is not.

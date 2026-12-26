@@ -12,7 +12,7 @@ import { aiModelFor, DEFAULT_OPENAI_MODEL } from '../cli.mjs';
  * Validates that AI_PROVIDER env var correctly selects between
  * OpenAI and Claude (Anthropic) configurations.
  *
- * ⚠️ THE MODEL COMES FROM cli.mjs ITSELF (EE 2.0.0, marketing task #203). This file used to MIRROR the selection, so the
+ * ⚠️ THE MODEL COMES FROM cli.mjs ITSELF (EE 2.0.0). This file used to MIRROR the selection, so the
  * default it asserted was its own copy's — changing cli.mjs's default could never fail it. `aiModelFor` is the CLI's own
  * function now; the key and label below are still a mirror (the CLI resolves the key through the keychain, inline).
  */

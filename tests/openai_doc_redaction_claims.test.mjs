@@ -2,7 +2,7 @@ import './helpers/no_operator_dotenv.mjs';
 import './helpers/no_operator_keychain.mjs';   // FIRST: this file imports cli.mjs
 // tests/openai_doc_redaction_claims.test.mjs
 // ─────────────────────────────────────────────────────────────────────────────
-// WHAT docs/openai.md AND THE README SAY THE REDACTOR MASKS — AND DOES NOT — IS WHAT IT DOES (EE 2.0.0, task #205).
+// WHAT docs/openai.md AND THE README SAY THE REDACTOR MASKS — AND DOES NOT — IS WHAT IT DOES (EE 2.0.0).
 //
 // The draft said public addresses in service strings were not covered (the base redactor masks them as [IP]) and named
 // none of the MAC / IPv6 / serial / Set-Cookie masking; #204's real run (tasks/openai-path-e2e-2026-10.md in Enterprise)
