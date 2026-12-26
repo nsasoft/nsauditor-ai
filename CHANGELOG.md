@@ -6,7 +6,9 @@ For Enterprise Edition release notes, see [`@nsasoft/nsauditor-ai-ee`](https://w
 
 ---
 
-## Unreleased
+## 1.9.0 (2026-12-30) — `get_vulnerabilities` says how its answer was matched and when; the NVD import command says what a scan cannot match; `report --since` keeps a corrected Enterprise message as one finding
+
+MINOR under Enterprise's contract-v1 §9: one optional key is added to an MCP answer, and nothing is removed or renamed. Released with Enterprise 2.12.0, which accepts Community 1.8.0 or newer.
 
 - **`get_vulnerabilities` says what its answer is (MINOR under Enterprise's contract-v1 §9: one optional key; the older keys are unchanged).** The tool asks NVD by CPE name, and NVD lists many CVEs with no product data, which such a lookup cannot return. A zero answer was a bare `cves: []`, easy to read as "no known vulnerabilities". Every answer now carries `lookup`: how it was matched, the source, when NVD answered (a saved answer keeps its own time), how many CVEs matched in NVD's first 2,000 (before `maxResults`), whether that page was full (`cutShort`), and a note with those limits.
 - **Importing an NVD feed no longer says that records with no CPE data are not data loss (PATCH: terminal text).** The command says that NVD lists those CVEs without product data, so a scan reports none of them, even for a product they affect. With Enterprise 2.12.0 or newer it also prints their count by publication year and by NVD status; an older Enterprise returns the total alone.
