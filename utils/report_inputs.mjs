@@ -18,7 +18,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { describeFinding, textBeforeCut } from './cloud_finding_summary.mjs';
-import { canonicaliseResource } from './finding_identity.mjs';
+import { canonicaliseResource, currentPluginText } from './finding_identity.mjs';
 import { censusFindingContainers } from './report_finding_census.mjs';
 import {
   RUN_RECORD_SCHEMA, UNPARSEABLE, runRecordPath, listRunRecords, readRunRecord,
@@ -137,7 +137,7 @@ function issueText(i) {
 // (`String(p.id)`). MEASURED across 152 real run records: 7,962 members, not one a display name.
 const envId = (e) => (e?.id != null ? String(e.id) : null);
 
-export function shapeFinding(host, f, plugin = null, pluginName = null) {
+export function shapeFinding(host, f, plugin = null, pluginName = null, reworded = null) {
   const severity = f?.severity != null ? String(f.severity).toUpperCase() : 'INFO';
   const port = f?.port ?? null;
   // The finding's OWN region, from its own field — never a default and never inferred. Nothing
@@ -185,6 +185,10 @@ export function shapeFinding(host, f, plugin = null, pluginName = null) {
     ?? (contentIssues.length
       ? describeFinding({ ...f, resource: canonicalResource, issues: contentIssues })
       : null);
+  // `reworded`: Enterprise's list, given for `report --since` only (finding_identity.mjs rewordedTextOf).
+  // A message an earlier Enterprise release worded differently is KEYED in the current words and SHOWN in its own.
+  const identityIssues = contentIssues.map((t) => currentPluginText(plugin ?? f?.plugin, t, reworded));
+  const isReworded = identityIssues.some((t, i) => t !== contentIssues[i]);
   const cves = Array.isArray(f?.cves) ? f.cves.map(String)
     : Array.isArray(f?.cve) ? f.cve.map(String) : [];
   // CE ships no KEV/EPSS store of its own (utils/scan_history.mjs comment at cli.mjs:2780):
@@ -262,7 +266,10 @@ export function shapeFinding(host, f, plugin = null, pluginName = null) {
     // `contentDigest` is taken over the UNTRUNCATED content this function already holds, so the
     // fix covers EVERY producer whose text differs only past 160 chars, not just 1170.
     contentDigest: crypto.createHash('sha256')
-      .update(JSON.stringify([f?.title ?? null, contentIssues])).digest('hex').slice(0, 16),
+      .update(JSON.stringify([f?.title ?? null, identityIssues])).digest('hex').slice(0, 16),
+    // The title in the current words, for the delta's key only; null when it is the title above.
+    identityTitle: isReworded && f?.title == null
+      ? describeFinding({ ...f, resource: canonicalResource, issues: identityIssues }) : null,
     // And the PRODUCER-EMITTED discriminators, never ones invented here: a rule identity the
     // plugin already carries in `details`. Absent on producers that emit none, which is why the
     // key falls back rather than requiring it.
@@ -328,6 +335,7 @@ function shapeQueueEntry(host, q) {
     protocol: typeof q?.target?.protocol === 'string' ? q.target.protocol : null,
     severity: q?.severity != null ? String(q.severity).toUpperCase() : 'INFO',
     title: q?.title ?? null,
+    identityTitle: null, // a plugin row's field (shapeFinding): a queue title is authored whole and no table row names one
     detail: q?.description ?? q?.detail ?? null,
     remediation: typeof rem === 'string' ? rem : (rem?.summary ?? null),
     cves: Array.isArray(ev.cve) ? ev.cve.map(String)
@@ -534,7 +542,7 @@ export function resolveFindingQueue(dir, raw) {
 
 // `now`: the run's recorded scan time, the clock the flag table grades a certificate's expiry against (s1b G1); the
 // loader passes the run record's startedAt. Omitted (the history count, called at scan time): the current time.
-export function shapeHostFindings(host, raw, queue = [], { now = null } = {}) {
+export function shapeHostFindings(host, raw, queue = [], { now = null, reworded = null } = {}) {
   const out = [];
   const seen = new Set();
   // ⚠️ DE-DUPLICATE ONLY ON A PRODUCER-SUPPLIED ID, NEVER ON A CONTENT HASH.
@@ -567,12 +575,12 @@ export function shapeHostFindings(host, raw, queue = [], { now = null } = {}) {
     // producers; the report sees BOTH paths.
     const rf = res.findings;
     if (Array.isArray(rf)) {
-      for (const f of rf) push(shapeFinding(host, f, envId(e), e?.name ?? null));
+      for (const f of rf) push(shapeFinding(host, f, envId(e), e?.name ?? null, reworded));
     } else if (rf && typeof rf === 'object') {
       // 060 DNS Security Auditor emits a DICT OF CATEGORIES ({spf:[…], dmarc:[…]}), which
       // an `Array.isArray` guard skips in complete silence.
       for (const arr of Object.values(rf)) {
-        if (Array.isArray(arr)) for (const f of arr) push(shapeFinding(host, f, envId(e), e?.name ?? null));
+        if (Array.isArray(arr)) for (const f of arr) push(shapeFinding(host, f, envId(e), e?.name ?? null, reworded));
       }
     }
     // 060 records the checks a failed DNS lookup left unmeasured in `details.notMeasured` rather than grading them. Each
@@ -595,11 +603,11 @@ export function shapeHostFindings(host, raw, queue = [], { now = null } = {}) {
         : `${gs.length} ${oneType ? `${gs[0]?.rrtype} ` : ''}lookups failed: `
           + gs.map((g) => `${oneType ? '' : `${g?.rrtype} `}${g?.name} (${g?.code})`).join(', ');
       push(shapeFinding(host, { severity: 'info', check: 'not_measured', details: { evidenceGap: true, gapOnly: true },
-        detail: `Evidence gap: the ${check.toUpperCase()} check was ${measured} measured — ${failed}` }, envId(e), e?.name ?? null));
+        detail: `Evidence gap: the ${check.toUpperCase()} check was ${measured} measured — ${failed}` }, envId(e), e?.name ?? null, reworded));
     }
     if (res.zeroTrust && typeof res.zeroTrust === 'object') {
       for (const dim of Object.values(res.zeroTrust)) {
-        if (Array.isArray(dim?.findings)) for (const f of dim.findings) push(shapeFinding(host, f, envId(e), e?.name ?? null));
+        if (Array.isArray(dim?.findings)) for (const f of dim.findings) push(shapeFinding(host, f, envId(e), e?.name ?? null, reworded));
       }
     }
     if (Array.isArray(res.portResults)) {
@@ -607,7 +615,7 @@ export function shapeHostFindings(host, raw, queue = [], { now = null } = {}) {
         // The port result's own `severity` is a ROLL-UP of these issues, never a finding —
         // rendering both would double-count every TLS issue.
         if (Array.isArray(pr?.issues)) {
-          for (const i of pr.issues) push(shapeFinding(host, { ...i, port: i?.port ?? pr?.port ?? null }, envId(e), e?.name ?? null));
+          for (const i of pr.issues) push(shapeFinding(host, { ...i, port: i?.port ?? pr?.port ?? null }, envId(e), e?.name ?? null, reworded));
         }
       }
     }
@@ -783,10 +791,10 @@ export function eeStageOf(raw) {
   return loadError || enrichmentError ? { loadError, enrichmentError } : null;
 }
 
-function shapeHost(host, dir, raw, { now = null } = {}) {
+function shapeHost(host, dir, raw, { now = null, reworded = null } = {}) {
   const envelopes = Array.isArray(raw.results) ? raw.results : [];
   const up = envelopes.some((e) => e?.result?.up === true);
-  const findings = shapeHostFindings(host, raw, raw?.__findingQueue ?? [], { now });
+  const findings = shapeHostFindings(host, raw, raw?.__findingQueue ?? [], { now, reworded });
   return {
     host, dir, up, findings,
     pluginStatus: Array.isArray(raw.pluginStatus) ? raw.pluginStatus : [],
@@ -857,7 +865,7 @@ function buildModel(rec, hosts, counts) {
 // read as a partial one: a schema this build does not understand must refuse before any attempt
 // is made to interpret its host lists, and a two-way binding mismatch must refuse before
 // completeness arithmetic ever looks at what that (wrongly-bound) directory contains.
-async function finishLoadingRecord(outRoot, rec, allowPartial) {
+async function finishLoadingRecord(outRoot, rec, allowPartial, { reworded = null } = {}) {
   if (rec.schema !== RUN_RECORD_SCHEMA) {
     return refuse('unknown-schema',
       `The run record for \`${rec.runId}\` declares schema ${rec.schema}; this build understands ` +
@@ -913,7 +921,7 @@ async function finishLoadingRecord(outRoot, rec, allowPartial) {
     if (Object.keys(census.unread).length) {
       unreadByHost.push({ host, unread: census.unread, premiseFailures: census.premiseFailures });
     }
-    hosts.push(shapeHost(host, dir, { ...raw, __findingQueue: findingQueue }, { now: rec.startedAt ?? null }));
+    hosts.push(shapeHost(host, dir, { ...raw, __findingQueue: findingQueue }, { now: rec.startedAt ?? null, reworded }));
   }
 
   const requested = (rec.hostsRequested ?? []).length;
@@ -972,6 +980,7 @@ async function finishLoadingRecord(outRoot, rec, allowPartial) {
 
 /**
  * Discover, validate and normalise a scan run into one model.
+ * `env.reworded`: the messages Enterprise corrected, for `report --since` only (finding_identity.mjs rewordedTextOf).
  * @returns {Promise<{ ok: true, model: object } | { ok: false, reason: string, message: string }>}
  */
 export async function loadRun(outRoot, { runId = null, allowPartial = false } = {}, env = {}) {
@@ -988,7 +997,7 @@ export async function loadRun(outRoot, { runId = null, allowPartial = false } = 
       }
       return refuse('no-run', `No run record named \`${runId}\` is present.`);
     }
-    return finishLoadingRecord(outRoot, rec, allowPartial);
+    return finishLoadingRecord(outRoot, rec, allowPartial, env);
   }
 
   const records = await listRunRecords(outRoot);
@@ -1080,5 +1089,5 @@ export async function loadRun(outRoot, { runId = null, allowPartial = false } = 
       `Refusing to choose: ${tied.length} runs share the newest start time ${newest} — ` +
       `${tied.map((r) => r.runId).join(', ')}. Name one with \`--run <runId>\`.`);
   }
-  return finishLoadingRecord(outRoot, records[0], allowPartial);
+  return finishLoadingRecord(outRoot, records[0], allowPartial, env);
 }

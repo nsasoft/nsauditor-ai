@@ -582,7 +582,7 @@ export const VIEW_REFUSAL_REASONS = Object.freeze([
 // the input. `tests/delta_boundary_contract.test.mjs` asserts CONSUMED ⊆ EMITTED ∪ DECLARED_ABSENT
 // against the REAL loader, so the fourth instance fails by name instead of shipping.
 export const CONSUMED_FINDING_FIELDS = ['host', 'plugin', 'pluginName', 'producerKind', 'evidenceGap', 'gapClass', 'deferredScope',
-  'scopeBasis', 'scopeTitles', 'contentDigest', 'identityQualifier', 'resource', 'region', 'port', 'protocol', 'title', 'severity', 'control',
+  'scopeBasis', 'scopeTitles', 'contentDigest', 'identityQualifier', 'resource', 'region', 'port', 'protocol', 'title', 'identityTitle', 'severity', 'control',
   'portBasis', 'serviceFlag', 'flagCid'];
 
 // Fields this module WRITES onto its output records; they are never read from a loaded finding,
@@ -723,7 +723,7 @@ export const cmpVersion = (a, b) => {
 // across an upgrade.
 // The host is compared by `hostKey` (census G6): one host is one host whatever case it was typed in.
 const keyOf = (f) => [hostKey(f.host), f.plugin, f.resource ?? '-', f.port ?? '-',
-  f.region ?? '-', f.identityQualifier ?? '-', f.title, f.contentDigest ?? '-'].join('|');
+  f.region ?? '-', f.identityQualifier ?? '-', f.identityTitle ?? f.title, f.contentDigest ?? '-'].join('|');
 
 // ⚠️ A PER-SCAN APPLICABILITY STATEMENT (C2 of the N247 fix series). A producer that did not run a check because
 // THIS scan read the host's operating system as a family the check is not written for writes one INFO row per matching
@@ -1706,6 +1706,12 @@ export const CURRENT_CHAIN_LINK_BROKEN =
   + 'or rewritten). The baseline used here was named explicitly, so it is the one that was asked '
   + 'for \u2014 but the run chain covering this comparison is incomplete.';
 
+// Emitted by the view too: it holds the installed Enterprise's list of corrected messages, or knows that there is none.
+export const CORRECTED_MESSAGES_NOT_READ =
+  'A finding whose message Enterprise corrected between these two runs can show once as resolved and once as new. The list '
+  + 'of corrected messages is read from the installed Enterprise, 2.12.0 or newer; to compare such findings, install the '
+  + 'Enterprise version of the newer run, or a later one, and run this report again.';
+
 
 // ────────────────────────────────────────────────────────────────────────────────────────────
 // THE OUTCOME VOCABULARY — ONE EXPORT, READ BY THE CENSUS, COPIED NOWHERE.
@@ -1732,6 +1738,7 @@ export const DECLARED_LIMITS = Object.freeze({
   'identity-collapse': IDENTITY_COLLAPSE,
   'current-unchained': CURRENT_UNCHAINED,
   'current-chain-link-broken': CURRENT_CHAIN_LINK_BROKEN,
+  'corrected-messages-not-read': CORRECTED_MESSAGES_NOT_READ,
 });
 
 const outcome = (species, probe) => Object.freeze({ species, probe });

@@ -75,10 +75,10 @@ async function mkRun(outRoot, { startedAt, findings = [], seal = true, tier = 'p
 // EVERY production goes through `runReport` — the function the CLI dispatches to. That is the
 // board's correction to the v56 spec, and it is the half that matters: an outcome reachable only
 // by calling `buildScanDelta` with hand-built inputs is an outcome no customer can ever see.
-async function drive(outRoot, current, since, { tier = 'pro' } = {}) {
+async function drive(outRoot, current, since, { tier = 'pro', ...seams } = {}) {
   const outFile = path.join(outRoot, `r-${current}.html`);
   const r = await runReport({ from: outRoot, format: 'executive', run: current, since, out: outFile },
-    resolveCapabilities(tier));
+    resolveCapabilities(tier), seams);
   return {
     code: r.code,
     stdout: `${r.stdout ?? ''}\n${r.stderr ?? ''}`,
@@ -304,6 +304,13 @@ const PRODUCERS = {
     fs.rmSync(runRecordPath(outRoot, doomed));
     fs.rmSync(chainDigestPath(outRoot, doomed), { force: true });
     return drive(outRoot, current, baseline);
+  },
+  'corrected-messages-not-read': async () => {
+    // Two Enterprise versions, and the Enterprise installed beside the report carries no list of corrected messages.
+    const outRoot = tmp('cmn');
+    const baseline = await mkRun(outRoot, { startedAt: '2026-09-01T10:00:00.000Z', findings: [s3('bucket-a')], eeVersion: '1.1.0' });
+    const current = await mkRun(outRoot, { startedAt: '2026-09-08T10:00:00.000Z', findings: [s3('bucket-a')], eeVersion: '1.2.0' });
+    return drive(outRoot, current, baseline, { importEE: async () => ({ EE_VERSION: '1.2.0' }) });
   },
   'scope-not-evaluated': async () => {
     const outRoot = tmp('sne');

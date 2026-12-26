@@ -37,6 +37,7 @@ import { deriveFindingsCount } from './utils/report_inputs.mjs';
 import { toCleanPath } from './utils/path_helpers.mjs';
 import { newRunId, writeRunStart, appendHostWritten, finalizeRunRecord, pruneRunRecordsForCE, aggregateNvdCache, abortReasonOf } from './utils/run_record.mjs';
 import { buildSinceView } from './utils/scan_delta_view.mjs';
+import { rewordedTextOf } from './utils/finding_identity.mjs';
 import { loadRun } from './utils/report_inputs.mjs';
 import { loadBrand } from './utils/brand.mjs';
 import { renderExecutiveReport } from './utils/executive_report.mjs';
@@ -1783,9 +1784,11 @@ function tierLabelFromCaps(caps) {
  * never encode WHETHER ANYTHING CHANGED either: a no-change delta and a twelve-new-exposure
  * delta both exit 0, and only could-not-measure is non-zero).
  *
+ * `importEE` / `resolveEE` are test seams (utils/ee_load.mjs), absent in every real invocation.
+ *
  * @returns {Promise<{ code: number, stdout: string, stderr: string }>}
  */
-export async function runReport(args, caps) {
+export async function runReport(args, caps, { importEE = null, resolveEE = null } = {}) {
   const outLines = [];
   const errLines = [];
   const log = (s) => outLines.push(s);
@@ -1837,8 +1840,11 @@ export async function runReport(args, caps) {
     return finish(2);
   }
 
+  // A comparison needs the messages Enterprise corrected, which only the installed Enterprise holds. None installed, or one
+  // that does not load, is stated as a limit of the comparison (scan_delta_view.mjs), never an error: the report still holds.
+  const ee = typeof args.since === 'string' && args.since !== '' ? (await loadEnterprise({ importEE, resolveEE })).ee : null;
   const loaded = await loadRun(args.from, { runId: args.run ?? null, allowPartial: !!args.allowPartial },
-    { tier: tierLabelFromCaps(caps) });
+    { tier: tierLabelFromCaps(caps), reworded: rewordedTextOf(ee) });
   if (!loaded.ok) {
     logErr(loaded.message);
     // MAP BY REASON, not by "loadRun said no" — an EXHAUSTIVE switch over the eleven documented
@@ -1905,7 +1911,7 @@ export async function runReport(args, caps) {
   let sinceRefusalCode = 0;
   if (typeof args.since === 'string' && args.since !== '') {
     const view = await buildSinceView({ outRoot: args.from, model, since: args.since,
-      allowPartial: !!args.allowPartial, tier: tierLabelFromCaps(caps) });
+      allowPartial: !!args.allowPartial, tier: tierLabelFromCaps(caps), ee });
     view.out.forEach(log);
     view.err.forEach(logErr);
     // ⚠️ TWO KINDS OF EXIT 2, AND THE ARTIFACT IS WHAT DISTINGUISHES THEM (board C9). This line

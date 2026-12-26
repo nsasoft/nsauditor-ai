@@ -14,7 +14,8 @@
 // the single thing the delta engine exists not to do.
 import { listRunRecords, readRunRecord } from './run_record.mjs';
 import { verifyRunChain, predecessorOf, buildRunRecordDigestIndex } from './run_chain.mjs';
-import { buildScanDelta, SCAN_DELTA_SCHEMA, CURRENT_UNCHAINED, CURRENT_CHAIN_LINK_BROKEN } from './scan_delta.mjs';
+import { buildScanDelta, SCAN_DELTA_SCHEMA, CURRENT_UNCHAINED, CURRENT_CHAIN_LINK_BROKEN, CORRECTED_MESSAGES_NOT_READ, cmpVersion } from './scan_delta.mjs';
+import { rewordedTextOf } from './finding_identity.mjs';
 import { loadRun } from './report_inputs.mjs';
 
 // ⚠️ WRITTEN, NOT REQUESTED — AND BOTH WHEN THEY DIFFER (board C5). This counted
@@ -73,7 +74,14 @@ const refusedComparison = (out, err, reason, detail) => ({
     baselineIntegrity: null, currentIntegrity: null, limits: [detail] },
 });
 
-export async function buildSinceView({ outRoot, model, since, allowPartial, tier }) {
+// True when the installed Enterprise lists every message corrected between two runs: it holds a list, and it is no older than
+// either run (a run a newer Enterprise wrote can hold a correction this list does not know). Runs of one version, and runs
+// with no Enterprise, have no corrected message between them.
+const correctedMessagesRead = (ee, versions) => cmpVersion(...versions) === 0
+  || (rewordedTextOf(ee) !== null && typeof ee.EE_VERSION === 'string' && versions.every((v) => cmpVersion(v, ee.EE_VERSION) <= 0));
+
+/** `ee`: the installed Enterprise module, or null. `model` was loaded with the same `rewordedTextOf(ee)` list. */
+export async function buildSinceView({ outRoot, model, since, allowPartial, tier, ee = null }) {
   const out = [];
   const err = [];
   // Hashed ONCE for this whole invocation and shared with every `verifyRunChain` below. Without
@@ -178,7 +186,8 @@ export async function buildSinceView({ outRoot, model, since, allowPartial, tier
     viewLimits.push(CURRENT_CHAIN_LINK_BROKEN);
   }
 
-  const loadedBase = await loadRun(outRoot, { runId: baseRec.runId, allowPartial: !!allowPartial }, { tier });
+  const loadedBase = await loadRun(outRoot, { runId: baseRec.runId, allowPartial: !!allowPartial },
+    { tier, reworded: rewordedTextOf(ee) });
   if (!loadedBase.ok) {
     err.push(`[report] REFUSED: baseline-unloadable — the baseline run could not be loaded: ${loadedBase.message}`);
     return refusedComparison(out, err, 'baseline-unloadable',
@@ -186,6 +195,7 @@ export async function buildSinceView({ outRoot, model, since, allowPartial, tier
   }
 
   const currentRec = await readRunRecord(outRoot, model.runId);
+  if (!correctedMessagesRead(ee, [baseRec.eeVersion, currentRec?.eeVersion])) viewLimits.push(CORRECTED_MESSAGES_NOT_READ);
   // ⚠️ `pluginStatus` TRAVELS WITH EACH SIDE, and its ABSENCE is a different fact from an empty
   // one. The loader has always carried it (`model.plugins.byHost`); this view passed only
   // `findings`, so the engine could not tell a plugin that RAN from one that ERRORED on the host

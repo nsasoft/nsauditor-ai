@@ -6,6 +6,10 @@ For Enterprise Edition release notes, see [`@nsasoft/nsauditor-ai-ee`](https://w
 
 ---
 
+## Unreleased
+
+- **`report --since` keeps a finding whose Enterprise message was corrected as one finding (PATCH under Enterprise's contract-v1 §9: a bug fix; the report keeps its shape).** The comparison identifies a plugin's finding by its message, and Enterprise 2.12.0 corrects eight messages in five AWS plugins (1040, 1060, 1070, 1130, 1140). Compared with a run saved by an older Enterprise, each such finding would read as resolved and as new. Community now reads the list of corrected messages from the installed Enterprise, so the finding reads as unchanged, and the report shows the words each run recorded. With no Enterprise installed, one older than 2.12.0, or one older than a compared run, a comparison of runs from two Enterprise versions says in one line that a corrected finding can show once as resolved and once as new, and what to install.
+
 ## 1.8.3 (2026-12-24) — documentation: the README and the edition pages state the Enterprise coverage matrices as shipped; the scanner's code is unchanged from 1.8.2
 
 PATCH under Enterprise's contract-v1 §9: documentation only. In the npm package, only `README.md` and the version in `package.json` differ from 1.8.2.

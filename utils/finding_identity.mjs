@@ -125,3 +125,26 @@ export function canonicaliseResource(resource, region) {
 
   return resource;
 }
+
+/**
+ * MESSAGES AN ENTERPRISE PLUGIN REWORDED. The delta keys a plugin row on its title and a digest of its messages, so a
+ * corrected sentence would read as one finding resolved and one new. The rows are Enterprise's and are read from the
+ * installed Enterprise at `report --since` (its export `REWORDED_PLUGIN_TEXT`: `{ plugin, was, now }`, both texts literal);
+ * Community holds none. The loader keys a row in the current words and shows the words the run recorded.
+ *
+ * @returns {ReadonlyArray<{plugin: string, was: string, now: string}>|null} null when `ee` carries no usable list: an
+ *   Enterprise older than 2.12.0, none installed, or a list with a row this function cannot apply.
+ */
+export function rewordedTextOf(ee) {
+  const rows = ee?.REWORDED_PLUGIN_TEXT;
+  const usable = (e) => [e?.plugin, e?.was, e?.now].every((v) => typeof v === 'string' && v.length > 0);
+  return Array.isArray(rows) && rows.every(usable) ? rows : null;
+}
+
+/** `text` of a plugin's message, in the words the current release prints; unchanged with no list. */
+export function currentPluginText(plugin, text, reworded = null) {
+  if (typeof text !== 'string' || plugin == null) return text;
+  let out = text;
+  for (const e of reworded ?? []) if (e.plugin === String(plugin)) out = out.replaceAll(e.was, () => e.now);
+  return out;
+}
