@@ -59,6 +59,18 @@ test('maxResults: the note says how many matched and how many are listed', async
   assert.match(r.lookup.note, /^3 CVEs matched this CPE name; 1 is listed here/);
 });
 
+test('a full NVD page: at least that many matched, and the note says the list can be cut short', async () => {
+  // NVD answers 2,000 records per request and the lookup reads one request (measured: linux_kernel 5.4 has 6,655).
+  await clientAnswering(Array.from({ length: 2000 }, (_, i) => vuln(`CVE-2024-${i}`)));
+  const full = await handleGetVulnerabilities({ cpe: CPE, maxResults: 5 });
+  assert.equal(full.lookup.cutShort, true);
+  assert.match(full.lookup.note, /^At least 2000 CVEs matched this CPE name; 5 are listed here\. NVD answers 2,000 per request and this lookup reads one request, so CVEs past the first 2,000 are not in this answer\./);
+  await clientAnswering(Array.from({ length: 1999 }, (_, i) => vuln(`CVE-2024-${i}`)));
+  const under = await handleGetVulnerabilities({ cpe: CPE });
+  assert.equal(under.lookup.cutShort, false);
+  assert.match(under.lookup.note, /^1999 CVEs matched this CPE name\. NVD lists/);
+});
+
 test('a cached answer carries the time NVD answered, not the time of this call', async () => {
   const { calls, cacheDir } = await clientAnswering([]);
   await handleGetVulnerabilities({ cpe: CPE });
