@@ -110,6 +110,7 @@ test('census: `validate` is spawned in one place, the helper that moves HOME off
     for (const m of text.matchAll(/\[[^\][]*,\s*(['"`])validate\1[^\][]*\]/g)) sites.push(`${f}: ${m[0]}`);
   }
   // The expected text is split so that this line is not itself a match.
+  // LIMIT: it sees `validate` only as a later element of an array literal, not in a command string or as the first element.
   assert.deepEqual(sites, ['validate.test.mjs: [CLI_PATH, ' + "'validate', '--json']"]);
 });
 
