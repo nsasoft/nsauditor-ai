@@ -87,10 +87,58 @@ test('checkPlugins: error when discover throws', async () => {
 // ---------------------------------------------------------------------------
 
 test('checkLicense: skip when no key set', async () => {
-  const result = await checkLicense({ env: {} });
+  const result = await checkLicense({ env: {}, resolveFn: async () => null });
   assert.equal(result.status, STATUSES.SKIP);
   assert.match(result.message, /Community Edition/);
   assert.equal(result.details.tier, 'ce');
+});
+
+// `license install` stores the key in the Keychain (macOS) or ~/.nsauditor/.env, not in the environment.
+// `validate` must read the same sources a scan reads, or it calls a licensed host a Community one.
+test('checkLicense: a key held only in the installed store is verified, not reported as Community', async () => {
+  let loaded;
+  const result = await checkLicense({
+    env: {},
+    resolveFn: async () => 'enterprise_stored',
+    loadFn: async (k) => { loaded = k; return { valid: true, tier: 'enterprise', org: 'acme', daysUntilExpiry: 90 }; },
+  });
+  assert.equal(loaded, 'enterprise_stored');
+  assert.equal(result.status, STATUSES.OK);
+  assert.equal(result.details.tier, 'enterprise');
+});
+
+test('checkLicense: the environment key wins over the installed store', async () => {
+  let loaded;
+  await checkLicense({
+    env: { NSAUDITOR_LICENSE_KEY: 'pro_env' },
+    resolveFn: async () => 'enterprise_stored',
+    loadFn: async (k) => { loaded = k; return { valid: true, tier: 'pro', org: 'acme', daysUntilExpiry: 90 }; },
+  });
+  assert.equal(loaded, 'pro_env');
+});
+
+test('CLI validate: reads the licence file `license install` writes (an unusable key there is an error, not Community)', async () => {
+  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'nsa-validate-home-'));
+  try {
+    await fsp.mkdir(path.join(home, 'nsauditor'), { recursive: true });
+    await fsp.writeFile(path.join(home, 'nsauditor', '.env'), 'NSAUDITOR_LICENSE_KEY=enterprise_not-a-jwt\n', { mode: 0o600 });
+    const run = (xdg) => {
+      // HOME moves with it: the macOS Keychain search list is per HOME, so the operator's key is not found.
+      const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: xdg };
+      delete env.NSAUDITOR_LICENSE_KEY;
+      const r = spawnSync(process.execPath, [CLI_PATH, 'validate', '--json'], { cwd: home, env: withNoDotenv(env), encoding: 'utf8' });
+      const out = JSON.parse(r.stdout.slice(r.stdout.indexOf('{')));
+      return { exit: r.status, license: out.checks.find((c) => c.name === 'license') };
+    };
+    const withKey = run(home);
+    assert.equal(withKey.license.status, STATUSES.ERROR, withKey.license.message);
+    assert.equal(withKey.exit, 2);
+    // Contrast arm: the same run with an empty store is Community.
+    const without = run(path.join(home, 'empty'));
+    assert.equal(without.license.status, STATUSES.SKIP, without.license.message);
+  } finally {
+    await fsp.rm(home, { recursive: true, force: true });
+  }
 });
 
 test('checkLicense: ok when JWT verifies cleanly', async () => {
@@ -297,9 +345,13 @@ test('checkNetwork: defaults to localhost (hermetic)', async () => {
 // runValidation — aggregator and exit-code mapping
 // ---------------------------------------------------------------------------
 
+// Without this the licence check reads the machine's own store (the operator's Keychain).
+const NO_LICENSE = { env: {}, resolveFn: async () => null };
+
 test('runValidation: returns checks array and overall status', async () => {
   // Use real implementations with safe defaults — should be all-OK or skip in test env
   const result = await runValidation({
+    license: NO_LICENSE,
     plugins: { discover: async () => [{ id: '001' }] },
     network: { host: 'fake', lookup: async () => ({ address: '1.1.1.1' }) },
   });
@@ -311,6 +363,7 @@ test('runValidation: returns checks array and overall status', async () => {
 
 test('runValidation: any error → exit 2 / overall=error', async () => {
   const result = await runValidation({
+    license: NO_LICENSE,
     plugins: { discover: async () => { throw new Error('boom'); } },
     network: { host: 'fake', lookup: async () => ({ address: '1.1.1.1' }) },
   });
@@ -321,6 +374,7 @@ test('runValidation: any error → exit 2 / overall=error', async () => {
 test('runValidation: any warn (no errors) → exit 1 / overall=warn', async () => {
   // Force a warn from network but everything else ok-or-skip
   const result = await runValidation({
+    license: NO_LICENSE,
     plugins: { discover: async () => [{ id: '001' }] },
     network: { host: 'fake', lookup: async () => { throw new Error('ENOTFOUND'); } },
   });
@@ -332,6 +386,7 @@ test('runValidation: any warn (no errors) → exit 1 / overall=warn', async () =
 test('runValidation: completes in <2s with normal inputs', async () => {
   const start = Date.now();
   await runValidation({
+    license: NO_LICENSE,
     plugins: { discover: async () => [{ id: '001' }] },
     network: { host: 'fake', lookup: async () => ({ address: '1.1.1.1' }) },
   });
@@ -341,6 +396,7 @@ test('runValidation: completes in <2s with normal inputs', async () => {
 
 test('runValidation: errors in one check do NOT block others (parallel execution)', async () => {
   const result = await runValidation({
+    license: NO_LICENSE,
     plugins: { discover: async () => { throw new Error('plugin boom'); } },
     network: { host: 'fake', lookup: async () => ({ address: '1.1.1.1' }) },
   });

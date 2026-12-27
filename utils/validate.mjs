@@ -96,11 +96,17 @@ export async function checkPlugins({ discover, pkgRoot = PKG_ROOT } = {}) {
 }
 
 /**
- * If NSAUDITOR_LICENSE_KEY is set, verify the JWT and report the resolved tier.
- * Otherwise, skip (CE works fine without a license).
+ * Verify the licence key a scan would use and report the resolved tier. The key comes from the
+ * environment or, with none there, from the store `license install` writes (the macOS Keychain or
+ * the licence file), through the resolver every other command uses. With no key anywhere the
+ * check is skipped (CE works fine without a license).
  */
-export async function checkLicense({ loadFn, env = process.env } = {}) {
-  const key = env.NSAUDITOR_LICENSE_KEY;
+export async function checkLicense({ loadFn, resolveFn, env = process.env } = {}) {
+  let key = env.NSAUDITOR_LICENSE_KEY;
+  if (!key) {
+    const resolve = resolveFn || (await import('./license.mjs')).resolveLicenseKey;
+    key = await resolve();
+  }
   if (!key) {
     return {
       name: 'license',

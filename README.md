@@ -546,7 +546,7 @@ nsauditor-ai scan --host-file targets.txt --plugins all --parallel 4
 
 `nsauditor-ai validate` runs a fast (<2s) environment check without scanning anything. Useful for CI/CD setups, Docker `HEALTHCHECK` probes, and first-time-user diagnosis. Each check returns a status; the overall exit code is 0 (all OK), 1 (warnings), or 2 (errors).
 
-Checks: plugin discovery, license JWT validation (if key set), AI provider configuration, output-directory writability + free space, DNS resolution.
+Checks: plugin discovery, license JWT validation (a key in the environment, or one stored by `license install`), AI provider configuration, output-directory writability + free space, DNS resolution.
 
 ```bash
 # Human-readable output
