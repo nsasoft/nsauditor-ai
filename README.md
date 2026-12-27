@@ -560,8 +560,10 @@ Docker HEALTHCHECK example:
 
 ```dockerfile
 HEALTHCHECK --interval=60s --timeout=5s --start-period=10s --retries=3 \
-  CMD nsauditor-ai validate --json | grep -q '"overall": "ok"' || exit 1
+  CMD nsauditor-ai validate --json > /dev/null; [ $? -le 1 ]
 ```
+
+The container is healthy when `validate` finds no error. A warning, such as no AI provider configured, does not make it unhealthy.
 
 ### `report` command (Pro/Enterprise)
 

@@ -11,6 +11,7 @@ For Enterprise Edition release notes, see [`@nsasoft/nsauditor-ai-ee`](https://w
 PATCH under Enterprise's contract-v1 §9 so far: a corrected answer, nothing removed or renamed.
 
 - **`nsauditor-ai validate` reads a licence stored by `license install`.** It read only the `NSAUDITOR_LICENSE_KEY` environment variable, so on a host licensed with `license install` it printed "No license key set — running as Community Edition" while scans ran with the licence active. It now looks where every other command looks: the environment first, then the macOS Keychain or the licence file. Two results change on such a host: a stored key within 7 days of its expiry is a warning (exit 1), and one that has expired or cannot be verified is an error (exit 2). Scans were not affected.
+- **The README's Docker HEALTHCHECK example works on an install with AI off.** It asked for an overall `ok`, and `validate` answers `warn` when no AI provider is configured, so a healthy container was marked unhealthy. The example now fails only on an error. The exit codes of `validate` are unchanged; if you copied the old line, replace it.
 
 ## 1.9.0 (2026-12-26) — `get_vulnerabilities` says how its answer was matched and when; the NVD import command says what a scan cannot match; `report --since` keeps a corrected Enterprise message as one finding
 

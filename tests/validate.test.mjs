@@ -82,6 +82,37 @@ test('checkPlugins: error when discover throws', async () => {
   assert.match(result.details.error, /042_foo/);
 });
 
+// The ONE place this suite spawns `validate`. HOME and XDG_CONFIG_HOME move together: `validate` reads the installed
+// licence store, and with the machine's own HOME it would read (and grade) the operator's Keychain.
+function spawnValidate(home, { cmd = process.execPath, args = [CLI_PATH, 'validate', '--json'], extraEnv = {} } = {}) {
+  const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: home, ...extraEnv };
+  delete env.NSAUDITOR_LICENSE_KEY;
+  return spawnSync(cmd, args, { cwd: home, env: withNoDotenv(env), encoding: 'utf8', timeout: 10000 });
+}
+async function withHome(fn, { storedKey } = {}) {
+  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'nsa-validate-home-'));
+  try {
+    if (storedKey) {
+      await fsp.mkdir(path.join(home, 'nsauditor'), { recursive: true });
+      await fsp.writeFile(path.join(home, 'nsauditor', '.env'), `NSAUDITOR_LICENSE_KEY=${storedKey}\n`, { mode: 0o600 });
+    }
+    return await fn(home);
+  } finally {
+    await fsp.rm(home, { recursive: true, force: true });
+  }
+}
+const UNUSABLE_KEY = 'enterprise_not-a-jwt';
+
+test('census: `validate` is spawned in one place, the helper that moves HOME off the operator\'s licence store', async () => {
+  const sites = [];
+  for (const f of (await fsp.readdir(__dirname, { recursive: true })).filter((x) => x.endsWith('.mjs'))) {
+    const text = await fsp.readFile(path.join(__dirname, f), 'utf8');
+    for (const m of text.matchAll(/\[[^\][]*,\s*(['"`])validate\1[^\][]*\]/g)) sites.push(`${f}: ${m[0]}`);
+  }
+  // The expected text is split so that this line is not itself a match.
+  assert.deepEqual(sites, ['validate.test.mjs: [CLI_PATH, ' + "'validate', '--json']"]);
+});
+
 // ---------------------------------------------------------------------------
 // checkLicense
 // ---------------------------------------------------------------------------
@@ -118,27 +149,31 @@ test('checkLicense: the environment key wins over the installed store', async ()
 });
 
 test('CLI validate: reads the licence file `license install` writes (an unusable key there is an error, not Community)', async () => {
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'nsa-validate-home-'));
-  try {
-    await fsp.mkdir(path.join(home, 'nsauditor'), { recursive: true });
-    await fsp.writeFile(path.join(home, 'nsauditor', '.env'), 'NSAUDITOR_LICENSE_KEY=enterprise_not-a-jwt\n', { mode: 0o600 });
-    const run = (xdg) => {
-      // HOME moves with it: the macOS Keychain search list is per HOME, so the operator's key is not found.
-      const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: xdg };
-      delete env.NSAUDITOR_LICENSE_KEY;
-      const r = spawnSync(process.execPath, [CLI_PATH, 'validate', '--json'], { cwd: home, env: withNoDotenv(env), encoding: 'utf8' });
-      const out = JSON.parse(r.stdout.slice(r.stdout.indexOf('{')));
-      return { exit: r.status, license: out.checks.find((c) => c.name === 'license') };
-    };
-    const withKey = run(home);
-    assert.equal(withKey.license.status, STATUSES.ERROR, withKey.license.message);
-    assert.equal(withKey.exit, 2);
-    // Contrast arm: the same run with an empty store is Community.
-    const without = run(path.join(home, 'empty'));
-    assert.equal(without.license.status, STATUSES.SKIP, without.license.message);
-  } finally {
-    await fsp.rm(home, { recursive: true, force: true });
-  }
+  const run = (home) => {
+    const r = spawnValidate(home);
+    const out = JSON.parse(r.stdout.slice(r.stdout.indexOf('{')));
+    return { exit: r.status, license: out.checks.find((c) => c.name === 'license') };
+  };
+  const withKey = await withHome(run, { storedKey: UNUSABLE_KEY });
+  assert.equal(withKey.license.status, STATUSES.ERROR, withKey.license.message);
+  assert.equal(withKey.exit, 2);
+  // Contrast arm: the same run with an empty store is Community.
+  const without = await withHome(run);
+  assert.equal(without.license.status, STATUSES.SKIP, without.license.message);
+});
+
+test('README: the Docker HEALTHCHECK example, run as written, is healthy with AI off and unhealthy on an unusable licence', async () => {
+  const readme = await fsp.readFile(join(REPO_ROOT, 'README.md'), 'utf8');
+  const block = readme.match(/^HEALTHCHECK [^\n]*\\\n\s+CMD ([^\n]+)$/m);
+  assert.ok(block, 'the README carries a HEALTHCHECK example');
+  const run = async (home) => {
+    const bin = path.join(home, 'bin');
+    await fsp.mkdir(bin);
+    await fsp.writeFile(path.join(bin, 'nsauditor-ai'), `#!/bin/sh\nexec "${process.execPath}" "${CLI_PATH}" "$@"\n`, { mode: 0o755 });
+    return spawnValidate(home, { cmd: '/bin/sh', args: ['-c', block[1]], extraEnv: { PATH: `${bin}:${process.env.PATH}` } }).status;
+  };
+  assert.equal(await withHome(run), 0, 'AI off, no licence: healthy');
+  assert.equal(await withHome(run, { storedKey: UNUSABLE_KEY }), 1, 'an error is unhealthy, by the exit code Docker defines');
 });
 
 test('checkLicense: ok when JWT verifies cleanly', async () => {
@@ -469,15 +504,11 @@ test('checkPlugins: opts.pkgRoot override works for testing', async () => {
   }
 });
 
-test('N.25 REGRESSION: `nsauditor-ai validate` finds plugins when invoked from /tmp', () => {
+test('N.25 REGRESSION: `nsauditor-ai validate` finds plugins when invoked from a directory with none', async () => {
   // This is the actual bug-class regression test. Spawn cli.mjs from a cwd
-  // that has NO plugins (system /tmp). Pre-fix v0.1.20 would report "0 plugins";
+  // that has NO plugins (a temp folder). Pre-fix v0.1.20 would report "0 plugins";
   // v0.1.21+ must report the real plugin count.
-  const result = spawnSync(
-    process.execPath,
-    [CLI_PATH, 'validate', '--json'],
-    { env: withNoDotenv(), cwd: os.tmpdir(), encoding: 'utf8', timeout: 10000 }
-  );
+  const result = await withHome((home) => spawnValidate(home));
 
   // Validate exit code 0 or 1 (warn) is acceptable; only 2 (error) would indicate
   // an unrelated failure. The test target is plugin count, not overall status.
@@ -489,6 +520,7 @@ test('N.25 REGRESSION: `nsauditor-ai validate` finds plugins when invoked from /
   assert.ok(jsonStart >= 0, `no JSON in stdout: ${result.stdout}`);
   const parsed = JSON.parse(result.stdout.slice(jsonStart));
 
+  assert.equal(parsed.checks.find((c) => c.name === 'license').status, STATUSES.SKIP, 'the machine\'s own licence store was read');
   const pluginsCheck = parsed.checks.find((c) => c.name === 'plugins');
   assert.ok(pluginsCheck, 'plugins check missing from validate output');
   assert.equal(pluginsCheck.status, STATUSES.OK, `expected OK, got ${pluginsCheck.status}: ${pluginsCheck.message}`);
