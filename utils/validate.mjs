@@ -23,6 +23,7 @@ import dnsP from 'node:dns/promises';
 import { fileURLToPath } from 'node:url';
 import { resolveBaseOutDir } from './output_dir.mjs';
 import { parseBool } from './parse_bool.mjs';
+import { aiKeyEnvVar } from './ai_stage.mjs';
 
 // Package root — derived from THIS file's location (utils/validate.mjs) by
 // going up one directory. Used as the default plugin-discovery base so that
@@ -179,6 +180,17 @@ export function checkAiProviders({ env = process.env } = {}) {
       status: STATUSES.WARN,
       message: 'AI_ENABLED is on but no AI provider is configured — AI analysis will be skipped (set OPENAI_API_KEY, ANTHROPIC_API_KEY, or AI_PROVIDER=ollama)',
       details: { providers: [] },
+    };
+  }
+  // A scan uses ONE provider, the one AI_PROVIDER names (OpenAI when unset): another provider's key does not serve it.
+  const selected = (env.AI_PROVIDER || 'openai').toLowerCase().trim();
+  const keyVar = aiKeyEnvVar(selected);
+  if (parseBool(env.AI_ENABLED) && keyVar && !env[keyVar]) {
+    return {
+      name: 'ai_providers',
+      status: STATUSES.WARN,
+      message: `AI_ENABLED is on and a scan would use ${keyVar} (AI_PROVIDER is ${env.AI_PROVIDER ? 'set' : 'not set'}), but ${keyVar} is not set — AI analysis will be skipped`,
+      details: { providers, selected },
     };
   }
   return {

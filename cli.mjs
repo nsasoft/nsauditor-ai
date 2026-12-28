@@ -18,6 +18,7 @@ import { buildCsv } from './utils/export_csv.mjs';
 import { buildMarkdownReport } from './utils/report_md.mjs';
 import { conclusionFindings, maxRank, severityRank as flagSeverityRank, OPEN_SERVICE_SEVERITY } from './utils/service_flags.mjs';
 import { recordScan, getLastScan, computeDiff, formatDiffReport, pruneForCE, HISTORY_FILE, historyServiceEntries, historyHostEntry } from './utils/scan_history.mjs';
+import { printsFullJson, scanSummaryLines } from './utils/scan_summary.mjs';
 import { parseBool } from './utils/parse_bool.mjs';
 import { aiBailMessage, computeAiTimeoutMs, aiFailureStubText, aiSummaryLine, aiInputCoverage, aiTruncationCaveat, aiProviderFetch, classifyAiFailure, fetchErrorCodes } from './utils/ai_stage.mjs';
 import { checkAiCveIds, scanCveIds } from './utils/ai_cve_check.mjs';
@@ -881,6 +882,7 @@ export async function parseArgs(argv) {
   args.outputFormat = (ofVal && ofVal !== true) ? ofVal : null;
 
   // CTEM: continuous watch mode flags
+  args.json = a.includes('--json');
   args.watch = !!(get('watch'));
   const intervalVal = get('interval');
   args.intervalMinutes = (intervalVal && intervalVal !== true) ? Math.max(1, parseInt(intervalVal, 10) || 60) : 60;
@@ -2006,7 +2008,7 @@ export function workingDirEnvHint(envPath, cwd = process.cwd()) {
 
 export async function main(testHooks = {}) {
   const args = await parseArgs(process.argv);
-  const { cmd, host, plugins, insecureHttps, hostFile, parallel, failOn, outputFormat, watch, intervalMinutes, webhookUrl, alertSeverity, alertEveryCycle, alertPayload, notifyWebhook, notifyFormat, notifySeverity, notifyPayload, ports, compliance, complianceScope, complianceHistory, slaPolicy, attestWindow, framework, awsRegion, approvalArgs, feedArgs } = args;
+  const { cmd, json, host, plugins, insecureHttps, hostFile, parallel, failOn, outputFormat, watch, intervalMinutes, webhookUrl, alertSeverity, alertEveryCycle, alertPayload, notifyWebhook, notifyFormat, notifySeverity, notifyPayload, ports, compliance, complianceScope, complianceHistory, slaPolicy, attestWindow, framework, awsRegion, approvalArgs, feedArgs } = args;
 
   // Version: handled before license verification so it works without a key.
   // CE-0.1.30.1 — closes the discovery-flag UX gap where pre-fix
@@ -2066,6 +2068,8 @@ Scan options:
                                Not CVEs or agent findings — exit 0 is not a clean host.
                                Exit 2: unknown severity or no conclusion.
   --output-format <fmt>        Additional report format: sarif | csv | md
+  --json                       Print the full result as JSON. A terminal gets a summary
+                               without it; piped or redirected output is always the JSON
   --insecure-https             Skip TLS validation on probed HTTPS targets
   --watch                      CTEM continuous ALERTING mode: re-scan on --interval and
                                compare each host with the previous cycle. --webhook-url
@@ -3909,6 +3913,12 @@ Docs: https://www.nsauditor.com/ai/   |   Pricing: https://www.nsauditor.com/ai/
   }
   opts.runId = runId;
 
+  // A pipe, a file or --json gets the full JSON; a terminal gets the summary. `testHooks.stdoutIsTTY`: a test seam.
+  const printScanResult = async (out, outputs) => {
+    const fullJson = printsFullJson({ json, isTTY: testHooks?.stdoutIsTTY ?? process.stdout.isTTY });
+    console.log(fullJson ? JSON.stringify(out, null, 2) : (await scanSummaryLines(outputs)).join('\n'));
+  };
+
   // Collect all scan outputs for post-processing
   const scanOutputs = [];
 
@@ -3926,7 +3936,7 @@ Docs: https://www.nsauditor.com/ai/   |   Pricing: https://www.nsauditor.com/ai/
   if (hosts.length === 1) {
     const out = await scanSingleHost(pm, hosts[0], plugins, opts, promptMode);
     scanOutputs.push(out);
-    console.log(JSON.stringify(out, null, 2));
+    await printScanResult(out, scanOutputs);
   } else {
     // Multi-host with concurrency semaphore
     const concurrency = parallel;
@@ -3978,7 +3988,7 @@ Docs: https://www.nsauditor.com/ai/   |   Pricing: https://www.nsauditor.com/ai/
       concurrency,
       results: allResults
     };
-    console.log(JSON.stringify(out, null, 2));
+    await printScanResult(out, scanOutputs);
   }
   } catch (err) {
     scanAbort = err;

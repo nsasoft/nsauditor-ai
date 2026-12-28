@@ -243,6 +243,20 @@ test('checkAiProviders: AI on with no provider configured stays a warning', () =
   }
 });
 
+test('checkAiProviders: AI on, and the provider a scan would use has no key, is a warning', () => {
+  const status = (env) => checkAiProviders({ env }).status;
+  const O = { OPENAI_API_KEY: 'sk-x' }; const C = { ANTHROPIC_API_KEY: 'sk-ant-x' }; const ON = { AI_ENABLED: 'true' };
+  assert.equal(status({ ...ON, ...O, AI_PROVIDER: 'claude' }), STATUSES.WARN);
+  assert.equal(status({ ...ON, ...C }), STATUSES.WARN, 'AI_PROVIDER unset means OpenAI');
+  assert.match(checkAiProviders({ env: { ...ON, ...C } }).message, /OPENAI_API_KEY is not set/);
+  // The matching key, or a keyless provider, is fine; with AI off the same environments are not a warning.
+  assert.equal(status({ ...ON, ...C, AI_PROVIDER: 'Claude' }), STATUSES.OK);
+  assert.equal(status({ ...ON, ...O }), STATUSES.OK);
+  assert.equal(status({ ...ON, AI_PROVIDER: 'ollama' }), STATUSES.OK);
+  assert.equal(status({ ...O, AI_PROVIDER: 'claude' }), STATUSES.OK);
+  assert.equal(status(C), STATUSES.OK);
+});
+
 test('runValidation: AI off exits 0 where nothing else is wrong; AI on with no provider exits 1', async () => {
   const run = (env) => runValidation({ ai: { env }, license: NO_LICENSE, outputDir: { freeSpaceWarnMB: 0 },
     plugins: { discover: async () => [{ id: '001' }] }, network: { host: 'fake', lookup: async () => ({ address: '192.0.2.1' }) } });
