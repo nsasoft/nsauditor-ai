@@ -717,13 +717,14 @@ export async function conclude({ host, result }){
   const items = [];
 
   // Primary service record for NetBIOS/SMB
-  const pick = rows.find(r => /SMB2|NBSTAT/i.test(String(r?.probe_info || ''))) || rows[0] || null;
+  // The probe that answered: the udp/137 row comes first in the data even when only tcp/445 answered.
+  const answered = rows.find(r => /^(NBSTAT names|SMB2 negotiate successful|WARNING: SMB null session)/.test(String(r?.probe_info || '')));
+  const pick = answered || rows.find(r => /SMB2|NBSTAT/i.test(String(r?.probe_info || ''))) || rows[0] || null;
   const port = Number(pick?.probe_port ?? 445);
   const info = pick?.probe_info || (result?.up ? 'NetBIOS/SMB detected' : 'No response');
   const banner = pick?.response_banner || null;
   // G2 nit (c), v495: down, no banner reaches statusFrom — a udp/137 `open` is a measurement (udpPortMeasurement).
   // Up by its mDNS answer alone is up, with nothing measured on 137 or 445: that answer opens neither.
-  const answered = rows.some(r => /^(NBSTAT names|SMB2 negotiate successful|WARNING: SMB null session)/.test(String(r?.probe_info || '')));
   const mdnsOnly = !answered && rows.some(r => /^mDNS: /.test(String(r?.probe_info || '')));
   const status = result?.up && !mdnsOnly ? 'open' : statusFrom({ info, banner: null });
 

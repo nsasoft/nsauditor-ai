@@ -301,3 +301,39 @@ test('conclude adapter handles result with no data array', async () => {
   assert.ok(items.length >= 1);
   assert.equal(items[0].status, 'unknown');
 });
+
+// The rows the plugin writes, in its order: udp/137 always comes first, whether or not it answered.
+const NB_YES = { probe_protocol: 'udp', probe_port: 137, probe_info: 'NBSTAT names: HOST<00:U>', response_banner: 'MAC 00:00:5e:00:53:01' };
+const NB_NO = { probe_protocol: 'udp', probe_port: 137, probe_info: 'No NBSTAT response', response_banner: null };
+const SMB_YES = { probe_protocol: 'tcp', probe_port: 445, probe_info: 'SMB2 negotiate successful', response_banner: null };
+const SMB_NO = { probe_protocol: 'tcp', probe_port: 445, probe_info: 'No SMB2 response', response_banner: null };
+const NULL_YES = { probe_protocol: 'tcp', probe_port: 445, probe_info: 'WARNING: SMB null session authentication succeeded', response_banner: 'Null session allowed. Shares: 0, Users: 0' };
+const MDNS = { probe_protocol: 'udp', probe_port: 5353, probe_info: 'mDNS: _smb._tcp.local seen', response_banner: '00' };
+
+for (const c of [
+  { name: 'only SMB2 answered', up: true, data: [NB_NO, SMB_YES], want: ['tcp', 445, 'open', SMB_YES.probe_info] },
+  { name: 'only the null session answered', up: true, data: [NB_NO, SMB_NO, NULL_YES], want: ['tcp', 445, 'open', NULL_YES.probe_info] },
+  { name: 'SMB2 answered, and mDNS too', up: true, data: [NB_NO, SMB_YES, MDNS], want: ['tcp', 445, 'open', SMB_YES.probe_info] },
+  { name: 'only NBSTAT answered', up: true, data: [NB_YES, SMB_NO], want: ['udp', 137, 'open', NB_YES.probe_info] },
+  { name: 'both answered: the first stays', up: true, data: [NB_YES, SMB_YES], want: ['udp', 137, 'open', NB_YES.probe_info] },
+]) {
+  test(`conclude: the primary row is the probe that answered — ${c.name}`, async () => {
+    const items = await conclude({ host: '192.0.2.10', result: { up: c.up, data: c.data } });
+    const [i] = items;
+    assert.deepEqual([i.protocol, i.port, i.status, i.info], c.want);
+    const unanswered = c.data.filter((r) => /^No /.test(r.probe_info));
+    for (const r of unanswered) {
+      assert.ok(!items.some((x) => x.status === 'open' && x.info === r.probe_info), `'${r.probe_info}' is not an open row`);
+    }
+    assert.deepEqual(i.evidence, c.data, 'every row stays in the evidence');
+  });
+}
+
+test('conclude: with no answer on 137 or 445 the primary row stays udp/137 and is not open', async () => {
+  for (const [up, data] of [[false, [NB_NO, SMB_NO]], [true, [NB_NO, SMB_NO, MDNS]]]) {
+    const items = await conclude({ host: '192.0.2.10', result: { up, data } });
+    assert.equal(items.length, 1);
+    assert.deepEqual([items[0].protocol, items[0].port, items[0].info], ['udp', 137, 'No NBSTAT response']);
+    assert.notEqual(items[0].status, 'open');
+  }
+});
