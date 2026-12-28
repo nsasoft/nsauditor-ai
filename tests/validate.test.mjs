@@ -225,10 +225,31 @@ test('checkLicense: error when loadFn throws', async () => {
 // checkAiProviders
 // ---------------------------------------------------------------------------
 
-test('checkAiProviders: warn when no provider configured', () => {
-  const result = checkAiProviders({ env: {} });
-  assert.equal(result.status, STATUSES.WARN);
-  assert.deepEqual(result.details.providers, []);
+test('checkAiProviders: AI off and no provider configured is not a warning', () => {
+  for (const env of [{}, { AI_ENABLED: 'false' }, { AI_ENABLED: '' }]) {
+    const result = checkAiProviders({ env });
+    assert.equal(result.status, STATUSES.SKIP, JSON.stringify(env));
+    assert.match(result.message, /AI is off/);
+    assert.deepEqual(result.details.providers, []);
+  }
+});
+
+test('checkAiProviders: AI on with no provider configured stays a warning', () => {
+  for (const v of ['true', '1', 'yes']) {
+    const result = checkAiProviders({ env: { AI_ENABLED: v } });
+    assert.equal(result.status, STATUSES.WARN, v);
+    assert.match(result.message, /AI_ENABLED/);
+    assert.deepEqual(result.details.providers, []);
+  }
+});
+
+test('runValidation: AI off exits 0 where nothing else is wrong; AI on with no provider exits 1', async () => {
+  const run = (env) => runValidation({ ai: { env }, license: NO_LICENSE, outputDir: { freeSpaceWarnMB: 0 },
+    plugins: { discover: async () => [{ id: '001' }] }, network: { host: 'fake', lookup: async () => ({ address: '192.0.2.1' }) } });
+  const off = await run({}); const on = await run({ AI_ENABLED: 'true' });
+  const others = off.checks.filter((c) => c.name !== 'ai_providers').map((c) => c.status);
+  assert.ok(others.every((s) => s === 'ok' || s === 'skip'), `premise: ${JSON.stringify(off.checks)}`);
+  assert.deepEqual([off.overall, off.exitCode, on.overall, on.exitCode], ['ok', 0, 'warn', 1]);
 });
 
 test('checkAiProviders: ok when OpenAI configured', () => {

@@ -8,10 +8,12 @@ For Enterprise Edition release notes, see [`@nsasoft/nsauditor-ai-ee`](https://w
 
 ## Unreleased
 
-PATCH under Enterprise's contract-v1 §9 so far: a corrected answer, nothing removed or renamed.
+MINOR under Enterprise's contract-v1 §9 so far: `validate` exits 0 where it exited 1 when AI is off; nothing is removed or renamed.
 
 - **`nsauditor-ai validate` reads a licence stored by `license install`.** It read only the `NSAUDITOR_LICENSE_KEY` environment variable, so on a host licensed with `license install` it printed "No license key set — running as Community Edition" while scans ran with the licence active. It now looks where every other command looks: the environment first, then the macOS Keychain or the licence file. Two results change on such a host: a stored key within 7 days of its expiry is a warning (exit 1), and one that has expired or cannot be verified is an error (exit 2). Scans were not affected.
-- **The README's Docker HEALTHCHECK example works on an install with AI off.** It asked for an overall `ok`, and `validate` answers `warn` when no AI provider is configured, so a healthy container was marked unhealthy. The example now fails only on an error. The exit codes of `validate` are unchanged; if you copied the old line, replace it.
+- **`nsauditor-ai validate` no longer warns when AI is off (MINOR: an exit code changes).** AI is optional, yet an install with no AI provider ended `warn`, exit 1. With `AI_ENABLED` not on and no provider configured, the `ai_providers` check now reads `skip`, and `validate` exits 0 if nothing else is wrong. **If a script reads exit 1 as "no AI provider", read `checks[].details.providers` in `--json` instead: it is an empty list, as before.** With `AI_ENABLED` on and no provider, it is still a warning, exit 1. The command reads configuration only; it does not call a provider.
+- **With AI off, a scan's own lines name no AI provider and no model.** Lines that only report a local file were tagged `[OpenAI]`, and the line saying that AI is off named a provider and a model, although no request is made. They now read `[scan]` and `[AI]`. With AI on, the lines about the AI request are unchanged.
+- **The README's Docker HEALTHCHECK example fails only on an error.** It asked for an overall `ok`, so a container with any warning was marked unhealthy, one with AI off included. If you copied the old line, replace it.
 
 ## 1.9.0 (2026-12-26) — `get_vulnerabilities` says how its answer was matched and when; the NVD import command says what a scan cannot match; `report --since` keeps a corrected Enterprise message as one finding
 

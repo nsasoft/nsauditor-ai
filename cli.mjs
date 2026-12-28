@@ -18,6 +18,7 @@ import { buildCsv } from './utils/export_csv.mjs';
 import { buildMarkdownReport } from './utils/report_md.mjs';
 import { conclusionFindings, maxRank, severityRank as flagSeverityRank, OPEN_SERVICE_SEVERITY } from './utils/service_flags.mjs';
 import { recordScan, getLastScan, computeDiff, formatDiffReport, pruneForCE, HISTORY_FILE, historyServiceEntries, historyHostEntry } from './utils/scan_history.mjs';
+import { parseBool } from './utils/parse_bool.mjs';
 import { aiBailMessage, computeAiTimeoutMs, aiFailureStubText, aiSummaryLine, aiInputCoverage, aiTruncationCaveat, aiProviderFetch, classifyAiFailure, fetchErrorCodes } from './utils/ai_stage.mjs';
 import { checkAiCveIds, scanCveIds } from './utils/ai_cve_check.mjs';
 import { getTierFromEnv, loadLicense } from './utils/license.mjs';
@@ -46,11 +47,6 @@ import { importExtrasLines, importSkipLines, syncExploitLines } from './utils/fe
 
 /* ------------------------- helpers & utilities ------------------------- */
 
-const parseBool = (val, def = false) => {
-  const s = String(val ?? '').trim().replace(/^['"]+|['"]+$/g, '').toLowerCase();
-  if (!s && def != null) return !!def;
-  return ['true', '1', 'yes', 'on', 'y'].includes(s);
-};
 // `nowStamp` and `safeHost` live in utils/output_dir.mjs beside `createHostOutDir`, so the directory name has one definition.
 // toCleanPath imported from ./utils/path_helpers.mjs (consolidated in v0.1.20)
 
@@ -372,7 +368,7 @@ async function maybeSendToOpenAI({ host, results, conclusion, promptMode = 'basi
   // Basic pieces
   const baseSummary = conclusion?.result?.summary ?? conclusion?.summary ?? null;
   if (!baseSummary) {
-    console.warn('[OpenAI] No conclusion.summary available; skipping.');
+    console.warn('[scan] No conclusion.summary available; skipping the admin report and the AI step.');
     return {
       file_paths: { folder: outDir, plain: null, ai_json: null, raw_json: null, html: null, admin_html: null },
       ai_conclusion: null,
@@ -395,7 +391,7 @@ async function maybeSendToOpenAI({ host, results, conclusion, promptMode = 'basi
     // either name (verified with `grep -rn "adminRaw\." cli.mjs`).
     const adminRaw = { host, summary: summaryWithFullSerial, results, conclusion, runId, pluginStatus };
     await fsp.writeFile(adminRawPath, JSON.stringify(adminRaw, null, 2), 'utf8');
-    console.log('[OpenAI] Wrote admin RAW:', adminRawPath);
+    console.log('[scan] Wrote admin RAW:', adminRawPath);
 
     try {
       const { buildAdminRawHtmlReport } = await import('./utils/raw_report_html.mjs');
@@ -412,7 +408,7 @@ async function maybeSendToOpenAI({ host, results, conclusion, promptMode = 'basi
       console.warn('[AdminHTML] Failed to write Admin RAW HTML:', e?.message || e);
     }
   } catch (e) {
-    console.warn('[OpenAI] Failed to write admin RAW:', e?.message || e);
+    console.warn('[scan] Failed to write admin RAW:', e?.message || e);
   }
 
   // --- Build sanitized payload for AI ---------------------------------------

@@ -22,6 +22,7 @@ import path from 'node:path';
 import dnsP from 'node:dns/promises';
 import { fileURLToPath } from 'node:url';
 import { resolveBaseOutDir } from './output_dir.mjs';
+import { parseBool } from './parse_bool.mjs';
 
 // Package root — derived from THIS file's location (utils/validate.mjs) by
 // going up one directory. Used as the default plugin-discovery base so that
@@ -153,8 +154,9 @@ export async function checkLicense({ loadFn, resolveFn, env = process.env } = {}
 }
 
 /**
- * Verify at least one AI provider is configured. Warn if none — AI is optional
- * but most users want it.
+ * Report the configured AI providers. AI is optional: with AI off, no provider is a neutral result ('skip'). With
+ * AI_ENABLED on and no provider it is a warning, because the AI step a scan was asked for cannot run.
+ * This reads configuration only; it calls no provider.
  */
 export function checkAiProviders({ env = process.env } = {}) {
   const providers = [];
@@ -163,11 +165,19 @@ export function checkAiProviders({ env = process.env } = {}) {
   // Ollama is host-based, not key-based — presence of OLLAMA_HOST or default localhost both count
   if (env.OLLAMA_HOST || env.AI_PROVIDER === 'ollama') providers.push('ollama');
 
+  if (providers.length === 0 && !parseBool(env.AI_ENABLED)) {
+    return {
+      name: 'ai_providers',
+      status: STATUSES.SKIP,
+      message: 'AI is off (AI_ENABLED is not set to true) and no AI provider is configured; AI analysis is optional',
+      details: { providers: [] },
+    };
+  }
   if (providers.length === 0) {
     return {
       name: 'ai_providers',
       status: STATUSES.WARN,
-      message: 'No AI provider configured — AI analysis will be skipped (set OPENAI_API_KEY, ANTHROPIC_API_KEY, or AI_PROVIDER=ollama)',
+      message: 'AI_ENABLED is on but no AI provider is configured — AI analysis will be skipped (set OPENAI_API_KEY, ANTHROPIC_API_KEY, or AI_PROVIDER=ollama)',
       details: { providers: [] },
     };
   }

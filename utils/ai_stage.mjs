@@ -29,10 +29,9 @@ export function aiKeyEnvVar(aiProvider) {
  * @returns {string} the log line to print at the bail site.
  */
 export function aiBailMessage({ sendEnabled, key, aiProvider, model }) {
+  // No request is made here, so the line names no provider and no model.
+  if (!sendEnabled) return '[AI] AI_ENABLED is not set to true — no AI request was made.';
   const label = aiProviderLabel(aiProvider);
-  if (!sendEnabled) {
-    return `[${label}] AI_ENABLED is not set to true — skipping AI conclusion. Model=${model}`;
-  }
   // sendEnabled === true but the key did not resolve.
   const envVar = aiKeyEnvVar(aiProvider);
   const ref = envVar

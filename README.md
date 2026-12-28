@@ -563,7 +563,7 @@ HEALTHCHECK --interval=60s --timeout=5s --start-period=10s --retries=3 \
   CMD nsauditor-ai validate --json > /dev/null; [ $? -le 1 ]
 ```
 
-The container is healthy when `validate` finds no error. A warning, such as no AI provider configured, does not make it unhealthy.
+The container is healthy when `validate` finds no error. A warning, such as a licence close to its expiry, does not make it unhealthy. AI switched off is not a warning.
 
 ### `report` command (Pro/Enterprise)
 
