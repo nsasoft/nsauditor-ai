@@ -40,13 +40,13 @@ Scan → Analyze → Prioritize → Track → Act
 
 ## What's New
 
-**Latest: CE 1.9.0 (2026-12-26).** Three changes that make an answer say what it rests on:
+**Latest: CE 1.10.0 (2026-12-28).** Three changes to what a scan and `validate` tell you:
 
-1. **The MCP tool `get_vulnerabilities` says how its answer was matched, and when.** NVD lists many CVEs with no product data (CPE), and a lookup by CPE cannot return them, so an empty list is not proof that a product has no known vulnerability. Every answer now carries `lookup`: the match method, the source, the time NVD answered, the number of matches in NVD's first 2,000, and a note with those limits. The older keys are unchanged.
-2. **Importing an NVD feed says what a scan cannot match.** The command states that NVD lists some CVEs without product data, so a scan reports none of them, even for a product they affect. With Enterprise 2.12.0 or newer it also counts them by publication year and NVD status.
-3. **`report --since` keeps a finding whose Enterprise message was corrected as one finding.** Enterprise 2.12.0 corrects eight messages in five AWS plugins. Community reads the list of corrected messages from the installed Enterprise, so such a finding reads as unchanged, not as one resolved and one new. When the two runs come from different Enterprise versions and that list cannot be read, or is older than one of the runs, the report says so in one line.
+1. **On a terminal, a scan ends with a short summary instead of its full JSON.** For each host it gives the plugins that ran, were skipped, timed out or failed, the findings by severity, what could not be checked, and the files written. A host that gave no answer is counted apart, never as 0 findings. Piped or redirected output is the same JSON as before, and `--json` prints it on a terminal: add it to a CI step that reads the output if the runner gives its jobs a terminal.
+2. **A scan no longer credits a host with an answer it did not give.** An address where nothing answers was reported as "Host is UP", and another machine's reply could list UDP 137 as open on it. A host whose file sharing answers on TCP 445 is now listed there, not on UDP 137. A comparison with an earlier scan can show these rows as changed.
+3. **`nsauditor-ai validate` reads a licence stored by `license install`, and does not warn when AI is off.** An exit code changes: with AI off and nothing else wrong it exits 0, where it exited 1. A stored licence close to its expiry, expired or not verifiable now shows as a warning or an error.
 
-Install: `npm install -g nsauditor-ai@latest @nsasoft/nsauditor-ai-ee@latest` (Node.js 24.24.0 or newer; Enterprise needs a licence). Enterprise 2.12.0 accepts Community 1.8.0 or newer. Plugin counts are unchanged at 27 Community + 29 Enterprise. Every change, and what each does not cover, is in the [CHANGELOG](./CHANGELOG.md).
+Install: `npm install -g nsauditor-ai@latest @nsasoft/nsauditor-ai-ee@latest` (Node.js 24.24.0 or newer; Enterprise needs a licence). Enterprise 2.13.0 accepts Community 1.8.0 or newer. Plugin counts are unchanged at 27 Community + 29 Enterprise. Every change, and what each does not cover, is in the [CHANGELOG](./CHANGELOG.md).
 
 ## Editions
 

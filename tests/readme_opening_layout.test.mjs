@@ -86,26 +86,26 @@ test('the Node 26 guard is not vacuous: each planted support or tested phrasing 
 test("What's New is the headline only: the release's points, the install line, a CHANGELOG link", () => {
   const wn = section("## What's New");
   assert.ok(wn.split('\n').length <= 30, `What's New runs ${wn.split('\n').length} lines`);
-  // Community 1.9.0 is released with Enterprise 2.12.0, whose peer floor is Community 1.8.0.
+  // Community 1.10.0 is released with Enterprise 2.13.0, whose peer floor is Community 1.8.0.
   // The date is the Pacific day of the publish (operator, v596).
-  assert.match(wn, /\*\*Latest: CE 1\.9\.0 \(2026-12-26\)\.\*\*/);
+  assert.match(wn, /\*\*Latest: CE 1\.10\.0 \(2026-12-28\)\.\*\*/);
   assert.equal((wn.match(/^\d\. \*\*/gm) || []).length, 3, 'three numbered points');
-  // Point 1: what an empty answer does not prove, and that no older key moved.
-  assert.match(wn, /^1\. \*\*The MCP tool `get_vulnerabilities` says how its answer was matched, and when\.\*\*/m);
-  assert.match(wn, /an empty list is not proof that a product has no known vulnerability/);
-  assert.match(wn, /The older keys are unchanged/);
-  // Point 2: the limit itself, and which Enterprise gives the counts.
-  assert.match(wn, /^2\. \*\*Importing an NVD feed says what a scan cannot match\.\*\*/m);
-  assert.match(wn, /With Enterprise 2\.12\.0 or newer it also counts them/);
-  // Point 3: where the list comes from, and what happens without it.
-  assert.match(wn, /^3\. \*\*`report --since` keeps a finding whose Enterprise message was corrected as one finding\.\*\*/m);
-  assert.match(wn, /reads the list of corrected messages from the installed Enterprise/);
-  assert.match(wn, /When the two runs come from different Enterprise versions and that list cannot be read, or is older than one of the runs, the report says so in one line/);
+  // Point 1: what changes on a terminal, what does not change for a pipe, and what a CI step must do.
+  assert.match(wn, /^1\. \*\*On a terminal, a scan ends with a short summary instead of its full JSON\.\*\*/m);
+  assert.match(wn, /Piped or redirected output is the same JSON as before, and `--json` prints it on a terminal/);
+  assert.match(wn, /A host that gave no answer is counted apart, never as 0 findings/);
+  // Point 2: both corrected rows, and what a comparison shows.
+  assert.match(wn, /^2\. \*\*A scan no longer credits a host with an answer it did not give\.\*\*/m);
+  assert.match(wn, /file sharing answers on TCP 445 is now listed there, not on UDP 137/);
+  assert.match(wn, /A comparison with an earlier scan can show these rows as changed/);
+  // Point 3: the exit code that changes.
+  assert.match(wn, /^3\. \*\*`nsauditor-ai validate` reads a licence stored by `license install`, and does not warn when AI is off\.\*\*/m);
+  assert.match(wn, /with AI off and nothing else wrong it exits 0, where it exited 1/);
   assert.deepEqual(node26SupportClaims(wn), []);
   // The install line's runtime text is unchanged (operator, v612: the README Node text is not ruled).
   assert.match(wn, /\(Node\.js 24\.24\.0 or newer; Enterprise needs a licence\)/);
   // The peer range is a fact of the published Enterprise package; nothing here says more than that.
-  assert.match(wn, /Enterprise 2\.12\.0 accepts Community 1\.8\.0 or newer/);
+  assert.match(wn, /Enterprise 2\.13\.0 accepts Community 1\.8\.0 or newer/);
   assert.match(wn, /npm install -g nsauditor-ai@latest @nsasoft\/nsauditor-ai-ee@latest/);
   assert.match(wn, /\]\(\.\/CHANGELOG\.md\)/);
   // No account of who asked, and nothing internal.
