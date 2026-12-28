@@ -8,6 +8,7 @@
 // Focus is correctness and small footprint suitable for unit tests.
 
 import dgram from 'node:dgram';
+import dnsPromises from 'node:dns/promises';
 import net from 'node:net';
 
 /* ----------------------------- Helpers ----------------------------- */
@@ -418,17 +419,22 @@ async function probeTcp445(host){
   });
 }
 
-// mDNS browse for _smb._tcp.local with QU (request unicast response)
-async function probeMdnsSmb(){
+// mDNS browse for _smb._tcp.local with QU (request unicast response). The query goes to every machine on the link, so an
+// answer counts only when the scanned host sent it: another machine's says nothing about this host.
+// `group`, `port` and `timeoutMs` default to production's; they are parameters so a loopback responder can be driven.
+export async function probeMdnsSmb(host, { group = '224.0.0.251', port = 5353, timeoutMs = MDNS_TIMEOUT } = {}){
   if (!ENABLE_MDNS) return null;
+  let target;
+  try { target = new Set((await dnsPromises.lookup(host, { all: true, family: 4 })).map((a) => a.address)); }
+  catch { return null; }
   return new Promise(resolve => {
     const s = dgram.createSocket('udp4');
     let settled = false;
     const q = buildMdnsQueryPTR();
     const cleanup = () => { try{s.close();}catch{} };
-    const to = setTimeout(()=>{ if(!settled){ settled=true; cleanup(); resolve(null); } }, MDNS_TIMEOUT);
-    s.on('message', (m) => {
-      if (settled) return;
+    const to = setTimeout(()=>{ if(!settled){ settled=true; cleanup(); resolve(null); } }, timeoutMs);
+    s.on('message', (m, rinfo) => {
+      if (settled || !target.has(rinfo.address)) return;   // keep listening: the target may answer after another machine
       settled = true;
       clearTimeout(to);
       cleanup();
@@ -441,7 +447,7 @@ async function probeMdnsSmb(){
         try {
           s.setMulticastTTL?.(1);
         } catch {}
-        s.send(q, 5353, '224.0.0.251', (err) => {
+        s.send(q, port, group, (err) => {
           if (err) { if(!settled){ settled=true; clearTimeout(to); cleanup(); resolve(null);} }
         });
       });
@@ -632,9 +638,9 @@ export default {
 
     // mDNS browse (local networks)
     try{
-      const md = await probeMdnsSmb();
+      const md = await probeMdnsSmb(host);
       if (md){
-        up = true; // service seen on LAN
+        up = true; // the target answered
         data.push({
           probe_protocol: 'udp',
           probe_port: 5353,
@@ -716,7 +722,10 @@ export async function conclude({ host, result }){
   const info = pick?.probe_info || (result?.up ? 'NetBIOS/SMB detected' : 'No response');
   const banner = pick?.response_banner || null;
   // G2 nit (c), v495: down, no banner reaches statusFrom — a udp/137 `open` is a measurement (udpPortMeasurement).
-  const status = result?.up ? 'open' : statusFrom({ info, banner: null });
+  // Up by its mDNS answer alone is up, with nothing measured on 137 or 445: that answer opens neither.
+  const answered = rows.some(r => /^(NBSTAT names|SMB2 negotiate successful|WARNING: SMB null session)/.test(String(r?.probe_info || '')));
+  const mdnsOnly = !answered && rows.some(r => /^mDNS: /.test(String(r?.probe_info || '')));
+  const status = result?.up && !mdnsOnly ? 'open' : statusFrom({ info, banner: null });
 
   const item = {
     port, protocol: pick?.probe_protocol || 'tcp', service: 'netbios/smb',

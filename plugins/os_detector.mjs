@@ -360,12 +360,12 @@ export default {
 
   async run(a, b, c) {
     const { prior, host } = getResultsFromArgs(a, b, c);
+    // No return carries `up`: this plugin sends nothing, it reads what the others found, so it cannot say a host is up.
 
     // 1) UPnP → OS from server header
     const upnp = inferFromUpnp(prior, host);
     if (upnp) {
       return {
-        up: true,
         program: NAME,
         version: "1",
         os: upnp.os,
@@ -380,7 +380,6 @@ export default {
     const bind = inferFromBind(prior);
     if (bind) {
       return {
-        up: true,
         program: NAME,
         version: "1",
         os: bind.os,
@@ -395,7 +394,6 @@ export default {
     const mdns = inferFromMdns(prior, host);
     if (mdns) {
       return {
-        up: true,
         program: NAME,
         version: "1",
         os: mdns.os,
@@ -410,7 +408,6 @@ export default {
     const fb = fallbackFromPluginOs(prior);
     if (fb) {
       return {
-        up: true,
         program: NAME,
         version: "1",
         os: fb.os || "Unknown",
@@ -423,7 +420,6 @@ export default {
 
     // Nothing conclusive
     return {
-      up: true,
       program: NAME,
       version: "1",
       os: "Unknown",

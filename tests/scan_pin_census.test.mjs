@@ -42,6 +42,7 @@ const DECLARED = {
   'plugins/syn_scanner.mjs': { commands: { nmap: PINNED, where: NOT_A_CONNECT, command: NOT_A_CONNECT } },
   'plugins/tls_scanner.mjs': { dnsProtocol: 'a PTR lookup (reverse) of an address the scan already holds — never a connect' },
   'plugins/060_dns_sec_auditor.mjs': { dnsProtocol: 'DNS posture of the DOMAIN (resolve*, and since G-75 (b) raw DNS over UDP and TCP for DNSSEC to the configured resolvers, dns.getServers(): never to the target, never to an address taken from a reply) — it never connects to the target; its zone-transfer attempt (opt-in, DNS_AUDIT_AXFR_CHECK) connects to the nameservers\' resolve4 answers, which it classifies itself (outside the pin)' },
+  'plugins/netbios_scanner.mjs': { why: 'dns.lookup of the target\'s own name, which the pin answers: the address an mDNS answer must come from; never a connect' },
   'utils/keychain.mjs': {
     unbound: { cmd: 'the parameter of its own exec(cmd, args) wrapper; every caller passes the literal security (the macOS Keychain — never the network)' },
   },
@@ -729,7 +730,7 @@ const NET_IMPORTERS = {
     tokens: { lookup: 0, agent: 0, createConnection: 1, Agent: 0, globalAgent: 0, keepAlive: 0 },
     why: 'mDNS discovery through its third-party packages, plus one TCP probe that SPEAKS HTTP/1.1 — a scanned-host HTTP reader with no http import, not on the waist (G-22)' },
   'plugins/netbios_scanner.mjs': { modules: ['dgram', 'net'], agent: RAW_SOCKET, lookup: RESOLVES, createConnection: `${NET_CC} — SMB on 445 and one more TCP probe`,
-    tokens: { lookup: 0, agent: 0, createConnection: 2, Agent: 0, globalAgent: 0, keepAlive: 0 }, dgram: { createSocket: 2, send: 2 }, why: 'NetBIOS name queries over UDP, an mDNS query to 224.0.0.251, and TCP probes of the target' },
+    tokens: { lookup: 1, agent: 0, createConnection: 2, Agent: 0, globalAgent: 0, keepAlive: 0 }, dgram: { createSocket: 2, send: 2 }, why: 'NetBIOS name queries over UDP, an mDNS query to 224.0.0.251, and TCP probes of the target' },
   'plugins/opensearch_scanner.mjs': { modules: ['https'],
     agent: 'absent = global pool — undici\'s global dispatcher, keep-alive on: global fetch IGNORES the https.Agent (rejectUnauthorized: false) the file builds under OPENSEARCH_SCANNER_INSECURE_TLS and hands it (Q3, a no-op), until C-7 moves the site onto the waist',
     lookup: 'absent — undici resolves through node:dns lookup, which the pin patches', createConnection: 'absent',
