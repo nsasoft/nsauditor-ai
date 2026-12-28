@@ -29,7 +29,7 @@ const pm = (summary) => ({ run: async () => ({ results: [], manifest: [],
 async function linesOf(host, { summary = 'Host is UP', env = {} } = {}) {
   const lines = [];
   const real = {};
-  for (const m of ['log', 'warn', 'error', 'info']) { real[m] = console[m]; console[m] = (...a) => lines.push(a.map(String).join(' ')); }
+  for (const m of ['log', 'warn', 'error', 'info']) { real[m] = console[m]; console[m] = (...a) => lines.push(a.map(String).join(' ').replaceAll(process.env.SCAN_OUT_PATH, '<out>')); }   // the folder is the runner's, not the product's
   Object.assign(process.env, env);
   try { await scanSingleHost(pm(summary), host, 'all', { resolveEE: absent }, 'basic'); }
   finally { Object.assign(console, real); for (const k of Object.keys(env)) delete process.env[k]; }

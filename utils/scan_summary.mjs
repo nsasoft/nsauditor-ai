@@ -1,8 +1,9 @@
 /**
  * What a one-shot scan prints on a terminal in place of its full JSON: counts and file names, with no verdict.
  * The findings are read from the files the scan wrote, through the shaping `report` and the scan history use, so the
- * three count alike. A count that could not be made is said to be missing, never printed as 0; nor is the count of a
- * host that gave no answer, or of a run in which no plugin finished: nothing was tested there.
+ * three read the same rows. A row its check graded PASS is in the history's total; it is not a finding, so it is given
+ * apart here. A count that could not be made is said to be missing, never printed as 0; nor is the count of a host that
+ * gave no answer, or of a run in which no plugin finished: nothing was tested there.
  */
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -24,13 +25,15 @@ export async function countFindings(dir, host) {
     const raw = JSON.parse(await fsp.readFile(path.join(dir, 'scan_conclusion_raw.json'), 'utf8'));
     const rows = shapeHostFindings(host, raw, resolveFindingQueue(dir, raw));
     const bySeverity = Object.fromEntries([...SEVERITIES, 'ungraded'].map((s) => [s, 0]));
-    const counted = rows.filter((f) => !isNotCounted(f));
+    const isPass = (f) => String(f.severity ?? '').toLowerCase() === 'pass';
+    const recorded = rows.filter((f) => !isNotCounted(f));
+    const counted = recorded.filter((f) => !isPass(f));
     for (const f of counted) {
       const s = String(f.severity ?? '').toLowerCase();
       bySeverity[SEVERITIES.includes(s) ? s : 'ungraded'] += 1;
     }
-    const { host: seen, summary } = raw.conclusion?.result ?? {};
-    return { total: counted.length, bySeverity, notChecked: rows.filter(isCoverageGap).length, hostUp: seen?.up === true, hostSummary: summary };
+    const { host: seen, summary, cloudFindingsSummary: cloud } = raw.conclusion?.result ?? {};
+    return { total: counted.length, passRows: recorded.length - counted.length, bySeverity, notChecked: rows.filter(isCoverageGap).length, hostUp: seen?.up === true, hostSummary: summary, cloud };
   } catch {
     return null;
   }
@@ -44,6 +47,14 @@ function pluginLines(manifest) {
     lines.push(`    ${shown(p.id)} ${shown(p.name)}: ${p.status === 'timeout' ? 'timed out' : 'failed'}`);
   }
   return lines;
+}
+
+// The scan's own line about the host. For a cloud account that answered, that line holds a second total and a list of
+// risks, so only what it says about regions that were not scanned is kept; the findings line below holds the one total.
+function hostLines(c, host) {
+  const line = (label, text) => (text ? [`  ${label}: ${shown(text)}`] : []);
+  if (!isCloudProviderHost(host)) return line('Host', c?.hostSummary);
+  return c?.hostUp && c.cloud ? line('Coverage', c.cloud._incompleteCoverage?.text) : line('Account', c?.hostSummary);
 }
 
 function findingLines(c, host, manifest) {
@@ -61,6 +72,7 @@ function findingLines(c, host, manifest) {
   } else if (!c.hostUp) {
     lines.push(`  ${noAnswer}, so this is not a full result for ${subject}.`);
   }
+  if (c.passRows) lines.push(`  Rows graded PASS: ${c.passRows} (not findings; the total in the scan history includes them)`);
   if (c.notChecked) lines.push(`  Could not be checked: ${c.notChecked} item(s), listed in the reports as coverage gaps`);
   return lines;
 }
@@ -71,11 +83,11 @@ export async function scanSummaryLines(outputs) {
   const failed = outputs.filter((o) => o?.error).length;
   const quiet = counts.filter((c) => c && !c.hostUp).length;
   const lines = ['', '=== Scan summary ===',
-    `Hosts: ${outputs.length - failed - quiet} scanned, ${quiet ? `${quiet} scanned with no answer, ` : ''}${failed} not scanned`];
+    `Hosts: ${outputs.length - failed - quiet} scanned, ${quiet ? `${quiet} with no answer, ` : ''}${failed} not scanned`];
   for (const [i, o] of outputs.entries()) {
     lines.push('', shown(o?.host));
     if (o?.error) { lines.push(`  Not scanned: ${shown(o.error)}`); continue; }
-    if (counts[i]?.hostSummary) lines.push(`  Host: ${shown(counts[i].hostSummary)}`);
+    lines.push(...hostLines(counts[i], o?.host));
     lines.push(...pluginLines(o?.pluginStatus));
     const dir = o?.ai_file_paths?.folder;
     lines.push(...findingLines(counts[i], o?.host, o?.pluginStatus));
