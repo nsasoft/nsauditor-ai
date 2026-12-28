@@ -15,16 +15,17 @@ const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'cli.m
 const tmp = (t) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'nsa-summary-')); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
 
 /** A host folder as a scan writes it: three cloud findings (one a coverage gap) and one queue entry. */
-function hostFolder(t, { queue = [{ title: 'CVE-2020-0001 on nginx', severity: 'CRITICAL', source: 'x' }] } = {}) {
+function hostFolder(t, { queue = [{ title: 'CVE-2020-0001 on nginx', severity: 'CRITICAL', source: 'x' }], up = true, empty = false } = {}) {
   const dir = path.join(tmp(t), 'aws_20260101_000000'); fs.mkdirSync(dir);
   const findings = [
     { resource: 'b1', severity: 'HIGH', issues: ['public bucket'] },
     { resource: 'b2', severity: 'medium', issues: ['no versioning'] },
     { resource: 'b3', severity: 'MEDIUM', issues: ['bucket policy could not be read'], details: { evidenceGap: true } },
   ];
-  const raw = { host: 'aws', results: [{ id: '1020', name: 'AWS S3', result: { up: true, findings } }], conclusion: { result: { services: [], evidence: [] } } };
+  const conclusion = { result: { summary: up ? 'Host is UP' : 'No answer\u001b[2J here', host: { up }, services: [], evidence: [] } };
+  const raw = { host: 'aws', results: empty ? [] : [{ id: '1020', name: 'AWS S3', result: { up, findings } }], conclusion };
   fs.writeFileSync(path.join(dir, 'scan_conclusion_raw.json'), JSON.stringify(raw));
-  fs.writeFileSync(path.join(dir, 'scan_finding_queue.json'), JSON.stringify(queue));
+  fs.writeFileSync(path.join(dir, 'scan_finding_queue.json'), JSON.stringify(empty ? [] : queue));
   return dir;
 }
 const output = (dir, extra = {}) => ({ host: 'aws', ai_file_paths: { folder: dir }, pluginStatus: [
@@ -80,10 +81,47 @@ test('a host that was not scanned is counted and named; control characters do no
   assert.equal(text.includes('\u001b'), false);
 });
 
-const drive = (t, extra, hook) => {
+test('a host that gave no answer is never "0 findings": its own line, and apart in the header', async (t) => {
+  const quiet = { ...output(hostFolder(t, { up: false, empty: true })), host: '203.0.113.9' };
+  const text = (await scanSummaryLines([output(hostFolder(t)), quiet])).join('\n');
+  assert.match(text, /Hosts: 1 scanned, 1 scanned with no answer, 0 not scanned/);
+  assert.match(text, /203\.0\.113\.9\n  Host: No answer \[2J here\n/);
+  assert.match(text, /Findings: none recorded\. The scan saw no evidence the host is up, so this is not a result for the host\./);
+  assert.doesNotMatch(text, /Findings: 0/);
+});
+
+test('a cloud account that returned nothing is described as an account, not as a host that is down', async (t) => {
+  const text = (await scanSummaryLines([output(hostFolder(t, { up: false, empty: true }))])).join('\n');
+  assert.match(text, /Findings: none recorded\. No plugin got a result from the cloud account, so this is not a result for it\./);
+  assert.doesNotMatch(text, /Findings: 0|evidence the host is up/);
+});
+
+test('findings recorded on a host that gave no answer are still counted, with the caveat beside them', async (t) => {
+  const text = (await scanSummaryLines([{ ...output(hostFolder(t, { up: false })), host: '203.0.113.9' }])).join('\n');
+  assert.match(text, /Findings: 3 \(1 critical/);
+  assert.match(text, /The scan saw no evidence the host is up, so this is not a full result for the host\./);
+});
+
+test('no plugin ran: findings are "not counted", never 0', async (t) => {
+  const dir = hostFolder(t, { empty: true });
+  const skipped = [{ id: '1020', name: 'AWS S3', status: 'skipped' }, { id: '1030', name: 'AWS IAM', status: 'timeout' }];
+  const text = (await scanSummaryLines([output(dir, { pluginStatus: skipped }), output(dir, { pluginStatus: [] })])).join('\n');
+  assert.match(text, /Findings: not counted \(no plugin ran to completion\)/);
+  assert.match(text, /Findings: not counted \(no record of which plugins ran\)/);
+  assert.doesNotMatch(text, /Findings: 0/);
+});
+
+test('contrast: a host that answered, with plugins run and nothing found, reads 0', async (t) => {
+  const text = (await scanSummaryLines([output(hostFolder(t, { empty: true }))])).join('\n');
+  assert.match(text, /Hosts: 1 scanned, 0 not scanned/);
+  assert.match(text, /  Host: Host is UP\n/);
+  assert.match(text, /Findings: 0 \(0 critical/);
+});
+
+const drive = (t, extra, hook, host = '127.0.0.1') => {
   const d = tmp(t);
   const env = { ...process.env, HOME: d, NSA_ALLOW_ALL_HOSTS: '1', NSAUDITOR_LICENSE_KEY: 'not-a-licence', AI_ENABLED: '' };
-  const code = `process.argv = [process.argv[0], 'driver', 'scan', '--host', '127.0.0.1', '--plugins', '001', '--out', ${JSON.stringify(path.join(d, 'out'))}, ...${JSON.stringify(extra)}];
+  const code = `process.argv = [process.argv[0], 'driver', 'scan', '--host', ${JSON.stringify(host)}, '--plugins', '001', '--out', ${JSON.stringify(path.join(d, 'out'))}, ...${JSON.stringify(extra)}];
     const { main } = await import(${JSON.stringify(CLI)}); await main(${JSON.stringify(hook)});`;
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { cwd: d, env: withNoDotenv(env), encoding: 'utf8', timeout: 60_000 });
   assert.equal(r.status, 0, r.stderr.slice(-800));
@@ -101,4 +139,11 @@ test('driven, stdout a terminal: the summary and no JSON; with --json, the JSON'
   assert.match(s, /=== Scan summary ===\nHosts: 1 scanned, 0 not scanned/);
   assert.equal(s.includes('{\n  "host"'), false);
   assert.equal(jsonOf(drive(t, ['--json'], { stdoutIsTTY: true })).host, '127.0.0.1');
+});
+test('driven: an address where nothing answers (TEST-NET-3) is not "0 findings"', (t) => {
+  const s = drive(t, [], { stdoutIsTTY: true }, '203.0.113.9');
+  assert.match(s, /Hosts: 0 scanned, 1 scanned with no answer, 0 not scanned/);
+  assert.match(s, /Host: No evidence the host is up/);
+  assert.match(s, /Findings: none recorded\./);
+  assert.doesNotMatch(s, /Findings: 0/);
 });

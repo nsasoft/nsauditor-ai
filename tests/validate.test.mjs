@@ -253,6 +253,8 @@ test('checkAiProviders: AI on, and the provider a scan would use has no key, is 
   assert.equal(status({ ...ON, ...C, AI_PROVIDER: 'Claude' }), STATUSES.OK);
   assert.equal(status({ ...ON, ...O }), STATUSES.OK);
   assert.equal(status({ ...ON, AI_PROVIDER: 'ollama' }), STATUSES.OK);
+  assert.equal(status({ ...ON, AI_PROVIDER: ' Ollama ' }), STATUSES.OK, 'a scan ignores case and spaces here');
+  assert.match(checkAiProviders({ env: { ...ON, ...C, AI_PROVIDER: 'gemini' } }).message, /AI_PROVIDER is "gemini"/);
   assert.equal(status({ ...O, AI_PROVIDER: 'claude' }), STATUSES.OK);
   assert.equal(status(C), STATUSES.OK);
 });

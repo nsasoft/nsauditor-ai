@@ -1,11 +1,13 @@
 /**
  * What a one-shot scan prints on a terminal in place of its full JSON: counts and file names, with no verdict.
  * The findings are read from the files the scan wrote, through the shaping `report` and the scan history use, so the
- * three count alike. A count that could not be made is said to be missing, never printed as 0.
+ * three count alike. A count that could not be made is said to be missing, never printed as 0; nor is the count of a
+ * host that gave no answer, or of a run in which no plugin finished: nothing was tested there.
  */
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { isCloudProviderHost } from './cloud_providers.mjs';
 import { isCoverageGap, isNotCounted, resolveFindingQueue, shapeHostFindings } from './report_inputs.mjs';
 
 const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'];
@@ -16,7 +18,7 @@ const shown = (v) => String(v ?? '').replace(/[\u0000-\u001f\u007f-\u009f]+/g, '
 /** Full JSON on stdout: whenever it is not a terminal (piped, redirected, a CI log), or when --json asks for it. */
 export const printsFullJson = ({ json = false, isTTY = false } = {}) => json === true || isTTY !== true;
 
-/** Findings by severity and the rows that could not be checked, or null when the result file cannot be read. */
+/** Findings by severity, the rows that could not be checked and what the scan says of the host; or null when the result file cannot be read. */
 export async function countFindings(dir, host) {
   try {
     const raw = JSON.parse(await fsp.readFile(path.join(dir, 'scan_conclusion_raw.json'), 'utf8'));
@@ -27,7 +29,8 @@ export async function countFindings(dir, host) {
       const s = String(f.severity ?? '').toLowerCase();
       bySeverity[SEVERITIES.includes(s) ? s : 'ungraded'] += 1;
     }
-    return { total: counted.length, bySeverity, notChecked: rows.filter(isCoverageGap).length };
+    const { host: seen, summary } = raw.conclusion?.result ?? {};
+    return { total: counted.length, bySeverity, notChecked: rows.filter(isCoverageGap).length, hostUp: seen?.up === true, hostSummary: summary };
   } catch {
     return null;
   }
@@ -43,25 +46,39 @@ function pluginLines(manifest) {
   return lines;
 }
 
-function findingLines(c) {
+function findingLines(c, host, manifest) {
   if (!c) return ['  Findings: not counted (the result file could not be read)'];
+  const cloud = isCloudProviderHost(host);
+  const noAnswer = cloud ? 'No plugin got a result from the cloud account' : 'The scan saw no evidence the host is up';
+  const subject = cloud ? 'it' : 'the host';
   const parts = SEVERITIES.map((s) => `${c.bySeverity[s]} ${s}`);
   if (c.bySeverity.ungraded) parts.push(`${c.bySeverity.ungraded} with no severity`);
   const lines = [`  Findings: ${c.total} (${parts.join(', ')})`];
+  if (c.total === 0 && !manifest?.some?.((p) => p?.status === 'ran')) {
+    lines[0] = `  Findings: not counted (${manifest?.length ? 'no plugin ran to completion' : 'no record of which plugins ran'})`;
+  } else if (c.total === 0 && !c.hostUp) {
+    lines[0] = `  Findings: none recorded. ${noAnswer}, so this is not a result for ${subject}.`;
+  } else if (!c.hostUp) {
+    lines.push(`  ${noAnswer}, so this is not a full result for ${subject}.`);
+  }
   if (c.notChecked) lines.push(`  Could not be checked: ${c.notChecked} item(s), listed in the reports as coverage gaps`);
   return lines;
 }
 
 /** The summary's lines for the outputs of one run. */
 export async function scanSummaryLines(outputs) {
-  const failed = outputs.filter((o) => o?.error);
-  const lines = ['', '=== Scan summary ===', `Hosts: ${outputs.length - failed.length} scanned, ${failed.length} not scanned`];
-  for (const o of outputs) {
+  const counts = await Promise.all(outputs.map((o) => (!o?.error && o?.ai_file_paths?.folder ? countFindings(o.ai_file_paths.folder, o.host) : null)));
+  const failed = outputs.filter((o) => o?.error).length;
+  const quiet = counts.filter((c) => c && !c.hostUp).length;
+  const lines = ['', '=== Scan summary ===',
+    `Hosts: ${outputs.length - failed - quiet} scanned, ${quiet ? `${quiet} scanned with no answer, ` : ''}${failed} not scanned`];
+  for (const [i, o] of outputs.entries()) {
     lines.push('', shown(o?.host));
     if (o?.error) { lines.push(`  Not scanned: ${shown(o.error)}`); continue; }
+    if (counts[i]?.hostSummary) lines.push(`  Host: ${shown(counts[i].hostSummary)}`);
     lines.push(...pluginLines(o?.pluginStatus));
     const dir = o?.ai_file_paths?.folder;
-    lines.push(...findingLines(dir ? await countFindings(dir, o.host) : null));
+    lines.push(...findingLines(counts[i], o?.host, o?.pluginStatus));
     let files = [];
     try { files = fs.readdirSync(dir).sort(); } catch { /* said below */ }
     lines.push(files.length ? `  Files in ${shown(path.basename(dir))}: ${files.map(shown).join(', ')}` : '  Files: none could be listed');

@@ -161,10 +161,12 @@ export async function checkLicense({ loadFn, resolveFn, env = process.env } = {}
  */
 export function checkAiProviders({ env = process.env } = {}) {
   const providers = [];
+  // A scan uses ONE provider, the one AI_PROVIDER names (OpenAI when unset): another provider's key does not serve it.
+  const selected = (env.AI_PROVIDER || 'openai').toLowerCase().trim();
   if (env.OPENAI_API_KEY)    providers.push('openai');
   if (env.ANTHROPIC_API_KEY) providers.push('claude');
   // Ollama is host-based, not key-based — presence of OLLAMA_HOST or default localhost both count
-  if (env.OLLAMA_HOST || env.AI_PROVIDER === 'ollama') providers.push('ollama');
+  if (env.OLLAMA_HOST || selected === 'ollama') providers.push('ollama');
 
   if (providers.length === 0 && !parseBool(env.AI_ENABLED)) {
     return {
@@ -182,14 +184,12 @@ export function checkAiProviders({ env = process.env } = {}) {
       details: { providers: [] },
     };
   }
-  // A scan uses ONE provider, the one AI_PROVIDER names (OpenAI when unset): another provider's key does not serve it.
-  const selected = (env.AI_PROVIDER || 'openai').toLowerCase().trim();
   const keyVar = aiKeyEnvVar(selected);
   if (parseBool(env.AI_ENABLED) && keyVar && !env[keyVar]) {
     return {
       name: 'ai_providers',
       status: STATUSES.WARN,
-      message: `AI_ENABLED is on and a scan would use ${keyVar} (AI_PROVIDER is ${env.AI_PROVIDER ? 'set' : 'not set'}), but ${keyVar} is not set — AI analysis will be skipped`,
+      message: `AI_ENABLED is on and a scan would use ${keyVar} (AI_PROVIDER is ${env.AI_PROVIDER ? `"${selected}"` : 'not set'}), but ${keyVar} is not set — AI analysis will be skipped`,
       details: { providers, selected },
     };
   }
