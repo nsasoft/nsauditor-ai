@@ -1,5 +1,5 @@
 /**
- * What a one-shot scan prints on a terminal in place of its full JSON: counts and file names, with no verdict.
+ * What a one-shot scan prints on a terminal in place of its full JSON: counts, what was not covered, and file names, with no verdict.
  * The findings are read from the files the scan wrote, through the shaping `report` and the scan history use, so the
  * three read the same rows. A row its check graded PASS is in the history's total; it is not a finding, so it is given
  * apart here. A count that could not be made is said to be missing, never printed as 0; nor is the count of a host that
@@ -33,7 +33,8 @@ export async function countFindings(dir, host) {
       bySeverity[SEVERITIES.includes(s) ? s : 'ungraded'] += 1;
     }
     const { host: seen, summary, cloudFindingsSummary: cloud } = raw.conclusion?.result ?? {};
-    return { total: counted.length, passRows: recorded.length - counted.length, bySeverity, notChecked: rows.filter(isCoverageGap).length, hostUp: seen?.up === true, hostSummary: summary, cloud };
+    return { total: counted.length, passRows: recorded.length - counted.length, bySeverity, notChecked: rows.filter(isCoverageGap).length,
+      notAssessed: rows.filter((f) => isNotCounted(f) && !isCoverageGap(f)).length, hostUp: seen?.up === true, hostSummary: summary, cloud };
   } catch {
     return null;
   }
@@ -72,8 +73,9 @@ function findingLines(c, host, manifest) {
   } else if (!c.hostUp) {
     lines.push(`  ${noAnswer}, so this is not a full result for ${subject}.`);
   }
-  if (c.passRows) lines.push(`  Rows graded PASS: ${c.passRows} (not findings; the total in the scan history includes them)`);
+  if (c.passRows) lines.push(`  Checks that passed: ${c.passRows} (not findings; the total in the scan history includes them)`);
   if (c.notChecked) lines.push(`  Could not be checked: ${c.notChecked} item(s), listed in the reports as coverage gaps`);
+  if (c.notAssessed) lines.push(`  Not assessed by this release: ${c.notAssessed} item(s), listed in the reports`);
   return lines;
 }
 

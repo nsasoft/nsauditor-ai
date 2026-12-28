@@ -8,7 +8,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { countFindings, printsFullJson, scanSummaryLines } from '../utils/scan_summary.mjs';
-import { deriveFindingsCount } from '../utils/report_inputs.mjs';
+import { deriveFindingsCount, resolveFindingQueue, shapeHostFindings } from '../utils/report_inputs.mjs';
 import { parseArgs } from '../cli.mjs';
 
 const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'cli.mjs');
@@ -61,9 +61,23 @@ test('a row its check graded PASS is not a finding: apart, and never "with no se
   assert.equal(c.total + c.passRows, (await deriveFindingsCount(dir, 'aws')).count, 'the history counts both');
   const text = (await scanSummaryLines([output(dir)])).join('\n');
   assert.match(text, /Findings: 3 \(1 critical, 1 high, 1 medium, 0 low, 0 info\)\n/);
-  assert.match(text, /Rows graded PASS: 2 \(not findings; the total in the scan history includes them\)/);
+  assert.match(text, /Checks that passed: 2 \(not findings; the total in the scan history includes them\)/);
   const odd = hostFolder(t, { more: [{ resource: 'z', severity: 'odd', issues: ['x'] }] });
   assert.match((await scanSummaryLines([output(odd)])).join('\n'), /Findings: 4 \(.*, 1 with no severity\)/);
+});
+
+test('every row the scan wrote is accounted for: findings, passed, could not be checked, not assessed', async (t) => {
+  const more = [{ resource: 't1', severity: 'pass', issues: ['recovery is enabled'] },
+    { resource: 'account', severity: 'INFO', issues: ['replication rules are not evaluated'], details: { deferredScope: true } },
+    { resource: 'account', severity: 'INFO', issues: ['a boundary that is also a gap'], details: { deferredScope: true, evidenceGap: true } }];
+  const dir = hostFolder(t, { more });
+  const raw = JSON.parse(fs.readFileSync(path.join(dir, 'scan_conclusion_raw.json'), 'utf8'));
+  const rows = shapeHostFindings('aws', raw, resolveFindingQueue(dir, raw)).length;
+  const text = (await scanSummaryLines([output(dir)])).join('\n');
+  const n = (re) => Number(text.match(re)?.[1] ?? NaN);
+  const printed = [n(/Findings: (\d+)/), n(/Checks that passed: (\d+)/), n(/Could not be checked: (\d+)/), n(/Not assessed by this release: (\d+) item\(s\), listed in the reports/)];
+  assert.deepEqual(printed, [3, 1, 2, 1]);
+  assert.equal(printed.reduce((a, b) => a + b), rows);
 });
 
 test('the summary names plugins that timed out or failed, the findings and the files', async (t) => {
