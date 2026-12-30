@@ -40,13 +40,14 @@ Scan → Analyze → Prioritize → Track → Act
 
 ## What's New
 
-**Latest: CE 1.10.0 (2026-12-28).** Three changes to what a scan and `validate` tell you:
+**Latest: CE 1.11.0 (2027-01-05).** Two changes to the TLS check:
 
-1. **On a terminal, a scan ends with a short summary instead of its full JSON.** For each host it gives the plugins that ran, were skipped, timed out or failed, the findings by severity, what could not be checked, and the files written. A host that gave no answer is counted apart, never as 0 findings. Piped or redirected output is the same JSON as before, and `--json` prints it on a terminal: add it to a CI step that reads the output if the runner gives its jobs a terminal.
-2. **A scan no longer credits a host with an answer it did not give.** An address where nothing answers was reported as "Host is UP", and another machine's reply could list UDP 137 as open on it. A host whose file sharing answers on TCP 445 is now listed there, not on UDP 137. A comparison with an earlier scan can show these rows as changed.
-3. **`nsauditor-ai validate` reads a licence stored by `license install`, and does not warn when AI is off.** An exit code changes: with AI off and nothing else wrong it exits 0, where it exited 1. A stored licence close to its expiry, expired or not verifiable now shows as a warning or an error.
+1. **Ports that never answer no longer cost you the results of the others.** Two silent ports used up the time of the whole check, and what it had found on every other port was lost, a self-signed certificate among them. Up to 16 ports are now checked side by side, and only the silent ones read as not measured.
+2. **The check records the key exchange, certificate key and signature of each TLS connection.** They are in the JSON output as facts, in the field `tlsInventory`; no finding or grade reads them. To see which post-quantum key exchanges a service supports, the check makes up to two more TLS connections to each TLS port. Enterprise 2.14.0 writes its inventory page from this field.
 
-Install: `npm install -g nsauditor-ai@latest @nsasoft/nsauditor-ai-ee@latest` (Node.js 24.24.0 or newer; Enterprise needs a licence). Enterprise 2.13.0 accepts Community 1.8.0 or newer. Plugin counts are unchanged at 27 Community + 29 Enterprise. Every change, and what each does not cover, is in the [CHANGELOG](./CHANGELOG.md).
+The ports checked by default are unchanged: 443, 465, 563, 993 and 995.
+
+Install: `npm install -g nsauditor-ai@latest @nsasoft/nsauditor-ai-ee@latest` (Node.js 24.24.0 or newer; Enterprise needs a licence). Enterprise 2.14.0 accepts Community 1.8.0 or newer. Plugin counts are unchanged at 27 Community + 29 Enterprise. Every change, and what each does not cover, is in the [CHANGELOG](./CHANGELOG.md).
 
 ## Editions
 

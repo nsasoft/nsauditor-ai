@@ -388,14 +388,15 @@ export const TOOLS = [
   {
     name: 'scan_host',
     description:
-      'Run a full plugin scan on a host and return structured results: service detection, OS fingerprinting, and'
-      + ' the flags the service checks leave on each service record — weak SSH algorithms, SNMP default community, weak '
+      'Run a full plugin scan on a host: service detection, OS fingerprinting, and'
+      + ' the flags the checks leave on service records: weak SSH algorithms, SNMP default community, weak '
       + 'TLS protocols / ciphers and a self-signed certificate, the MCP server checks, and anonymous FTP login and DNS '
       + 'zone transfer only when the server\'s environment enables them (FTP_CHECK_ANON; DNS_CHECK_AXFR with '
-      + 'DNS_AXFR_DOMAIN; 060\'s: DNS_AUDIT_AXFR_CHECK — all off by default). The records also carry the HTTP probe\'s methods (006, dangerousMethods; '
-      + 'methodsTested false is not tested, never "none"), the NetBIOS/SMB null-session check (014, nullSessionAllowed; '
+      + 'DNS_AXFR_DOMAIN; 060\'s: DNS_AUDIT_AXFR_CHECK — all off by default). Also the HTTP probe\'s methods (006, dangerousMethods; '
+      + 'methodsTested false is not tested, never "none"), TLS key-exchange / certificate facts (011, tlsInventory; '
+      + 'null: not read), the NetBIOS/SMB null-session check (014, nullSessionAllowed; '
       + 'opt-in, SMB_NULL_SESSION) and the TLS-certificate (040, certAudit) and debug-endpoint (050, tribeHealth) audits. For a domain-name target the DNS-security audit (060, dnsSecurity) lands '
-      + 'on a 53/udp record if the scan found one, else in the conclusion\'s evidence; an IP-address target is DECLINED '
+      + 'on a 53/udp record if found, else in the conclusion\'s evidence; an IP-address target is DECLINED '
       + '(manifest: skipped, with the reason; markdown: NOT TESTED), so DNS posture is unknown, not clean. A 040 that did not '
       + 'complete or was skipped: NOT TESTED, never clean. Opt-in checks carry '
       + 'axfrTested / anonymousLoginTested / nullSessionTested; a null result is NOT TESTED, never "refused". Enterprise\'s '

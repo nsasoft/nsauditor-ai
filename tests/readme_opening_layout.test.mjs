@@ -86,26 +86,23 @@ test('the Node 26 guard is not vacuous: each planted support or tested phrasing 
 test("What's New is the headline only: the release's points, the install line, a CHANGELOG link", () => {
   const wn = section("## What's New");
   assert.ok(wn.split('\n').length <= 30, `What's New runs ${wn.split('\n').length} lines`);
-  // Community 1.10.0 is released with Enterprise 2.13.0, whose peer floor is Community 1.8.0.
+  // Community 1.11.0 is released with Enterprise 2.14.0, whose peer floor is Community 1.8.0.
   // The date is the Pacific day of the publish (operator, v596).
-  assert.match(wn, /\*\*Latest: CE 1\.10\.0 \(2026-12-28\)\.\*\*/);
-  assert.equal((wn.match(/^\d\. \*\*/gm) || []).length, 3, 'three numbered points');
-  // Point 1: what changes on a terminal, what does not change for a pipe, and what a CI step must do.
-  assert.match(wn, /^1\. \*\*On a terminal, a scan ends with a short summary instead of its full JSON\.\*\*/m);
-  assert.match(wn, /Piped or redirected output is the same JSON as before, and `--json` prints it on a terminal/);
-  assert.match(wn, /A host that gave no answer is counted apart, never as 0 findings/);
-  // Point 2: both corrected rows, and what a comparison shows.
-  assert.match(wn, /^2\. \*\*A scan no longer credits a host with an answer it did not give\.\*\*/m);
-  assert.match(wn, /file sharing answers on TCP 445 is now listed there, not on UDP 137/);
-  assert.match(wn, /A comparison with an earlier scan can show these rows as changed/);
-  // Point 3: the exit code that changes.
-  assert.match(wn, /^3\. \*\*`nsauditor-ai validate` reads a licence stored by `license install`, and does not warn when AI is off\.\*\*/m);
-  assert.match(wn, /with AI off and nothing else wrong it exits 0, where it exited 1/);
+  assert.match(wn, /\*\*Latest: CE 1\.11\.0 \(2027-01-05\)\.\*\*/);
+  assert.equal((wn.match(/^\d\. \*\*/gm) || []).length, 2, 'two numbered points');
+  // Point 1: what was lost, and what a silent port reads as now.
+  assert.match(wn, /^1\. \*\*Ports that never answer no longer cost you the results of the others\.\*\*/m);
+  assert.match(wn, /only the silent ones read as not measured/);
+  // Point 2: facts only, and the extra connections a reader's network will see.
+  assert.match(wn, /^2\. \*\*The check records the key exchange, certificate key and signature of each TLS connection\.\*\*/m);
+  assert.match(wn, /no finding or grade reads them/);
+  assert.match(wn, /up to two more TLS connections to each TLS port/);
+  assert.match(wn, /default are unchanged: 443, 465, 563, 993 and 995/);
   assert.deepEqual(node26SupportClaims(wn), []);
   // The install line's runtime text is unchanged (operator, v612: the README Node text is not ruled).
   assert.match(wn, /\(Node\.js 24\.24\.0 or newer; Enterprise needs a licence\)/);
   // The peer range is a fact of the published Enterprise package; nothing here says more than that.
-  assert.match(wn, /Enterprise 2\.13\.0 accepts Community 1\.8\.0 or newer/);
+  assert.match(wn, /Enterprise 2\.14\.0 accepts Community 1\.8\.0 or newer/);
   assert.match(wn, /npm install -g nsauditor-ai@latest @nsasoft\/nsauditor-ai-ee@latest/);
   assert.match(wn, /\]\(\.\/CHANGELOG\.md\)/);
   // No account of who asked, and nothing internal.
