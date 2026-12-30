@@ -388,6 +388,7 @@ export const DECLARED_NON_FINDING_KEYS = Object.freeze({
   axfrTested: 'whether the zone-transfer check ran and measured — true, or the reason it did not (NOT TESTED, never "denied")',
   anonymousLoginTested: 'whether the anonymous-FTP check ran and measured — true, or the reason it did not (NOT TESTED)',
   nullSessionTested: 'whether the SMB null-session check ran and measured — true, or the reason it did not (NOT TESTED)',
+  tlsInventory: 'the TLS facts each connection agreed (cipher, key exchange, certificate key and signature) — an inventory, never graded',
   tls: 'a TLS handshake was observed on the port — the condition under which the TLS rows are measured',
   shares: 'the shares an SMB null session enumerated — evidence for nullSessionAllowed, never a separate finding',
   users: 'the users an SMB null session enumerated — evidence for nullSessionAllowed, never a separate finding',

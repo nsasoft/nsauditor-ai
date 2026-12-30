@@ -180,6 +180,47 @@ export function answeredInTls(code) {
 const VERSION_REFUSAL_CODES = new Set(['ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION', 'ERR_SSL_UNSUPPORTED_PROTOCOL']);
 export const refusedByVersion = (code) => VERSION_REFUSAL_CODES.has(code);
 
+// ── TLS facts for an inventory (`tlsInventory` on the service record) ─────────────────────────────────────────────────
+// What each connection agreed: protocol, cipher, key exchange, and the certificate's key and signature. Facts only: no
+// finding, grade or comparison reads them. A field the runtime did not give is null ("not read"), never a guess.
+//
+// Up to two extra TLS 1.3 connections per TLS port ask what the ordinary one leaves open. One offers only the common hybrid
+// group, where the ordinary connection (which offers it beside the classical groups) agreed on something else. The other
+// offers the three groups that are not in a default client's offer: a server that accepts only one of them completes no
+// ordinary handshake. The server picks one of the three, so the answer names one.
+export const COMMON_HYBRID_GROUP = 'X25519MLKEM768';
+export const EXTRA_KEY_EXCHANGE_GROUPS = Object.freeze(['SecP384r1MLKEM1024', 'SecP256r1MLKEM768', 'MLKEM768']);
+const EXTRA_TIMEOUT_MS = 3000;
+// The extra connections are made after every port was measured, and only while this much of the plugin's budget would
+// remain after one that hangs: an exceeded budget loses the whole plugin's result.
+const EXTRA_RESERVE_MS = 2000;
+
+/** { type, name, bits } of the key exchange a connection used, or null when the runtime does not say. */
+function keyExchangeOf(socket, cipher) {
+  let k = null;
+  try { k = socket.getEphemeralKeyInfo?.() ?? null; } catch { k = null; }
+  if (k && k.type) return { type: String(k.type), name: String(k.name || k.type), bits: Number.isFinite(k.size) ? k.size : null };
+  // Static RSA key transport has no ephemeral key: Node returns {}, and the suite's standard name says so.
+  if (k && /^TLS_RSA_(WITH|EXPORT)/.test(String(cipher?.standardName || ''))) return { type: 'RSA', name: 'RSA', bits: null };
+  return null;
+}
+
+/** The certificate's key type, size or curve, and signature algorithm, or null when the connection showed none. */
+function certificateFactsOf(socket) {
+  try {
+    const x = socket.getPeerX509Certificate?.();
+    if (!x) return null;
+    const facts = { keyType: null, keyBits: null, keyCurve: null, signatureAlgorithm: x.signatureAlgorithm ?? null };
+    try {
+      const key = x.publicKey;
+      facts.keyType = key?.asymmetricKeyType ?? null;
+      facts.keyBits = key?.asymmetricKeyDetails?.modulusLength ?? null;
+      facts.keyCurve = key?.asymmetricKeyDetails?.namedCurve ?? null;
+    } catch { /* a key this runtime cannot decode: the type stays null */ }
+    return facts;
+  } catch { return null; }
+}
+
 function transportClassOf(attempts) {
   const informative = attempts.filter((a) => !CLIENT_SIDE_CODES.has(a.code));
   if (informative.length === 0) return null;
@@ -208,6 +249,8 @@ export default {
   requirements: {},
 
   async run(host, _port, opts = {}) {
+    const startedAt = Date.now();
+    const budgetMs = Number(opts?.context?.effectiveTimeoutMs) > 0 ? Number(opts.context.effectiveTimeoutMs) : this?.timeoutMs ?? 45_000;
     const timeoutMs = Number(process.env.TLS_SCANNER_TIMEOUT_MS || 8000);
     const versions = parseCsvEnv('TLS_SCANNER_VERSIONS', ['TLSv1', 'TLSv1.1', 'TLSv1.2', 'TLSv1.3']);
     const portsMap = parsePortsEnv('TLS_SCANNER_PORTS', { ...DEFAULT_PORTS });
@@ -215,6 +258,65 @@ export default {
     const sni = process.env.TLS_SCANNER_SNI || null;
     const hostname = sni || (await reverseHostname(host)) || host;
     const tlsApi = __tlsOverride ?? nodeTls;
+
+    const connectOnce = (port, version, { cipherPolicy = PROBE_CIPHERS, groups = null, limitMs = timeoutMs } = {}) => new Promise((resolve) => {
+      let settled = false;
+      const options = {
+        host,
+        port,
+        // RFC 6066 §3: a server name is never an IP literal. Node 24 warns (DEP0123) and Node 26 throws
+        // ERR_INVALID_ARG_VALUE, which read every TLS port of a host scanned by IP as NOT MEASURED. An IP — the target's
+        // own, or a TLS_SCANNER_SNI that is one — is not sent; a hostname is (tests/tls_scanner_servername_ip_literal).
+        ...(net.isIP(hostname) ? {} : { servername: hostname }),
+        rejectUnauthorized: false,
+        minVersion: version,
+        maxVersion: version,
+        // A scanner must be able to PROPOSE legacy suites, or it cannot discover them.
+        // Node 20+/OpenSSL 3 refuse to offer TLSv1/TLSv1.1 at the default security level
+        // and fail client-side before any packet: ERR_SSL_NO_PROTOCOLS_AVAILABLE
+        // (error:0A0000BF SSL routines:tls_setup_handshake). Without this, weakProtocols
+        // could NEVER populate against a real legacy server — the branch was dead in
+        // production while a stubbed unit test stayed green. @SECLEVEL=0 lowers only this
+        // probe's client policy (standard scanner practice — sslscan / testssl.sh do the
+        // same); it sends no data and does not weaken anything the operator runs.
+        // Guarded by tests/tls_scanner_real_tls_integration.test.mjs against a real server.
+        ciphers: cipherPolicy,
+        ...(groups ? { ecdhCurve: groups.join(':') } : {})
+      };
+      // (cm), Community 1.6.0: Node's TLS refuses a version name it cannot offer (SSLv2, SSLv3, a misspelt name) with a
+      // SYNCHRONOUS throw. Inside this executor that rejected the Promise, and the port's whole result was dropped.
+      // The name is now NOT PROBED, with Node's code; the other names on the list are still probed.
+      let socket;
+      try {
+        socket = tlsApi.connect(options, () => {
+          if (settled) return;
+          settled = true;
+          const protocol = socket.getProtocol?.();
+          const cipher = socket.getCipher?.();
+          let cert = null;
+          try { cert = socket.getPeerCertificate?.(true) || null; } catch { cert = null; }
+          const facts = { tlsVersion: protocol ?? null, cipher: cipher?.name ?? null, keyExchange: keyExchangeOf(socket, cipher), certificate: certificateFactsOf(socket) };
+          try { socket.end?.(); } catch {}
+          resolve({ success: true, protocol, cipher: cipher ? cipher.name : 'Unknown', cert, facts });
+        });
+      } catch (err) {
+        settled = true;
+        resolve({ success: false, notProbed: true, error: err?.message ?? 'error', code: err?.code ?? null });
+        return;
+      }
+      socket.setTimeout?.(limitMs);
+      socket.on?.('timeout', () => {
+        if (settled) return;
+        settled = true;
+        try { socket.destroy?.(); } catch {}
+        resolve({ success: false, error: 'timeout', code: 'ETIMEDOUT' });
+      });
+      socket.on?.('error', (err) => {
+        if (settled) return;
+        settled = true;
+        resolve({ success: false, error: err && err.message ? err.message : 'error', code: err && err.code ? err.code : null });
+      });
+    });
 
     async function checkOnePort(port, service) {
       const result = {
@@ -229,65 +331,11 @@ export default {
         notProbed: [],
         versionsOffered: [],
         versionsUnanswered: [],
+        connections: [],
+        askExtra: false,
+        tls13Refused: false,
         hostname: hostname || null
       };
-
-      const check = (version, cipherPolicy = PROBE_CIPHERS) => new Promise((resolve) => {
-        let settled = false;
-        const options = {
-          host,
-          port,
-          // RFC 6066 §3: a server name is never an IP literal. Node 24 warns (DEP0123) and Node 26 throws
-          // ERR_INVALID_ARG_VALUE, which read every TLS port of a host scanned by IP as NOT MEASURED. An IP — the target's
-          // own, or a TLS_SCANNER_SNI that is one — is not sent; a hostname is (tests/tls_scanner_servername_ip_literal).
-          ...(net.isIP(hostname) ? {} : { servername: hostname }),
-          rejectUnauthorized: false,
-          minVersion: version,
-          maxVersion: version,
-          // A scanner must be able to PROPOSE legacy suites, or it cannot discover them.
-          // Node 20+/OpenSSL 3 refuse to offer TLSv1/TLSv1.1 at the default security level
-          // and fail client-side before any packet: ERR_SSL_NO_PROTOCOLS_AVAILABLE
-          // (error:0A0000BF SSL routines:tls_setup_handshake). Without this, weakProtocols
-          // could NEVER populate against a real legacy server — the branch was dead in
-          // production while a stubbed unit test stayed green. @SECLEVEL=0 lowers only this
-          // probe's client policy (standard scanner practice — sslscan / testssl.sh do the
-          // same); it sends no data and does not weaken anything the operator runs.
-          // Guarded by tests/tls_scanner_real_tls_integration.test.mjs against a real server.
-          ciphers: cipherPolicy
-        };
-        // (cm), Community 1.6.0: Node's TLS refuses a version name it cannot offer (SSLv2, SSLv3, a misspelt name) with a
-        // SYNCHRONOUS throw. Inside this executor that rejected the Promise, and the port's whole result was dropped.
-        // The name is now NOT PROBED, with Node's code; the other names on the list are still probed.
-        let socket;
-        try {
-          socket = tlsApi.connect(options, () => {
-            if (settled) return;
-            settled = true;
-            const protocol = socket.getProtocol?.();
-            const cipher = socket.getCipher?.();
-            let cert = null;
-            try { cert = socket.getPeerCertificate?.(true) || null; } catch { cert = null; }
-            try { socket.end?.(); } catch {}
-            resolve({ success: true, protocol, cipher: cipher ? cipher.name : 'Unknown', cert });
-          });
-        } catch (err) {
-          settled = true;
-          resolve({ success: false, notProbed: true, error: err?.message ?? 'error', code: err?.code ?? null });
-          return;
-        }
-        socket.setTimeout?.(timeoutMs);
-        socket.on?.('timeout', () => {
-          if (settled) return;
-          settled = true;
-          try { socket.destroy?.(); } catch {}
-          resolve({ success: false, error: 'timeout', code: 'ETIMEDOUT' });
-        });
-        socket.on?.('error', (err) => {
-          if (settled) return;
-          settled = true;
-          resolve({ success: false, error: err && err.message ? err.message : 'error', code: err && err.code ? err.code : null });
-        });
-      });
 
       let leafCert = null;
       const attempts = [];
@@ -296,7 +344,7 @@ export default {
       // it (a name listed twice: either attempt, as (cp) reads "answered").
       const namedRefusal = new Set();
       for (const v of versions) {
-        const res = await check(v);
+        const res = await connectOnce(port, v);
         if (res.notProbed) {
           // Not an attempt: nothing reached the wire, so it is no evidence about the port (transportClassOf reads attempts).
           result.notProbed.push({ version: v, code: res.code });
@@ -311,8 +359,12 @@ export default {
         if (!result.versionsOffered.includes(v)) result.versionsOffered.push(v);
         if (res.success || answeredByServer(res.code)) answered.add(v);
         if (!res.success && refusedByVersion(res.code)) namedRefusal.add(v);
+        // The groups exist in TLS 1.3 only: worth asking where 1.3 completed, or was answered without naming the version.
+        if (v === 'TLSv1.3' && (res.success || (answeredByServer(res.code) && !refusedByVersion(res.code)))) result.askExtra = true;
+        if (v === 'TLSv1.3' && !res.success && refusedByVersion(res.code)) result.tls13Refused = true;
         if (res.success) {
           const proto = res.protocol || v;
+          result.connections.push(res.facts);
           result.supportedVersions.push(proto);
           result.ciphers[proto] = res.cipher;
           // Keep the first observed leaf cert (all versions serve the same cert).
@@ -342,7 +394,8 @@ export default {
       // Costs an extra handshake only on the rare anonymous-capable server.
       if (result.isTLSService && !leafCert) {
         const known = result.supportedVersions[result.supportedVersions.length - 1];
-        const again = await check(known, PROBE_CIPHERS_AUTHENTICATED);
+        const again = await connectOnce(port, known, { cipherPolicy: PROBE_CIPHERS_AUTHENTICATED });
+        if (again.success) result.connections.push(again.facts);
         if (again.success && again.cert && again.cert.subject) leafCert = again.cert;
       }
       // Public cert facts only — the full cert stays in-process (ZDE).
@@ -361,6 +414,24 @@ export default {
       } catch (e) {
         if (debug) perPort.push({ ip: host, port: p, service: svc, supportedVersions: [], ciphers: {}, errors: [{ error: String(e.message || e) }] });
       }
+    }
+
+    const limitMs = Math.min(timeoutMs, EXTRA_TIMEOUT_MS);
+    const askGroups = async (r, offered) => {
+      const x = { offered: [...offered], outcome: 'not-asked', chosen: null, connection: null };
+      if (!r.askExtra) return { ...x, reason: r.tls13Refused ? 'no-tls13' : 'tls13-not-read' };
+      if (Date.now() - startedAt + limitMs + EXTRA_RESERVE_MS >= budgetMs) return { ...x, reason: 'no-time-left' };
+      const res = await connectOnce(r.port, 'TLSv1.3', { groups: offered, limitMs });
+      if (res.success) return { ...x, outcome: 'chosen', chosen: res.facts.keyExchange?.name ?? null, connection: res.facts };
+      if (res.notProbed) return { ...x, reason: 'runtime' };
+      return { ...x, outcome: answeredInTls(res.code) ? 'refused' : 'no-answer' }; // a reset is not a refusal in TLS
+    };
+    for (const r of perPort) {
+      if (!r.isTLSService && !r.tlsAnsweredNoHandshake) continue;
+      const extra = [];
+      if (!r.connections.some((c) => c.keyExchange?.name === COMMON_HYBRID_GROUP)) extra.push(await askGroups(r, [COMMON_HYBRID_GROUP]));
+      extra.push(await askGroups(r, EXTRA_KEY_EXCHANGE_GROUPS));
+      r.inventory = { connections: r.connections, extra };
     }
 
     // Build raw result.data rows for Evidence + Concluder
@@ -415,6 +486,7 @@ export default {
           ciphers: r.ciphers,
           certExpiry: r.certExpiry || null,
           certSelfSigned: r.certSelfSigned === true,
+          ...(r.inventory ? { inventory: r.inventory } : {}),
           // Absent on the debug row of a port whose probe threw (it offered nothing this code can name).
           ...(Array.isArray(r.versionsOffered) ? { versionsOffered: [...r.versionsOffered] } : {}),
           ...(Array.isArray(r.versionsUnanswered) ? { versionsUnanswered: [...r.versionsUnanswered] } : {}),
@@ -498,6 +570,8 @@ export async function conclude({ host, result }) {
         ...(ev.certExpiry ? { certExpiry: ev.certExpiry } : {})
       };
     }
+
+    if ((handshake || noHandshake) && ev.inventory) contract.tlsInventory = ev.inventory;
 
     items.push({
       port,
