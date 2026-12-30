@@ -6,6 +6,12 @@ For Enterprise Edition release notes, see [`@nsasoft/nsauditor-ai-ee`](https://w
 
 ---
 
+## Unreleased
+
+- **The TLS check keeps its results when other ports never answer (PATCH: a bug fix).** The check has 45 seconds for a host. A port that accepts a connection and then stays silent takes 32 of them, so two such ports ended the whole check and the results of every other port were lost, a self-signed certificate among them. Up to 16 ports are now checked side by side, and the check ends inside its time. Only the silent ports read as not measured (`ETIMEDOUT`).
+- **The TLS check records the key exchange, the certificate key and the signature of each connection (MINOR: one additive field, `tlsInventory`, on a TLS service in the JSON output).** To read which post-quantum key exchanges a service supports, it makes up to two more TLS 1.3 connections to each TLS port, after all ports were checked and only while time is left. One offers only X25519MLKEM768, where the first connection agreed on something else; one offers SecP384r1MLKEM1024, SecP256r1MLKEM768 and MLKEM768. They send no data. No finding, grade or comparison between scans reads the field, and it is left out of what the AI report receives. Enterprise 2.14.0 writes its inventory page from it.
+- The default ports of the check are unchanged: 443, 465, 563, 993 and 995.
+
 ## 1.10.0 (2026-12-28) — on a terminal, a scan ends with a short summary; a host that did not answer is no longer reported up; SMB on TCP 445 is reported on its own port; `validate` reads a stored licence and does not warn when AI is off
 
 MINOR under Enterprise's contract-v1 §9: `validate` exits 0 where it exited 1 when AI is off, a scan on a terminal prints a summary in place of its JSON, and one flag, `--json`, is added; no flag, tool or key is removed or renamed. Released with Enterprise 2.13.0, which accepts Community 1.8.0 or newer.
