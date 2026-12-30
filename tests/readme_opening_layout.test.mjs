@@ -88,7 +88,7 @@ test("What's New is the headline only: the release's points, the install line, a
   assert.ok(wn.split('\n').length <= 30, `What's New runs ${wn.split('\n').length} lines`);
   // Community 1.11.0 is released with Enterprise 2.14.0, whose peer floor is Community 1.8.0.
   // The date is the Pacific day of the publish (operator, v596).
-  assert.match(wn, /\*\*Latest: CE 1\.11\.0 \(2027-01-05\)\.\*\*/);
+  assert.match(wn, /\*\*Latest: CE 1\.11\.0 \(2027-01-06\)\.\*\*/);
   assert.equal((wn.match(/^\d\. \*\*/gm) || []).length, 2, 'two numbered points');
   // Point 1: what was lost, and what a silent port reads as now.
   assert.match(wn, /^1\. \*\*Ports that never answer no longer cost you the results of the others\.\*\*/m);

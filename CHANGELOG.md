@@ -6,7 +6,7 @@ For Enterprise Edition release notes, see [`@nsasoft/nsauditor-ai-ee`](https://w
 
 ---
 
-## 1.11.0 (2027-01-05) — the TLS check keeps its results when other ports never answer; each TLS connection's key exchange, certificate key and signature are recorded
+## 1.11.0 (2027-01-06) — the TLS check keeps its results when other ports never answer; each TLS connection's key exchange, certificate key and signature are recorded
 
 MINOR under Enterprise's contract-v1 §9: one additive field in the JSON output; no flag, tool or key is removed or renamed. Released with Enterprise 2.14.0, which accepts Community 1.8.0 or newer.
 

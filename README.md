@@ -40,7 +40,7 @@ Scan → Analyze → Prioritize → Track → Act
 
 ## What's New
 
-**Latest: CE 1.11.0 (2027-01-05).** Two changes to the TLS check:
+**Latest: CE 1.11.0 (2027-01-06).** Two changes to the TLS check:
 
 1. **Ports that never answer no longer cost you the results of the others.** Two silent ports used up the time of the whole check, and what it had found on every other port was lost, a self-signed certificate among them. Up to 16 ports are now checked side by side, and only the silent ones read as not measured.
 2. **The check records the key exchange, certificate key and signature of each TLS connection.** They are in the JSON output as facts, in the field `tlsInventory`; no finding or grade reads them. To see which post-quantum key exchanges a service supports, the check makes up to two more TLS connections to each TLS port. Enterprise 2.14.0 writes its inventory page from this field.
