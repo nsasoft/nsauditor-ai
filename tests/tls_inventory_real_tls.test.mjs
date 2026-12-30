@@ -4,6 +4,7 @@
 // signature per connection, and the ONE extra connection that offers only the three key-exchange groups a default client
 // does not offer. Facts only: no field a finding, a grade or a comparison reads may move because of it.
 // Real node:tls on both ends: a stub can answer a call the real client does not have.
+import './helpers/no_operator_dotenv.mjs';
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import tls from 'node:tls';
@@ -226,4 +227,20 @@ test('a TLS module without the two calls leaves the fields null, and the scan co
     const svc = (await scan(443)).at(443);
     assert.deepEqual(svc.tlsInventory.connections.map((c) => [c.keyExchange, c.certificate]), [[null, null], [null, null]]);
   } finally { __setTlsModuleForTests(null); }
+});
+
+test('the AI payload carries the service and none of its inventory', async () => {
+  const { buildAIPayload } = await import('../cli.mjs');
+  const { default: concluder } = await import('../plugins/result_concluder.mjs');
+  const tlsEvidence = { tls: true, versions: ['TLSv1.3'], refused: [], silent: [], offered: ['TLSv1.3'],
+    inventory: { connections: [{ tlsVersion: 'TLSv1.3', cipher: 'C', keyExchange: { type: 'TLSGroup', name: 'X25519MLKEM768', bits: null }, certificate: null }], extra: [] } };
+  const results = [{ id: '011', name: 'TLS Scanner', result: { up: true, data: [{ probe_protocol: 'tcp', probe_port: 443, probe_service: 'https',
+    probe_info: 'TLS: TLSv1.3', response_banner: null, tlsEvidence }] } }];
+  const conclusion = { result: await concluder.run(results) };
+  assert.match(JSON.stringify(conclusion.result.services), /X25519MLKEM768/, 'the conclusion holds the inventory');
+  for (const redact of [true, false]) {
+    const payload = buildAIPayload({ host: '127.0.0.1', summary: '', results, conclusion, redact });
+    assert.deepEqual(payload.services.map((s) => s.port), [443]);
+    assert.doesNotMatch(JSON.stringify(payload), /tlsInventory|MLKEM768/);
+  }
 });

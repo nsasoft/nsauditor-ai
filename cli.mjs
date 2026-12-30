@@ -184,6 +184,21 @@ export function redactSensitiveForAI(input, targetHost) {
   return walk(input);
 }
 
+/** The rows without the TLS inventory, on the service and inside its evidence: those facts are for the reader of the
+ *  inventory page, never input for a grade. */
+function withoutTlsInventory(rows) {
+  return rows.map((row) => {
+    if (!row || typeof row !== 'object') return row;
+    const { tlsInventory: _onService, ...out } = row;
+    if (out.tlsEvidence?.inventory) {
+      const { inventory: _inEvidence, ...tlsEvidence } = out.tlsEvidence;
+      out.tlsEvidence = tlsEvidence;
+    }
+    if (Array.isArray(out.evidence)) out.evidence = withoutTlsInventory(out.evidence);
+    return out;
+  });
+}
+
 /**
  * The payload the AI stage writes to scan_response_ai_payload.json and sends: every redaction step, in order, in ONE function
  * that maybeSendToOpenAI calls, so the file IS this function's output and docs/openai.md's list is driven through the real
@@ -195,8 +210,8 @@ export function buildAIPayload({ host, hostOsHint = null, summary, results, conc
     host,
     host_os_hint: hostOsHint,
     summary, // include full; redactor will mask
-    services: conclusion?.result?.services ?? [],
-    evidence: conclusion?.result?.evidence ?? [],
+    services: withoutTlsInventory(conclusion?.result?.services ?? []),
+    evidence: withoutTlsInventory(conclusion?.result?.evidence ?? []),
     _meta: {
       resultsCount: Array.isArray(results) ? results.length : (results ? 1 : 0),
       serialFound: !!detectedSerial

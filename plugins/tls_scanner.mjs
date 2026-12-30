@@ -191,6 +191,8 @@ export const refusedByVersion = (code) => VERSION_REFUSAL_CODES.has(code);
 export const COMMON_HYBRID_GROUP = 'X25519MLKEM768';
 export const EXTRA_KEY_EXCHANGE_GROUPS = Object.freeze(['SecP384r1MLKEM1024', 'SecP256r1MLKEM768', 'MLKEM768']);
 const EXTRA_TIMEOUT_MS = 3000;
+const CONCURRENT_PORTS = 16;
+const FINISH_RESERVE_MS = 1500;
 // The extra connections are made after every port was measured, and only while this much of the plugin's budget would
 // remain after one that hangs: an exceeded budget loses the whole plugin's result.
 const EXTRA_RESERVE_MS = 2000;
@@ -230,18 +232,12 @@ function transportClassOf(attempts) {
 
 export default {
   id: "011",
-  // ── DECLARED BUDGET 45 000 ms (ruled 2026-10-19 from measurement) — so ONE hung port no longer costs the other ports 
-  // Ports are walked one after another and, on each, the four default versions one after another, each attempt bounded
-  // by TLS_SCANNER_TIMEOUT_MS (8 s by default). A port that accepts TCP and never answers therefore costs 4 × 8 = 32 s by
-  // construction — more than the 30 s default, so under the default one such port timed the whole plugin out and the
-  // ports it had already measured were lost with it. The rest of the walk is bounded above by the whole plugin's time on
-  // a real router: the evidence tree's maximum is 16 951 ms (pack 192.168.1.1_20261019_011338, EE 2.0.0 · CE 1.0.0, a
-  // CONTENDED run — a concurrent 82-agent review was active on the same machine, which the environment witness, a
-  // network-latency witness, could not see); the largest uncontended figure across the three live-notification series
-  // is 11 583 ms (the first scan of another series). 32 + 11.6 = 43.6 s → 45 s. 1.5 × 16 951 = 25 427 ms binds under it. LIMITS: the budget covers ONE hung port — two (64 s) still
-  // exceed it and the plugin reads not-measured as a whole, as before; and with one hung port under load like the
-  // contended run (32 + 17.0 = 49 s) it can still be exceeded. Driven in tests/tls_scanner_declared_budget.test.mjs. A
-  // budget buys TIME, never a pass: an exceeded budget still fails closed to not-measured, and a caller wall still binds.
+  // ── DECLARED BUDGET 45 000 ms ───────────────────────────────────────────────────────────────────────────────────────
+  // A port that accepts TCP and never answers costs 4 versions x 8 s = 32 s by construction (TLS_SCANNER_TIMEOUT_MS). Ports
+  // are checked side by side, CONCURRENT_PORTS at once, so silent ports cost the answering ones nothing. No attempt runs past
+  // the budget the manager enforces less FINISH_RESERVE_MS: the plugin always ends by itself and keeps what it measured,
+  // under a caller's shorter wall too. An attempt there was no time for reads ETIMEDOUT, the class of a port that was not
+  // measured, never "no TLS". Driven in tests/tls_scanner_declared_budget.test.mjs.
   timeoutMs: 45_000,
   name: "TLS Scanner",
   description: "Detects supported TLS protocol versions and ciphers on common TLS ports.",
@@ -256,11 +252,20 @@ export default {
     const portsMap = parsePortsEnv('TLS_SCANNER_PORTS', { ...DEFAULT_PORTS });
     const debug = /^(1|true|yes|on)$/i.test(String(process.env.TLS_SCANNER_DEBUG || ''));
     const sni = process.env.TLS_SCANNER_SNI || null;
+    const deadlineAt = startedAt + budgetMs - Math.min(FINISH_RESERVE_MS, budgetMs / 10);
     const hostname = sni || (await reverseHostname(host)) || host;
     const tlsApi = __tlsOverride ?? nodeTls;
 
-    const connectOnce = (port, version, { cipherPolicy = PROBE_CIPHERS, groups = null, limitMs = timeoutMs } = {}) => new Promise((resolve) => {
+    const connectOnce = (port, version, { cipherPolicy = PROBE_CIPHERS, groups = null, limitMs = timeoutMs } = {}) => new Promise((resolve_) => {
       let settled = false;
+      const waitMs = Math.min(limitMs, deadlineAt - Date.now());
+      if (waitMs <= 0) {
+        resolve_({ success: false, error: 'no time left in the TLS check', code: 'ETIMEDOUT' });
+        return;
+      }
+      // The socket's own timeout counts silence only; this timer bounds the attempt whatever the server sends.
+      let wall = null;
+      const resolve = (r) => { clearTimeout(wall); resolve_(r); };
       const options = {
         host,
         port,
@@ -304,13 +309,15 @@ export default {
         resolve({ success: false, notProbed: true, error: err?.message ?? 'error', code: err?.code ?? null });
         return;
       }
-      socket.setTimeout?.(limitMs);
-      socket.on?.('timeout', () => {
+      const onTimeout = () => {
         if (settled) return;
         settled = true;
         try { socket.destroy?.(); } catch {}
         resolve({ success: false, error: 'timeout', code: 'ETIMEDOUT' });
-      });
+      };
+      if (!settled) wall = setTimeout(onTimeout, waitMs);
+      socket.setTimeout?.(waitMs);
+      socket.on?.('timeout', onTimeout);
       socket.on?.('error', (err) => {
         if (settled) return;
         settled = true;
@@ -405,16 +412,23 @@ export default {
       return result;
     }
 
-    const perPort = [];
-    for (const [pStr, svc] of Object.entries(portsMap)) {
-      const p = Number(pStr);
-      try {
-        const r = await checkOnePort(p, svc);
-        perPort.push(r);
-      } catch (e) {
-        if (debug) perPort.push({ ip: host, port: p, service: svc, supportedVersions: [], ciphers: {}, errors: [{ error: String(e.message || e) }] });
+    // Results keep the list's order, whatever order the ports finish in.
+    const entries = Object.entries(portsMap);
+    const slots = new Array(entries.length).fill(null);
+    let next = 0;
+    const worker = async () => {
+      while (next < entries.length) {
+        const i = next++;
+        const [p, svc] = [Number(entries[i][0]), entries[i][1]];
+        try {
+          slots[i] = await checkOnePort(p, svc);
+        } catch (e) {
+          if (debug) slots[i] = { ip: host, port: p, service: svc, supportedVersions: [], ciphers: {}, errors: [{ error: String(e.message || e) }] };
+        }
       }
-    }
+    };
+    await Promise.all(Array.from({ length: Math.min(CONCURRENT_PORTS, entries.length) }, worker));
+    const perPort = slots.filter(Boolean);
 
     const limitMs = Math.min(timeoutMs, EXTRA_TIMEOUT_MS);
     const askGroups = async (r, offered) => {
@@ -426,13 +440,12 @@ export default {
       if (res.notProbed) return { ...x, reason: 'runtime' };
       return { ...x, outcome: answeredInTls(res.code) ? 'refused' : 'no-answer' }; // a reset is not a refusal in TLS
     };
-    for (const r of perPort) {
-      if (!r.isTLSService && !r.tlsAnsweredNoHandshake) continue;
+    await Promise.all(perPort.filter((r) => r.isTLSService || r.tlsAnsweredNoHandshake).map(async (r) => {
       const extra = [];
       if (!r.connections.some((c) => c.keyExchange?.name === COMMON_HYBRID_GROUP)) extra.push(await askGroups(r, [COMMON_HYBRID_GROUP]));
       extra.push(await askGroups(r, EXTRA_KEY_EXCHANGE_GROUPS));
       r.inventory = { connections: r.connections, extra };
-    }
+    }));
 
     // Build raw result.data rows for Evidence + Concluder
     const data = perPort.map(r => {

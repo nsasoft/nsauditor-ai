@@ -2,22 +2,14 @@
 //
 // 011's DECLARED BUDGET, DRIVEN — what one port that accepts TCP and never answers costs the OTHER ports.
 //
-// 011 walks its ports one after another and, on each port, its four protocol versions one after another, each attempt
-// bounded by TLS_SCANNER_TIMEOUT_MS (8 s by default). A port that accepts the connection and never sends a byte
-// therefore costs 4 × 8 = 32 s by construction. Under the 30 s default that is more than the whole plugin's budget, so
-// the plugin times out and reads not-measured AS A WHOLE — the ports it had already measured are lost with it. The
-// declaration exists so that ONE such port is recorded as a transport failure and the other ports' results survive.
+// 011 checks its ports side by side (at most 16 at once) and, on each port, its four protocol versions one after another,
+// each attempt bounded by TLS_SCANNER_TIMEOUT_MS (8 s by default). A port that accepts the connection and never sends a byte
+// costs 4 x 8 = 32 s. Until Community 1.10.0 the ports were walked one after another: two such ports (64 s) exceeded the
+// declared 45 s, the plugin timed out AS A WHOLE, and the ports it had already measured were lost with it. Now a silent port
+// costs the others nothing, and the check stops before its budget ends: an attempt there is no time for reads ETIMEDOUT.
 //
-// Everything here is real: real node:tls against a real local TLS server, a real listener that accepts and stays
-// silent, the real 8 s per-attempt default, and the real budget enforcement in PluginManager._runOne. Three arms run
-// concurrently (~45 s of wall clock), each with its own question:
-//   (a) under the plugin's OWN declaration, one hung port beside an answering one: the answering port's result
-//       survives and the hung port is recorded as a transport failure (ETIMEDOUT) — the declaration's purpose;
-//   (b) the SAME fixture under the 30 s default: the plugin reads not-measured as a whole — the control that proves the
-//       fixture hangs long enough to matter, so (a) cannot pass on a fixture that never hangs;
-//   (c) the STATED LIMIT, under the plugin's own declaration: two hung ports (64 s) still exceed it, and the plugin
-//       reads not-measured as a whole, as before. If the budget is ever raised past that, this arm goes red and the
-//       limit stated beside the declaration has to be re-read.
+// Everything here is real: real node:tls against a real local TLS server, real listeners that accept and stay silent, the
+// real 8 s per-attempt default, and the real budget enforcement in PluginManager._runOne.
 import { test, describe, after } from 'node:test';
 import assert from 'node:assert/strict';
 import tls from 'node:tls';
@@ -90,7 +82,7 @@ async function drive(mod, ports) {
   return { out, ms: Date.now() - t0, budget: resolvePluginTimeoutMs(plugin, undefined, PLUGIN_TIMEOUT_MS) };
 }
 
-describe('011 declared budget — one hung port beside an answering one', { concurrency: 3 }, async () => {
+describe('011 declared budget — one hung port beside an answering one', { concurrency: 4 }, async () => {
   if (!material) {
     if (process.env.CI) assert.fail('openssl is required to build the answering TLS server — refusing to skip in CI');
     test('skipped: openssl unavailable (would hard-fail in CI)', (t) => t.skip());
@@ -103,7 +95,16 @@ describe('011 declared budget — one hung port beside an answering one', { conc
   const hungB = await hangPort();
   // The answering port comes FIRST, so a plugin-level timeout throws away a result that was already measured.
   const oneHung = [[live, 'https'], [hungA, 'tls-hang']];
-  const twoHung = [[live, 'https'], [hungA, 'tls-hang'], [hungB, 'tls-hang']];
+
+  /** The plugin ended by itself, the answering port kept its handshake, and each hung port says ETIMEDOUT. */
+  const keeps = (out, ms, budget, hung) => {
+    assert.ok(!out.result.timedOut, `011 timed out as a whole after ${ms} ms under its ${budget} ms budget`);
+    assert.ok(ms < budget, `${ms} ms under ${budget} ms`);
+    const rows = new Map(out.result.data.map((r) => [r.probe_port, r]));
+    assert.equal(rows.size, hung.length + 1, 'every port has a row');
+    assert.equal(rows.get(live)?.tlsEvidence?.tls, true, 'the answering port\'s handshake result must survive');
+    for (const p of hung) assert.equal(String(rows.get(p)?.probe_info).split(' | ')[0], 'ETIMEDOUT', `port ${p}`);
+  };
 
   test('(a) under its own declaration, the answering port survives and the hung port is a transport failure', async () => {
     const { out, ms, budget } = await drive(tlsScanner, oneHung);
@@ -120,22 +121,24 @@ describe('011 declared budget — one hung port beside an answering one', { conc
     assert.ok(ms >= 31_000, `the fixture must actually hang (4 versions × 8 s); the run took ${ms} ms`);
   });
 
-  test('(b) the same fixture under the 30 s default reads not-measured as a whole — the fixture hangs', async () => {
+  test('(b) under a 30 s budget (the MCP tools\' wall) 011 stops by itself: the answering port survives, the hung one is a transport failure', async () => {
     const { timeoutMs: _declared, ...undeclared } = tlsScanner;
-    const { out, budget } = await drive(undeclared, oneHung);
-    assert.equal(PLUGIN_TIMEOUT_MS, 30_000, 'this arm is the 30 s default the declaration is measured against');
-    assert.equal(budget, PLUGIN_TIMEOUT_MS);
-    assert.equal(out.result.timedOut, true, 'one hung port must exceed the default — otherwise (a) proves nothing');
-    assert.equal(out.result.up, false);
-    assert.match(String(out.result.error), new RegExp(`timed out after ${PLUGIN_TIMEOUT_MS}ms`));
-    assert.deepEqual(out.result.data, [], 'the answering port\'s already-measured result is lost with the plugin');
+    const { out, ms, budget } = await drive(undeclared, oneHung);
+    assert.equal(budget, 30_000);
+    keeps(out, ms, budget, [hungA]);
+    assert.ok(ms >= 27_000, `the hung port must use the time there is, or this proves nothing; ${ms} ms`);
   });
 
-  test('(c) the stated limit: two hung ports still exceed the declaration and read not-measured as a whole', async () => {
-    const { out, budget } = await drive(tlsScanner, twoHung);
+  test('(c) two hung ports, listed BEFORE the answering one: only they are lost', async () => {
+    const { out, ms, budget } = await drive(tlsScanner, [[hungA, 'tls-hang'], [hungB, 'tls-hang'], [live, 'https']]);
     assert.equal(budget, tlsScanner.timeoutMs);
-    assert.equal(out.result.timedOut, true, `two hung ports (64 s) must exceed the ${budget} ms declaration — if they no longer do, re-read the limit stated beside it`);
-    assert.match(String(out.result.error), new RegExp(`timed out after ${budget}ms`));
-    assert.deepEqual(out.result.data, []);
+    keeps(out, ms, budget, [hungA, hungB]);
+    assert.ok(ms >= 31_000, `the fixture must actually hang; ${ms} ms`);
+  });
+
+  test('(d) more hung ports than are checked at once: the budget still holds, and every port has its row', async () => {
+    const crowd = await Promise.all(Array.from({ length: 40 }, () => hangPort()));
+    const { out, ms, budget } = await drive(tlsScanner, [[live, 'https'], ...crowd.map((p) => [p, 'tls-hang'])]);
+    keeps(out, ms, budget, crowd);
   });
 });
